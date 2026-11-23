@@ -35,6 +35,8 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
 
     private var rawResolveTask: Task<Void, Never>?
     private var revealAnimator: UIViewPropertyAnimator?
+    /// 第一次 `reloadData` 时还没有窗口或宽度。有尺寸后再装一次，否则格子出不来，回来还是黑的。
+    private var needsPlace = false
     private var programmaticScroll = false
     private var lastReportedCanScroll: Bool?
 
@@ -75,6 +77,8 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.prefetchDataSource = self
+        // 默认是可见的。扫完后这一页重装时，不先藏住就会被状态层当成「已经揭开」，盖层拿不掉。
+        collectionView.isHidden = true
         addSubview(collectionView)
 
         statusHost.view.frame = bounds
@@ -130,6 +134,9 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
         if isActiveScope && !collectionView.isHidden {
             resolveVisibleRawIfIdle()
         }
+        if !wasActive && isActiveScope {
+            uncoverReadyList()
+        }
     }
 
     func currentOffsetY() -> CGFloat {
@@ -165,6 +172,12 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
             lastWidth = b.width
             updateLayoutMetrics()
         }
+        placeListIfNeeded()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        placeListIfNeeded()
     }
 
     // MARK: Session Binding
@@ -227,16 +240,34 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
             return
         }
 
-        let revealing = collectionView.isHidden
-        if revealing {
+        let listWasHidden = collectionView.isHidden
+        if listWasHidden {
             collectionView.alpha = 0
             collectionView.isHidden = false
         }
         applyListedCards(listed)
-        if revealing {
+        if SimilarListCover.staysUp(showList: true, listWasHidden: listWasHidden) {
             revealList(animated: !UIAccessibility.isReduceMotionEnabled)
+        } else {
+            collectionView.alpha = 1
+            statusHost.view.isHidden = true
+            statusHost.view.alpha = 1
         }
         reportCanScrollIfChanged()
+    }
+
+    /// 滑回这一页时，已经列出来的组必须露出来。淡入还在走就让它走完。
+    private func uncoverReadyList() {
+        guard revealAnimator == nil else { return }
+        guard session.phase == .ready, !cards.isEmpty else { return }
+        collectionView.isHidden = false
+        collectionView.alpha = 1
+        statusHost.view.isHidden = true
+        statusHost.view.alpha = 1
+        if collectionView.visibleCells.isEmpty {
+            needsPlace = true
+            placeListIfNeeded()
+        }
     }
 
     private func applyListedCards(_ listed: [SimilarCard]) {
@@ -262,8 +293,18 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
         lastCardPhotoIds = nextPhotoIds
         updateLayoutMetrics()
         collectionView.reloadData()
+        if window == nil || bounds.width <= 1 {
+            needsPlace = true
+        }
         warmInitialCards()
         resolveVisibleRawIfIdle()
+    }
+
+    private func placeListIfNeeded() {
+        guard needsPlace, window != nil, bounds.width > 1, !cards.isEmpty, !collectionView.isHidden else { return }
+        needsPlace = false
+        collectionView.reloadData()
+        warmInitialCards()
     }
 
     /// `nextIds` 是上一帧卡片去掉若干项、顺序不变，且留下的卡片照片数组没变。
@@ -307,13 +348,15 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
             self?.collectionView.alpha = 1
             self?.statusHost.view.alpha = 0
         }
-        anim.addCompletion { [weak self] position in
+        anim.addCompletion { [weak self] _ in
             guard let self else { return }
-            if position == .end && !self.collectionView.isHidden {
+            self.revealAnimator = nil
+            // 滑走会打断这颗动画。没走完也要把盖层拿掉，否则回来 alpha 被设回 1，整页是空的暗房底。
+            if !self.collectionView.isHidden, !self.cards.isEmpty {
+                self.collectionView.alpha = 1
                 self.statusHost.view.isHidden = true
             }
             self.statusHost.view.alpha = 1
-            self.revealAnimator = nil
         }
         revealAnimator = anim
         anim.startAnimation()

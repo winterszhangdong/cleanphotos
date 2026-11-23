@@ -195,3 +195,15 @@ enum SimilarRules {
         return photo.id < best.id
     }
 }
+
+/// 相似列表上面那层深色状态页还要不要留着。
+enum SimilarListCover {
+    /// 没有列表时留着（比对骨架，或「没有找到相似照片」）。
+    /// 列表刚从隐藏揭开时，淡入结束前也留着。
+    /// 列表本来就在显示时必须马上拿掉：扫完后滑走再滑回来，这一页会卸掉重装，
+    /// 集合视图默认不隐藏，状态层却是空的暗房底，盖住就是一整页黑。
+    static func staysUp(showList: Bool, listWasHidden: Bool) -> Bool {
+        if !showList { return true }
+        return listWasHidden
+    }
+}

@@ -102,6 +102,19 @@ final class SimilarRulesTests: XCTestCase {
         XCTAssertEqual(SimilarRules.laplacianVariance(luma: [Int](repeating: 40, count: 9), width: 3, height: 3), 0)
     }
 
+    func testReadyListAlreadyVisibleDropsTheDarkCover() {
+        XCTAssertFalse(SimilarListCover.staysUp(showList: true, listWasHidden: false))
+    }
+
+    func testFirstRevealKeepsTheCoverUntilTheFadeEnds() {
+        XCTAssertTrue(SimilarListCover.staysUp(showList: true, listWasHidden: true))
+    }
+
+    func testEmptyOrScanningKeepsTheCover() {
+        XCTAssertTrue(SimilarListCover.staysUp(showList: false, listWasHidden: true))
+        XCTAssertTrue(SimilarListCover.staysUp(showList: false, listWasHidden: false))
+    }
+
     private func ref(_ id: String, _ offset: TimeInterval, pixels: Int64 = 100, bytes: Int64 = 10) -> SimilarPhotoRef {
         SimilarPhotoRef(id: id, takenAt: t0.addingTimeInterval(offset), pixelCount: pixels, byteSize: bytes)
     }
