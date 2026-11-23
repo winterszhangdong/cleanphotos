@@ -49,8 +49,9 @@ struct ReviewView: View {
     @State private var tutorial = !ReviewPrefs.hasSeenTutorial
     /// 返回、日期、文件名。进入时关；点一下开，再点或开始拖动就关，松手不自动再开。
     @State private var showDetails = false
-    /// 单击要等一下，确认不是双击的第一下（双击放大不能先闪出详情）。
+    /// 单击抬手后等 120ms 再改显隐。双击或拖动开始会取消；已经改过的，双击再无动画撤回去。
     @State private var detailsTask: Task<Void, Never>?
+    @State private var tapUndo: (details: Bool, transport: Bool)?
     @State private var suppressDetailsUntil = Date.distantPast
     /// 双指缩放 / 双击放大（Android ReviewStageState zoom）：0.8–3×，静止范围 1–3×，松手低于 1× 弹跳回 1×。
     @State private var zoom: CGFloat = 1
@@ -109,8 +110,10 @@ struct ReviewView: View {
                     .gesture(dragGesture(size: size, insets: insets).updating($dragLive) { _, live, _ in live = true })
                     .simultaneousGesture(pinchGesture(size: size, insets: insets).updating($pinchLive) { _, live, _ in live = true })
                     .onTapGesture(count: 2, coordinateSpace: .local) { loc in
-                        cancelDetailsToggle()
-                        suppressDetailsUntil = Date().addingTimeInterval(0.35)
+                        detailsTask?.cancel()
+                        detailsTask = nil
+                        revertTapChrome()
+                        suppressDetailsUntil = Date().addingTimeInterval(ReviewTapChrome.doubleTapWindow)
                         doubleTap(at: loc, size: size, insets: insets)
                     }
                     .onTapGesture(count: 1) { scheduleDetailsToggle() }
@@ -711,8 +714,7 @@ struct ReviewView: View {
             let metaShown = details && library.activeUndo == nil
             let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: details ? DarkroomMotion.short : DarkroomMotion.micro)
             return ZStack {
-                // 渐变、返回、日期从进入起就在树上。点按只改透明度。
-                // 不再在双击超时那一帧才创建模糊按钮，也不用 withAnimation 把整页卷进淡入。
+                // 渐变、返回、日期从进入起就在树上。单击抬手后再等 120ms 才改透明度。
                 // 文件信息仍按显隐插入，避免藏着的时候把视频进度行顶高；名字和大小在翻到这张时已经预取。
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Self.warmBlack.opacity(0.62), .clear], startPoint: .top, endPoint: .bottom)
@@ -1476,7 +1478,7 @@ struct ReviewView: View {
         ReviewPrefs.markTutorialSeen()
     }
 
-    /// 系统会把单击立刻交上来。等 280ms，双击放大或拖动开始就取消，避免详情闪一下。
+    /// 抬手后再等 120ms。双击或拖动若先认出来，就取消，不靠「下一指按下」去撤。
     private func scheduleDetailsToggle() {
         detailsTask?.cancel()
         guard !compress.isRunning else { return }
@@ -1485,11 +1487,19 @@ struct ReviewView: View {
             loadCurrentPlayback()
         }
         guard Date() >= suppressDetailsUntil else { return }
-        guard tutorialVisible == false, session.currentPhoto != nil else { return }
+        guard axis == nil, tutorialVisible == false, let photo = session.currentPhoto else { return }
+        guard PlaybackRules.reviewPhotoTap(
+            isVideo: pageIsVideo(photo),
+            playing: playback.isPlaying,
+            transportShown: transportShown,
+            detailsOpen: showDetails
+        ) != nil else { return }
         detailsTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled, Date() >= suppressDetailsUntil else { return }
+            try? await Task.sleep(for: .milliseconds(ReviewTapChrome.showDelayMs))
+            guard !Task.isCancelled else { return }
+            guard Date() >= suppressDetailsUntil else { return }
             guard axis == nil, !tutorialVisible, let photo = session.currentPhoto else { return }
+            let before = (details: showDetails, transport: transportShown)
             switch PlaybackRules.reviewPhotoTap(
                 isVideo: pageIsVideo(photo),
                 playing: playback.isPlaying,
@@ -1498,21 +1508,41 @@ struct ReviewView: View {
             ) {
             case .toggleTransport(let show):
                 transportShown = show
+                tapUndo = before
             case .toggleDetails(let show):
                 showDetails = show
+                tapUndo = before
             case nil:
                 break
             }
+            detailsTask = nil
+        }
+    }
+
+    /// 撤掉这一下单击改过的显隐，不再播淡出。双击认出来时用。
+    private func revertTapChrome() {
+        guard let undo = tapUndo else { return }
+        tapUndo = nil
+        suppressDetailsUntil = Date().addingTimeInterval(ReviewTapChrome.doubleTapWindow)
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            showDetails = undo.details
+            transportShown = undo.transport
         }
     }
 
     private func cancelDetailsToggle() {
         detailsTask?.cancel()
         detailsTask = nil
+        tapUndo = nil
     }
 
     /// 拖动一开始就收，不跟进度条的淡出。松手后的 chromeAlpha 还原不会把它再打开。
     private func hideDetails() {
+        detailsTask?.cancel()
+        detailsTask = nil
+        tapUndo = nil
         guard showDetails else { return }
         var t = Transaction()
         t.disablesAnimations = true

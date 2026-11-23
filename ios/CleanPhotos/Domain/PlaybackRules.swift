@@ -153,3 +153,10 @@ enum PlaybackRules {
         UserSeekPose(ended: false, userPaused: false, started: true)
     }
 }
+
+/// 清理页单击：抬手后先等 `showDelayMs`。双击或拖动在这之前认出来就取消。
+enum ReviewTapChrome {
+    static let showDelayMs = 120
+    /// 双击认出来之后，这一小段里不再把单击的第二下当成新的一次切换。
+    static let doubleTapWindow: TimeInterval = 0.35
+}

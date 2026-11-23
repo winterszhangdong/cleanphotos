@@ -135,6 +135,11 @@ final class PlaybackRulesTests: XCTestCase {
         XCTAssertEqual(chrome.details, .keep)
     }
 
+    func testShowDelayIsShorterThanTheDoubleTapWindow() {
+        XCTAssertEqual(ReviewTapChrome.showDelayMs, 120)
+        XCTAssertLessThan(Double(ReviewTapChrome.showDelayMs) / 1000, ReviewTapChrome.doubleTapWindow)
+    }
+
     func testReviewTap() {
         XCTAssertEqual(
             PlaybackRules.reviewPhotoTap(isVideo: true, playing: true, transportShown: false, detailsOpen: false),
