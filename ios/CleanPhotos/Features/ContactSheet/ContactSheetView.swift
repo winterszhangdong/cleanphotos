@@ -21,14 +21,20 @@ struct ContactSheetScreen: View {
     @State private var trayUp = false
     @State private var rolling = false
     var onClose: () -> Void
+    var onEdgeBack: (() -> Void)?
 
-    init(dayId: String, filingLog: FilingLog, onClose: @escaping () -> Void) {
+    init(dayId: String, filingLog: FilingLog, onClose: @escaping () -> Void, onEdgeBack: (() -> Void)? = nil) {
         self.onClose = onClose
+        self.onEdgeBack = onEdgeBack
         _model = StateObject(wrappedValue: ContactSheetModel(dayId: dayId, filingLog: filingLog))
     }
 
     private var locale: Locale { language.effectiveLocale }
     private var dayDate: Date? { NextDayRule.date(from: model.dayId) }
+
+    private var edgeBackEnabled: Bool {
+        !model.busy && !stage.dragging && !rolling && !showSheet && !showNew && peekPhoto == nil && peekAlbum == nil
+    }
 
     private var trayRaised: Bool {
         model.summary == nil && (
@@ -81,6 +87,9 @@ struct ContactSheetScreen: View {
         .environment(\.locale, locale)
         .preferredColorScheme(.dark)
         .reduceMotionGate()
+        .edgeSwipeBack(enabled: edgeBackEnabled) {
+            (onEdgeBack ?? onClose)()
+        }
         .onAppear {
             model.bind(library)
             wireStage()

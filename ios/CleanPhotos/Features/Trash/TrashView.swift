@@ -139,13 +139,26 @@ struct TrashView: View {
             set: { if !$0 { previewId = nil } }
         )) {
             if let previewId {
-                TrashPreview(startId: previewId, muted: $playbackMuted, onRestored: { showToast(L10n.string("msg_restored", locale: loc)) }) { self.previewId = nil }
+                TrashPreview(
+                    startId: previewId,
+                    muted: $playbackMuted,
+                    onRestored: { showToast(L10n.string("msg_restored", locale: loc)) },
+                    onClose: { self.previewId = nil },
+                    onEdgeBack: { dismissPreviewImmediately() }
+                )
                     .environmentObject(library)
                     .environmentObject(language)
                     .reduceMotionGate()
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .presentationBackground(.clear)
             }
         }
+    }
+
+    private func dismissPreviewImmediately() {
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) { previewId = nil }
     }
 
     private var selectedBytes: Int64 {
@@ -492,6 +505,7 @@ struct TrashPreview: View {
     @Binding var muted: Bool
     var onRestored: () -> Void = {}
     var onClose: () -> Void
+    var onEdgeBack: (() -> Void)? = nil
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -662,6 +676,23 @@ struct TrashPreview: View {
                 animationsEnabled: !reduceMotion
             )
         }
+        .edgeSwipeBack(
+            enabled: true,
+            onBegin: {
+                tapTask?.cancel()
+                pinPlayback()
+                if dragOpen {
+                    dragOpen = false
+                    dx = 0
+                }
+            },
+            onCancel: {
+                releasePlayback(after: DarkroomMotion.short)
+            },
+            onCommit: {
+                (onEdgeBack ?? onClose)()
+            }
+        )
     }
 
     private var topBar: some View {
@@ -740,10 +771,18 @@ struct TrashPreview: View {
         return DateFormatCache.string(d, format: language.isChineseUI ? "M月d日" : "MMM d", locale: loc)
     }
 
+    private func shouldDeferToEdgeBack(startLocation: CGPoint, translation: CGSize) -> Bool {
+        guard EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
+        return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
+    }
+
     private func drag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8)
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { v in
                 guard zoom <= 1.01 else { return }
+                if !dragOpen, shouldDeferToEdgeBack(startLocation: v.startLocation, translation: v.translation) {
+                    return
+                }
                 if !dragOpen {
                     dragOpen = true
                     pinPlayback()
@@ -752,6 +791,9 @@ struct TrashPreview: View {
             }
             .onEnded { v in
                 guard zoom <= 1.01 else { return }
+                if !dragOpen, shouldDeferToEdgeBack(startLocation: v.startLocation, translation: v.translation) {
+                    return
+                }
                 dragOpen = false
                 let shown = TrashPreviewWindow.clampedIndex(index, count: items.count) ?? 0
                 dx = previewDX(v.translation.width, width: width)

@@ -100,9 +100,19 @@ struct FavoritesView: View {
             }
         }
         .fullScreenCover(item: $sheetDay) { day in
-            ContactSheetScreen(dayId: day.id, filingLog: filingLog) { sheetDay = nil }
-                .environmentObject(library)
-                .environmentObject(language)
+            ContactSheetScreen(
+                dayId: day.id,
+                filingLog: filingLog,
+                onClose: { sheetDay = nil },
+                onEdgeBack: {
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { sheetDay = nil }
+                }
+            )
+            .environmentObject(library)
+            .environmentObject(language)
+            .presentationBackground(.clear)
         }
     }
 

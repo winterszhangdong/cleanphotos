@@ -14,6 +14,7 @@ struct MainTabView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var shared = PhotoOpenTransition.shared
+    @ObservedObject private var edgeBackVisibility = EdgeBackBackdrop.shared.visibility
     /// 共享元素过渡（Android gridRecede / photoEnter / photoExit / gridReturn）
     @State private var clock: SharedClock?
     @State private var flight: SharedFlight?
@@ -33,49 +34,54 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             DarkroomColors.room.ignoresSafeArea()
 
-            // 照片页留在层级里。switch 会把视图拆掉，范围、只看没看过和滚动就跟着没了。
-            PhotosView(
-                reviewLaunch: launchBinding,
-                hideTabBar: $hideTabBar,
-                dimTabBar: $dimTabBar,
-                photosVisible: tab == .photos && (reviewLaunch == nil || clock != nil),
-                onOpenTrash: { tab = .trash }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(tab == .photos ? 1 : 0)
-            .animation(nil, value: tab)
-            .allowsHitTesting(tab == .photos && reviewLaunch == nil)
-            .accessibilityHidden(tab != .photos)
-            .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil && tab == .photos))
+            EdgeBackParallaxHost {
+                ZStack(alignment: .bottom) {
+                    DarkroomColors.room.ignoresSafeArea()
 
-            if tab == .favorites {
-                FavoritesView(reviewLaunch: launchBinding, onGoReview: { tab = .photos })
+                    // 照片页留在层级里。switch 会把视图拆掉，范围、只看没看过和滚动就跟着没了。
+                    PhotosView(
+                        reviewLaunch: launchBinding,
+                        hideTabBar: $hideTabBar,
+                        dimTabBar: $dimTabBar,
+                        photosVisible: tab == .photos && (reviewLaunch == nil || clock != nil || edgeBackVisibility.active),
+                        onOpenTrash: { tab = .trash }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
-                    .allowsHitTesting(reviewLaunch == nil)
-            }
-            if tab == .trash {
-                TrashView(dimTabBar: $dimTabBar)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(reviewLaunch == nil)
-            }
+                    .opacity(tab == .photos ? 1 : 0)
+                    .animation(nil, value: tab)
+                    .allowsHitTesting(tab == .photos && reviewLaunch == nil)
+                    .accessibilityHidden(tab != .photos)
+                    .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil && tab == .photos))
 
-            if !hideTabBar {
-                DarkroomTabBar(selection: $tab, trashCount: library.trashCount)
-                    // 菜单打开时导航也压在 48% 暗幕下（DockScrim）
-                    .overlay {
-                        // 照片页菜单 48%；垃圾桶清空确认对话框 64%（DialogScrim）
-                        Capsule().fill(tab == .trash ? DarkroomColors.dialogScrim : DarkroomColors.menuScrim)
-                            .opacity(dimTabBar ? 1 : 0)
-                            .padding(.bottom, DarkroomDimens.navBottom - 8)
-                            .animation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short), value: dimTabBar)
+                    if tab == .favorites {
+                        FavoritesView(reviewLaunch: launchBinding, onGoReview: { tab = .photos })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
+                            .allowsHitTesting(reviewLaunch == nil)
                     }
-                    .allowsHitTesting(!dimTabBar)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
-            }
+                    if tab == .trash {
+                        TrashView(dimTabBar: $dimTabBar)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .allowsHitTesting(reviewLaunch == nil)
+                    }
 
+                    if !hideTabBar {
+                        DarkroomTabBar(selection: $tab, trashCount: library.trashCount)
+                            // 菜单打开时导航也压在 48% 暗幕下（DockScrim）
+                            .overlay {
+                                // 照片页菜单 48%；垃圾桶清空确认对话框 64%（DialogScrim）
+                                Capsule().fill(tab == .trash ? DarkroomColors.dialogScrim : DarkroomColors.menuScrim)
+                                    .opacity(dimTabBar ? 1 : 0)
+                                    .padding(.bottom, DarkroomDimens.navBottom - 8)
+                                    .animation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short), value: dimTabBar)
+                            }
+                            .allowsHitTesting(!dimTabBar)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
+                    }
+                }
+            }
         }
         .background {
             GeometryReader { g in
@@ -91,8 +97,12 @@ struct MainTabView: View {
         .fullScreenCover(item: $reviewLaunch) { launch in
             ZStack {
                 ReviewView(launch: launch, library: library, seedImage: seedImage)
-                    .environment(\.reviewClose, ReviewCloseAction(handler: { id, img in collapse(photoId: id, image: img) }))
+                    .environment(\.reviewClose, ReviewCloseAction(
+                        handler: { id, img in collapse(photoId: id, image: img) },
+                        immediate: { closeImmediately() }
+                    ))
                     .environment(\.reviewSharedEntry, !reduceMotion)
+                    .environment(\.reviewTransitioning, clock != nil)
                     .modifier(SharedRecede(role: .review, clock: clock, open: true))
                     .allowsHitTesting(clock == nil)
                 if let flight {

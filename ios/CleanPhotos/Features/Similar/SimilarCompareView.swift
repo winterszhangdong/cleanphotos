@@ -5,6 +5,7 @@ import SwiftUI
 struct SimilarCompareView: View {
     let groupKey: String
     let onClose: () -> Void
+    let onEdgeBack: () -> Void
 
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
@@ -21,9 +22,10 @@ struct SimilarCompareView: View {
     @State private var lastPin: LastPin?
     @State private var stageSize: CGSize = .zero
 
-    init(groupKey: String, photoId: String, onClose: @escaping () -> Void) {
+    init(groupKey: String, photoId: String, onClose: @escaping () -> Void, onEdgeBack: (() -> Void)? = nil) {
         self.groupKey = groupKey
         self.onClose = onClose
+        self.onEdgeBack = onEdgeBack ?? onClose
         let photos = SimilarSession.shared.deck(routeKey: groupKey)?.photos
             ?? SimilarSession.shared.groups.first { $0.key == groupKey }?.photos
             ?? []
@@ -105,6 +107,11 @@ struct SimilarCompareView: View {
             motion.stopAnimations()
             imageStore.cancelAll()
         }
+        .edgeSwipeBack(
+            enabled: !flyingLast,
+            onBegin: { motion.cancelDragForEdgeBack() },
+            onCommit: onEdgeBack
+        )
     }
 
     /// 扫描结束且这一张确实不在了才离开。最后一张还在飞时不离开。比对中不因为暂时没有组而返回。
@@ -350,14 +357,25 @@ struct SimilarCompareView: View {
             }
     }
 
+    private func shouldDeferToEdgeBack(startLocation: CGPoint, translation: CGSize) -> Bool {
+        guard !flyingLast, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
+        return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
+    }
+
     private func drag(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: ReviewTokens.touchSlop, coordinateSpace: .local)
+        DragGesture(minimumDistance: ReviewTokens.touchSlop, coordinateSpace: .global)
             .onChanged { value in
                 guard !flyingLast else { return }
+                if !motion.isDragging, shouldDeferToEdgeBack(startLocation: value.startLocation, translation: value.translation) {
+                    return
+                }
                 motion.changed(value.translation, stage: size, count: livePhotos.count)
             }
             .onEnded { value in
                 guard !flyingLast else { return }
+                if !motion.isDragging, shouldDeferToEdgeBack(startLocation: value.startLocation, translation: value.translation) {
+                    return
+                }
                 motion.ended(value.translation, velocity: value.velocity, stage: size, count: livePhotos.count, reduce: reduceMotion) { up in
                     applyVertical(up: up, stage: size)
                 }
@@ -745,6 +763,18 @@ final class CompareDrag: ObservableObject {
     }
 
     init(index: Int) { self.index = index }
+
+    var isDragging: Bool { axis != nil }
+
+    func cancelDragForEdgeBack() {
+        guard axis != nil || dx != 0 || dy != 0 || fingerVertical else { return }
+        activeSpring = nil
+        axis = nil
+        fingerVertical = false
+        dx = 0
+        dy = 0
+        syncDisplayLink()
+    }
 
     func stopAnimations() {
         activeSpring = nil

@@ -140,3 +140,75 @@ enum ReviewOpenGate {
         !partial && !sessionOpen
     }
 }
+
+/// iOS 左侧边缘向右滑动返回的纯数学判定：热区、方向锁、提交/取消、视差与暗幕/阴影进度。
+enum EdgeSwipeBackRules {
+    static let edgeWidth: CGFloat = 24
+    static let directionRatio: CGFloat = 1.2
+    static let activationSlop: CGFloat = 6
+    static let commitFraction: CGFloat = 0.35
+    static let commitVelocity: CGFloat = 500
+    static let cancelVelocity: CGFloat = -500
+    static let parallaxFraction: CGFloat = 0.28
+    static let maxScrimOpacity: Double = 0.32
+    static let maxShadowOpacity: Double = 0.32
+    static let shadowWidth: CGFloat = 18
+
+    enum DirectionDecision: Equatable {
+        case undecided
+        case accept
+        case reject
+    }
+
+    static func isInEdgeZone(startX: CGFloat, edgeWidth: CGFloat = edgeWidth) -> Bool {
+        startX >= 0 && startX <= edgeWidth
+    }
+
+    static func decideDirection(dx: CGFloat, dy: CGFloat) -> DirectionDecision {
+        if dx < -activationSlop * 0.5 {
+            return .reject
+        }
+        let absX = abs(dx)
+        let absY = abs(dy)
+        if absY >= activationSlop && absY >= absX * directionRatio {
+            return .reject
+        }
+        if dx >= activationSlop && dx >= absY * directionRatio {
+            return .accept
+        }
+        return .undecided
+    }
+
+    static func progress(translationX: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        return min(1, max(0, translationX / width))
+    }
+
+    static func shouldCommit(translationX: CGFloat, velocityX: CGFloat, width: CGFloat) -> Bool {
+        guard width > 0 else { return false }
+        let tx = max(0, translationX)
+        if tx > 0 && velocityX >= commitVelocity {
+            return true
+        }
+        if velocityX <= cancelVelocity {
+            return false
+        }
+        return tx >= width * commitFraction
+    }
+
+    static func backdropOffset(progress: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        let p = min(1, max(0, progress))
+        return -width * parallaxFraction * (1 - p)
+    }
+
+    static func scrimOpacity(progress: CGFloat) -> Double {
+        let p = min(1, max(0, progress))
+        return maxScrimOpacity * Double(1 - p)
+    }
+
+    static func shadowOpacity(progress: CGFloat) -> Double {
+        let p = min(1, max(0, progress))
+        return maxShadowOpacity * Double(1 - p)
+    }
+}

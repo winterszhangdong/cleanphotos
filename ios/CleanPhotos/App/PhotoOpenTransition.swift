@@ -124,12 +124,14 @@ struct SharedFlightLayer: View {
 /// 清理页通过环境拿到「收回」：传当前照片 id 与已加载的大图；没有宿主（fullScreenCover / 测试）时退回 dismiss。
 struct ReviewCloseAction: Sendable {
     var handler: (@MainActor (String?, UIImage?) -> Void)?
+    var immediate: (@MainActor () -> Void)?
 }
 
 private struct ReviewCloseKey: EnvironmentKey {
     static let defaultValue = ReviewCloseAction()
 }
 private struct ReviewSharedEntryKey: EnvironmentKey { static let defaultValue = false }
+private struct ReviewTransitioningKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     var reviewClose: ReviewCloseAction {
@@ -140,6 +142,11 @@ extension EnvironmentValues {
     var reviewSharedEntry: Bool {
         get { self[ReviewSharedEntryKey.self] }
         set { self[ReviewSharedEntryKey.self] = newValue }
+    }
+    /// 共享元素展开或收回时钟正在运行：期间屏蔽左边缘返回。
+    var reviewTransitioning: Bool {
+        get { self[ReviewTransitioningKey.self] }
+        set { self[ReviewTransitioningKey.self] = newValue }
     }
 }
 
@@ -169,19 +176,27 @@ struct SharedRecede: ViewModifier {
     let role: Role
     let clock: SharedClock?
     let open: Bool
+    @ObservedObject private var edgeBack = EdgeBackBackdrop.shared.visibility
 
     func body(content: Content) -> some View {
         TimelineView(.animation(paused: clock == nil)) { tl in
             let o = clock?.openness(at: tl.date) ?? (open ? 1 : 0)
             switch role {
             case .grid:
-                // 清理页完全盖住之后（不透明暗房底色），网格与导航不再参与合成：
-                // 25% 透明度的整棵网格每帧都要离屏合成一次、导航毛玻璃每帧都要重采样，真机上翻页掉帧的主要 GPU 开销。
-                // 动画进行中（clock != nil）照常按 openness 画，收回动画一开始就从 0.25 接上，看不出差别。
-                let covered = clock == nil && open && !PerfLegacy.on
-                content
-                    .scaleEffect(1 - (1 - PhotoOpenTransition.gridScale) * o)
-                    .opacity(covered ? 0 : 1 - (1 - PhotoOpenTransition.gridAlpha) * o)
+                if edgeBack.active {
+                    // 左边缘返回进行中：底层恢复原尺寸与全亮，配合原生视差平滑露出。
+                    content
+                        .scaleEffect(1)
+                        .opacity(1)
+                } else {
+                    // 清理页完全盖住之后（不透明暗房底色），网格与导航不再参与合成：
+                    // 25% 透明度的整棵网格每帧都要离屏合成一次、导航毛玻璃每帧都要重采样，真机上翻页掉帧的主要 GPU 开销。
+                    // 动画进行中（clock != nil）照常按 openness 画，收回动画一开始就从 0.25 接上，看不出差别。
+                    let covered = clock == nil && open && !PerfLegacy.on
+                    content
+                        .scaleEffect(1 - (1 - PhotoOpenTransition.gridScale) * o)
+                        .opacity(covered ? 0 : 1 - (1 - PhotoOpenTransition.gridAlpha) * o)
+                }
             case .review:
                 content.opacity(o)
             }

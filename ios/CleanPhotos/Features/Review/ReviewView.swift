@@ -20,6 +20,7 @@ struct ReviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.reviewClose) private var reviewClose
     @Environment(\.reviewSharedEntry) private var sharedEntry
+    @Environment(\.reviewTransitioning) private var reviewTransitioning
     @ObservedObject private var shared = PhotoOpenTransition.shared
     /// Android navChrome：共享元素带进来时 400–520ms 淡入，收回时先 100ms 淡出。
     @State private var navChrome: NavChromeFade.State?
@@ -89,6 +90,7 @@ struct ReviewView: View {
     }
 
     private var animating: Bool { !flights.isEmpty || releaseCue != nil || entry != nil }
+    private var edgeBackEnabled: Bool { !reviewTransitioning && !compress.isConfirming && !endingSession }
 
     var body: some View {
         let _ = undoPulse.tick
@@ -220,6 +222,28 @@ struct ReviewView: View {
                 }
             }
         }
+        .edgeSwipeBack(
+            enabled: edgeBackEnabled,
+            onBegin: {
+                cancelDetailsToggle()
+                if playbackPinnedId == nil && session.currentPhoto != nil {
+                    pinPlayback()
+                }
+                if axis != nil {
+                    if past { setPast(false) }
+                    drag.set(0)
+                    dy = 0
+                    axis = nil
+                    withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+                }
+            },
+            onCancel: {
+                releasePlayback(after: DarkroomMotion.short)
+            },
+            onCommit: {
+                closeFromEdgeBack()
+            }
+        )
         .environment(\.locale, language.effectiveLocale)
         .statusBarHidden(false)
     }
@@ -899,6 +923,12 @@ struct ReviewView: View {
         handler(id, id.flatMap { images.image($0) })
     }
 
+    private func closeFromEdgeBack() {
+        compress.cancel()
+        library.flushDeferredSeen()
+        if let immediate = reviewClose.immediate { immediate() } else { dismiss() }
+    }
+
     /// .rv-top：40pt 玻璃返回 + 日期 15/20 500 + mono 10.5「星期 · 时间」相纸白 66%。没有右上角菜单。
     private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool) -> some View {
         ZStack {
@@ -1035,12 +1065,18 @@ struct ReviewView: View {
 
     // MARK: - Gesture
 
+    private func shouldDeferToEdgeBack(startLocation: CGPoint, translation: CGSize) -> Bool {
+        guard edgeBackEnabled, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
+        return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
+    }
+
     private func dragGesture(size: CGSize, insets: EdgeInsets) -> some Gesture {
         DragGesture(minimumDistance: ReviewTokens.touchSlop, coordinateSpace: .global)
             .onChanged { v in
                 if compress.isRunning { return }
                 let t = v.translation
                 if pinched { return } // 这次触摸里捏合过：单指位移交给缩放
+                if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: t) { return }
                 if axis == nil, zoom > 1.01 {
                     axis = .pan; panBase = zoomOffset
                     cancelDetailsToggle()
@@ -1057,6 +1093,7 @@ struct ReviewView: View {
             }
             .onEnded { v in
                 if compress.isRunning { return }
+                if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: v.translation) { return }
                 // 方向已经定过时，最后一段只出现在 onEnded 的 translation 里，也要并进 dx/dy 再判定。
                 switch ReviewGestureEnd.finish(pinched: pinched, axis: endAxis, translation: v.translation, panBase: panBase) {
                 case .pinch(let clearPan):

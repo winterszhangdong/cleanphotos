@@ -103,11 +103,19 @@ struct PhotosView: View {
             pager.setScrubActive(index != nil)
         }
         .fullScreenCover(item: $similarCompare) { route in
-            SimilarCompareView(groupKey: route.groupKey, photoId: route.photoId) {
-                similarCompare = nil
-            }
+            SimilarCompareView(
+                groupKey: route.groupKey,
+                photoId: route.photoId,
+                onClose: { similarCompare = nil },
+                onEdgeBack: {
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { similarCompare = nil }
+                }
+            )
             .environmentObject(library)
             .environmentObject(language)
+            .presentationBackground(.clear)
         }
         .onChange(of: library.sections) { _, _ in
             seedDevelopIfNeeded()

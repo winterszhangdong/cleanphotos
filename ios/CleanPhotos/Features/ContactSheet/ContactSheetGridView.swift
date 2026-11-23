@@ -247,7 +247,7 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        !(other is LeftEdgeBackGestureRecognizer)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -299,7 +299,7 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        finish(touches.first)
+        cancelGesture(touches.first)
     }
 
     override func reset() {
@@ -342,6 +342,22 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
             if let id = bridge.id(at: p) { bridge.parent.onCircle(id) }
         }
         start = point
+    }
+
+    private func cancelGesture(_ touch: UITouch?) {
+        timer?.invalidate()
+        let previous = mode
+        defer { state = .cancelled }
+        switch previous {
+        case .drag:
+            let point = touch?.location(in: nil) ?? .zero
+            bridge?.parent.onDrop(point)
+        case .peek:
+            bridge?.parent.onPeek(nil)
+        case .none, .stroke, .scroll:
+            break
+        }
+        (view as? UICollectionView)?.isScrollEnabled = true
     }
 
     private func finish(_ touch: UITouch?) {

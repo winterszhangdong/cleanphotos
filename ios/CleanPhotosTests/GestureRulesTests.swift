@@ -141,4 +141,55 @@ final class GestureRulesTests: XCTestCase {
         XCTAssertTrue(ReviewOpenGate.allows(partial: false, sessionOpen: false))
         XCTAssertFalse(ReviewOpenGate.allows(partial: false, sessionOpen: true))
     }
+
+    // MARK: I6 iOS 左侧边缘返回
+
+    func testEdgeZoneBoundary() {
+        XCTAssertFalse(EdgeSwipeBackRules.isInEdgeZone(startX: -0.1))
+        XCTAssertTrue(EdgeSwipeBackRules.isInEdgeZone(startX: 0))
+        XCTAssertTrue(EdgeSwipeBackRules.isInEdgeZone(startX: 12))
+        XCTAssertTrue(EdgeSwipeBackRules.isInEdgeZone(startX: 24))
+        XCTAssertFalse(EdgeSwipeBackRules.isInEdgeZone(startX: 24.1))
+        XCTAssertFalse(EdgeSwipeBackRules.isInEdgeZone(startX: 100))
+    }
+
+    func testEdgeDirectionDecision() {
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 3, dy: 0), .undecided)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 6, dy: 5.5), .undecided)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 6, dy: 5), .accept)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 12, dy: -4), .accept)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: -4, dy: 0), .reject)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 4, dy: 6), .reject)
+        XCTAssertEqual(EdgeSwipeBackRules.decideDirection(dx: 4, dy: -6), .reject)
+    }
+
+    func testEdgeCommitAndCancel() {
+        let w: CGFloat = 400
+        XCTAssertFalse(EdgeSwipeBackRules.shouldCommit(translationX: 100, velocityX: 100, width: 0))
+        XCTAssertFalse(EdgeSwipeBackRules.shouldCommit(translationX: 0, velocityX: 600, width: w))
+        XCTAssertFalse(EdgeSwipeBackRules.shouldCommit(translationX: -20, velocityX: 600, width: w))
+        XCTAssertTrue(EdgeSwipeBackRules.shouldCommit(translationX: 140, velocityX: 0, width: w))
+        XCTAssertFalse(EdgeSwipeBackRules.shouldCommit(translationX: 139, velocityX: 0, width: w))
+        XCTAssertTrue(EdgeSwipeBackRules.shouldCommit(translationX: 24, velocityX: 500, width: w))
+        XCTAssertFalse(EdgeSwipeBackRules.shouldCommit(translationX: 200, velocityX: -500, width: w))
+    }
+
+    func testEdgeProgressParallaxScrimAndShadow() {
+        XCTAssertEqual(EdgeSwipeBackRules.progress(translationX: -10, width: 400), 0)
+        XCTAssertEqual(EdgeSwipeBackRules.progress(translationX: 200, width: 400), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(EdgeSwipeBackRules.progress(translationX: 500, width: 400), 1)
+        XCTAssertEqual(EdgeSwipeBackRules.progress(translationX: 100, width: 0), 0)
+
+        XCTAssertEqual(EdgeSwipeBackRules.backdropOffset(progress: 0, width: 400), -112, accuracy: 0.001)
+        XCTAssertEqual(EdgeSwipeBackRules.backdropOffset(progress: 0.5, width: 400), -56, accuracy: 0.001)
+        XCTAssertEqual(EdgeSwipeBackRules.backdropOffset(progress: 1, width: 400), 0, accuracy: 0.001)
+
+        XCTAssertEqual(EdgeSwipeBackRules.scrimOpacity(progress: 0), EdgeSwipeBackRules.maxScrimOpacity, accuracy: 0.0001)
+        XCTAssertEqual(EdgeSwipeBackRules.scrimOpacity(progress: 0.5), EdgeSwipeBackRules.maxScrimOpacity * 0.5, accuracy: 0.0001)
+        XCTAssertEqual(EdgeSwipeBackRules.scrimOpacity(progress: 1), 0, accuracy: 0.0001)
+
+        XCTAssertEqual(EdgeSwipeBackRules.shadowOpacity(progress: 0), EdgeSwipeBackRules.maxShadowOpacity, accuracy: 0.0001)
+        XCTAssertEqual(EdgeSwipeBackRules.shadowOpacity(progress: 0.5), EdgeSwipeBackRules.maxShadowOpacity * 0.5, accuracy: 0.0001)
+        XCTAssertEqual(EdgeSwipeBackRules.shadowOpacity(progress: 1), 0, accuracy: 0.0001)
+    }
 }
