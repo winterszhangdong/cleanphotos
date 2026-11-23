@@ -2,6 +2,7 @@ import XCTest
 
 /// 清空垃圾桶录屏（#9 溶解 / #10 对话框），与 Android 同节奏：
 /// 清理页下滑 3 张 → 垃圾桶 → 清空（对话框）→ 点暗幕取消 → 再清空 → 删除 → 系统确认 → 溶解 → 空状态。
+@MainActor
 final class TrashDissolveRecordUITests: XCTestCase {
     func testRecordTrashDissolve() throws {
         let app = XCUIApplication()

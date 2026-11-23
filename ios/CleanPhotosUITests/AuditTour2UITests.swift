@@ -1,6 +1,7 @@
 import XCTest
 
 /// 审计第二段：小结规则、会话边缘、垃圾桶多选/清空、收藏空状态、全部看过了。
+@MainActor
 final class AuditTour2UITests: XCTestCase {
     var app: XCUIApplication!
     var out = "/tmp/cp-tour"

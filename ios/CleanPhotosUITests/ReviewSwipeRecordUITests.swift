@@ -2,6 +2,7 @@ import XCTest
 
 /// 清理页四个方向的真实拖动，供 simctl recordVideo 逐帧对比（与 Android `adb input swipe` 同速）。
 /// 每段手势之间停 2s，录屏里用 freezedetect 切段。
+@MainActor
 final class ReviewSwipeRecordUITests: XCTestCase {
     func testRecordReviewSwipes() throws {
         let app = XCUIApplication()

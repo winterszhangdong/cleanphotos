@@ -1045,7 +1045,7 @@ final class CompareDrag: ObservableObject {
 
 @MainActor
 private final class CompareDisplayLink: NSObject {
-    private var link: CADisplayLink?
+    nonisolated(unsafe) private var link: CADisplayLink?
     private let onFrame: @MainActor () -> Void
 
     init(onFrame: @escaping @MainActor () -> Void) {

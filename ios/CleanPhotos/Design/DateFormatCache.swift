@@ -2,6 +2,7 @@ import Foundation
 
 /// DateFormatter 创建 + 首次格式化要建 ICU 格式器（每次几百微秒到毫秒），视图 body 里每帧 new 一个会掉帧。
 /// 按 (locale, format) 缓存；只在主线程用。
+@MainActor
 enum DateFormatCache {
     private static var cache: [String: DateFormatter] = [:]
 

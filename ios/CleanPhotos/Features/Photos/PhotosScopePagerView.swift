@@ -140,7 +140,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
     private var dialDragStartX: CGFloat = 0
     private var animatingToIndex: Int?
     private var snapMode: SnapMode = .none
-    private var snapLink: CADisplayLink?
+    nonisolated(unsafe) private var snapLink: CADisplayLink?
     private var snapProxy: DisplayProxy?
     private var dragSelectActive = false
     private var currentStuckDayId: String?

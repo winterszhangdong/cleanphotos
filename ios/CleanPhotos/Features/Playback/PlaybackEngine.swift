@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 @preconcurrency import Photos
 
 struct PlaybackLoaded: Equatable {
@@ -23,10 +24,13 @@ enum LiveVideoCache {
         init(_ task: Task<URL, Error>) { self.task = task }
     }
 
-    private static let lock = NSLock()
-    private static var inflight: [String: Slot] = [:]
-    private static var prefetchTask: Task<Void, Never>?
-    private static var prefetchKey: String?
+    private struct Gate: Sendable {
+        var inflight: [String: Slot] = [:]
+        var prefetchTask: Task<Void, Never>?
+        var prefetchKey: String?
+    }
+
+    private static let gate = OSAllocatedUnfairLock(initialState: Gate())
 
     static func prefetch(_ asset: PHAsset) {
         guard PlaybackAsset.kind(of: asset) == .motion else { return }
@@ -35,22 +39,22 @@ enum LiveVideoCache {
             guard !Task.isCancelled else { return }
             _ = try? await file(for: asset)
         }
-        lock.withLock {
-            if prefetchKey != key {
-                prefetchTask?.cancel()
+        gate.withLock { g in
+            if g.prefetchKey != key {
+                g.prefetchTask?.cancel()
             } else {
-                prefetchTask?.cancel()
+                g.prefetchTask?.cancel()
             }
-            prefetchKey = key
-            prefetchTask = task
+            g.prefetchKey = key
+            g.prefetchTask = task
         }
     }
 
     static func cancelPrefetch() {
-        let existing: Task<Void, Never>? = lock.withLock {
-            let t = prefetchTask
-            prefetchTask = nil
-            prefetchKey = nil
+        let existing: Task<Void, Never>? = gate.withLock { g in
+            let t = g.prefetchTask
+            g.prefetchTask = nil
+            g.prefetchKey = nil
             return t
         }
         existing?.cancel()
@@ -58,15 +62,15 @@ enum LiveVideoCache {
 
     static func file(for asset: PHAsset) async throws -> URL {
         let key = asset.localIdentifier
-        let slot = lock.withLock { () -> Slot in
-            if let existing = inflight[key] { return existing }
+        let slot = gate.withLock { g -> Slot in
+            if let existing = g.inflight[key] { return existing }
             let created = Slot(Task.detached(priority: .userInitiated) { try await produce(asset) })
-            inflight[key] = created
+            g.inflight[key] = created
             return created
         }
         defer {
-            lock.withLock {
-                if inflight[key] === slot { inflight[key] = nil }
+            gate.withLock { g in
+                if g.inflight[key] === slot { g.inflight[key] = nil }
             }
         }
         return try await slot.task.value
@@ -408,10 +412,11 @@ final class PlaybackEngine: ObservableObject {
             guard !handle.isCancelled else { return }
             let reqID = PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { [weak self] item, info in
                 guard !handle.isCancelled else { return }
+                let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
+                let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
                 Task { @MainActor in
                     guard let self, token == self.token else { return }
-                    if (info?[PHImageCancelledKey] as? Bool) == true { return }
-                    let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
+                    if cancelled { return }
                     guard let item, !inCloud else {
                         self.loadFailed = true
                         return

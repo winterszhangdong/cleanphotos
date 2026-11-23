@@ -224,27 +224,27 @@ final class VideoCompressJobTests: XCTestCase {
         source: VideoCompressSource,
         log: SideEffects,
         cancelled: Bool = false,
-        write: @escaping (VideoCompressPlan.Output) async throws -> TimeInterval
+        write: @escaping @Sendable (VideoCompressPlan.Output) async throws -> TimeInterval
     ) async -> Result<String, VideoCompressFailure> {
         await VideoCompressJob.run(
             source: source,
             media: media,
             freeBytes: 5_000_000_000,
             makeTemp: { URL(fileURLWithPath: "/tmp/compress-test.mp4") },
-            write: { plan, _, _ in
+            write: { @Sendable plan, _, _ in
                 log.wrote = true
                 return try await write(plan)
             },
-            save: { request in
+            save: { @Sendable request in
                 log.saved = request
                 return "new-id"
             },
-            addFavorite: { log.favorites.append($0) },
-            markSeen: { log.seen.append($0) },
-            moveToTrash: { log.trashed.append($0) },
-            deleteFile: { _ in log.deleted += 1 },
-            isCancelled: { cancelled },
-            onProgress: { _ in }
+            addFavorite: { @Sendable in log.favorites.append($0) },
+            markSeen: { @Sendable in log.seen.append($0) },
+            moveToTrash: { @Sendable in log.trashed.append($0) },
+            deleteFile: { @Sendable _ in log.deleted += 1 },
+            isCancelled: { @Sendable in cancelled },
+            onProgress: { @Sendable _ in }
         )
     }
 }

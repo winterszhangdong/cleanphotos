@@ -176,7 +176,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     private var dragAnchorIndex: Int?
     private var dragLastId: String?
     private var dragBaseSelection: Set<String> = []
-    private var autoScrollLink: CADisplayLink?
+    nonisolated(unsafe) private var autoScrollLink: CADisplayLink?
     private var autoScrollProxy: AutoScrollProxy?
 
     var onTapPhoto: ((PhotoItem) -> Void)?
@@ -803,10 +803,11 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             }
         }
         guard !missing.isEmpty else { return }
+        let pending = missing
         rawResolveTask = Task { @MainActor [weak self] in
             let infos = await Task.detached(priority: .utility) {
                 var out: [String: AssetSizeCache.Info] = [:]
-                for entry in missing {
+                for entry in pending {
                     if Task.isCancelled { break }
                     let info = AssetSizeCache.shared.info(for: entry.asset)
                     if ScopeRules.isRawFileName(info.originalFilename) {

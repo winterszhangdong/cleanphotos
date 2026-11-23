@@ -7,7 +7,7 @@ options:
   developmentLanguage: en
 settings:
   base:
-    SWIFT_VERSION: "5.0"
+    SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     MARKETING_VERSION: "1.7.12"
     CURRENT_PROJECT_VERSION: "1"

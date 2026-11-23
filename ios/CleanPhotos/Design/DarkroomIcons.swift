@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import UIKit
 
@@ -29,35 +30,22 @@ enum DarkroomIcon: String, Hashable, CaseIterable {
 
 /// 内存缓存的模板图。UIKit 列表直接拿 `UIImage`；SwiftUI 用 `DarkroomIconView`。
 enum DarkroomIcons {
-    private static let lock = NSLock()
-    private static var cache: [String: UIImage] = [:]
+    private static let cache = OSAllocatedUnfairLock(initialState: [String: UIImage]())
 
     static func template(_ icon: DarkroomIcon, size: CGFloat) -> UIImage {
-        let scale = UIScreen.main.scale > 0 ? UIScreen.main.scale : 3
+        let scale = MainActor.assumeIsolated { UIScreen.main.scale > 0 ? UIScreen.main.scale : 3 }
         let key = "\(icon.rawValue)|\(size)|\(scale)"
-        lock.lock()
-        if let hit = cache[key] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
+        if let hit = cache.withLock({ $0[key] }) { return hit }
         let image = render(icon, size: size, scale: scale)
-        lock.lock()
-        cache[key] = image
-        lock.unlock()
+        cache.withLock { $0[key] = image }
         return image
     }
 
     /// 收藏页「整理」胶囊里的 14×10 小胶片：中间一条，上下两排 2×2 齿孔。
     static func filmMiniTemplate() -> UIImage {
-        let scale = UIScreen.main.scale > 0 ? UIScreen.main.scale : 3
+        let scale = MainActor.assumeIsolated { UIScreen.main.scale > 0 ? UIScreen.main.scale : 3 }
         let key = "film-mini|\(scale)"
-        lock.lock()
-        if let hit = cache[key] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
+        if let hit = cache.withLock({ $0[key] }) { return hit }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
@@ -70,9 +58,7 @@ enum DarkroomIcons {
                 c.fill(CGRect(x: x, y: 8, width: 2, height: 2))
             }
         }.withRenderingMode(.alwaysTemplate)
-        lock.lock()
-        cache[key] = image
-        lock.unlock()
+        cache.withLock { $0[key] = image }
         return image
     }
 

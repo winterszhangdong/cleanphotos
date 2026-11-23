@@ -2,6 +2,7 @@ import XCTest
 
 /// #20 读屏巡检：逐屏抓无障碍快照，列出「可交互却没名字」的元素（按钮/图片/开关无 label）。
 /// 输出行以 A11Y| 开头，脚本从 xcodebuild 日志里 grep。
+@MainActor
 final class A11ySweepUITests: XCTestCase {
     var app: XCUIApplication!
 

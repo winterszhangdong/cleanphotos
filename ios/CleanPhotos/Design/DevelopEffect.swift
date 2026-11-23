@@ -194,6 +194,7 @@ final class DevelopClock {
     }
 }
 
+@MainActor
 private final class DevelopClockProxy: NSObject {
     static let shared = DevelopClockProxy()
 

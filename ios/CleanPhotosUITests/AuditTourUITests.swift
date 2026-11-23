@@ -2,6 +2,7 @@ import XCTest
 
 /// 审计用：按真实用户顺序走一遍所有交互，每一步截图写到 TEST_RUNNER_OUT（宿主机目录）。
 /// 不做断言失败中断：找不到控件就记一条 MISSING 继续走，最后把日志写到 OUT/tour.log。
+@MainActor
 final class AuditTourUITests: XCTestCase {
     var app: XCUIApplication!
     var out = "/tmp/cp-tour"

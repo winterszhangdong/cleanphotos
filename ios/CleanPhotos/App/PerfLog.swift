@@ -2,6 +2,7 @@ import Foundation
 import os
 
 /// 启动/加载耗时打点：os_signpost（Instruments 可见）+ 一行 NSLog（`log stream` / Xcode 控制台可见）。
+@MainActor
 enum PerfLog {
     static let log = OSLog(subsystem: "com.winters.cleanphotos", category: .pointsOfInterest)
     /// 进程内首次访问的时间点；App.init 里先访问一次。
@@ -52,6 +53,7 @@ import QuartzCore
 /// 帧时间采样（启动参数 `-cpfps YES` 才开）：CADisplayLink 按屏幕最高刷新率跑，
 /// 记录相邻回调间隔；超过期望间隔 1.5 倍算掉帧，掉帧时长 = 间隔 − 期望间隔（近似 Apple hitch time）。
 /// stop 时打一行 `[cpfps] label frames=… dur=… hitchMs=… ratio=…ms/s max=… p95=… drops=…`。
+@MainActor
 final class FrameMonitor: NSObject {
     static let shared = FrameMonitor()
     static let enabled = UserDefaults.standard.bool(forKey: "cpfps")

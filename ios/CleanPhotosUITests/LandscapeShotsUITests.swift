@@ -1,6 +1,7 @@
 import XCTest
 
 /// 横屏检查（审查 I-U6 / I-U7 / I-U16）：网格、清理页教学、清理页、垃圾桶预览各截一张到 $OUT。
+@MainActor
 final class LandscapeShotsUITests: XCTestCase {
     func testLandscapeShots() throws {
         let out = ProcessInfo.processInfo.environment["OUT"] ?? "/tmp/cp-land"

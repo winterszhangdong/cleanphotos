@@ -5,9 +5,11 @@ import UIKit
 /// 列表滚动掉帧归因。启动参数 `-cpScrollProbe YES` 才会计数。
 /// 热路径只加整数；停稳（约 0.3s 没有新的滚动事件）打一行 `[cpscroll]`，并追加到 Library/Caches/cpscroll.log。
 /// 正常启动不采样。
+/// 计数只在主线程改。缩略图回调在后台，进 `thumb` 再跳回主线程。
+@MainActor
 final class ScrollProbe: NSObject {
     static let shared = ScrollProbe()
-    static let enabled = UserDefaults.standard.bool(forKey: "cpScrollProbe")
+    nonisolated static let enabled = UserDefaults.standard.bool(forKey: "cpScrollProbe")
 
     /// 当前页面名。滚动开始前由各页写上。
     var page = "unknown"
@@ -105,17 +107,20 @@ final class ScrollProbe: NSObject {
         tasks += 1
     }
 
-    func thumb(main: Bool, degraded: Bool) {
-        guard Self.enabled else { return }
-        let bump = {
-            self.arm()
-            if main { self.thumbMain += 1 }
-            if degraded { self.thumbDegraded += 1 } else { self.thumbFinal += 1 }
+    nonisolated static func thumb(main: Bool, degraded: Bool) {
+        guard enabled else { return }
+        let bump = { @MainActor in
+            let probe = ScrollProbe.shared
+            probe.arm()
+            if main { probe.thumbMain += 1 }
+            if degraded { probe.thumbDegraded += 1 } else { probe.thumbFinal += 1 }
         }
         if Thread.isMainThread {
-            bump()
+            MainActor.assumeIsolated(bump)
         } else {
-            DispatchQueue.main.async(execute: bump)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated(bump)
+            }
         }
     }
 
@@ -285,7 +290,7 @@ extension Notification.Name {
 
 /// `-cpScrollProbe YES` 时自己把四个列表甩一段，用来取样。只改滚动位置。
 enum ScrollProbeSweep {
-    private static var started = false
+    @MainActor private static var started = false
 
     @MainActor
     static func start() {
@@ -395,6 +400,7 @@ enum ScrollProbeSweep {
         return best
     }
 
+    @MainActor
     private static func visible(_ v: UIView, in window: UIWindow) -> Bool {
         var cur: UIView? = v
         while let view = cur {

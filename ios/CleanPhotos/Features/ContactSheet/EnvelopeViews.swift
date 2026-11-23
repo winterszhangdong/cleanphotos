@@ -139,9 +139,9 @@ struct FlapShape: Shape {
 
 /// 封口 3D 翻合。翻过 90° 后藏掉，平时不露在袋子上方。
 struct FlapFoldModifier: AnimatableModifier {
-    var progress: Double
+    nonisolated var progress: Double
 
-    var animatableData: Double {
+    nonisolated var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
@@ -374,7 +374,7 @@ struct EnvelopeFanOverlay: View {
 }
 
 struct EnvelopeFrameKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
+    static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
@@ -538,6 +538,7 @@ struct EnvelopeStrip<Content: View>: UIViewRepresentable {
         context.coordinator.host.rootView = content
     }
 
+    @MainActor
     final class Coordinator {
         let host: UIHostingController<Content>
         init(content: Content) {

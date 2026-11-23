@@ -21,13 +21,13 @@ final class PhotoOpenTransition: ObservableObject {
         }
     }
 
-    static let press: Double = 0.08
-    static let expandEnd: Double = 0.40
-    static let chromeFade: Double = 0.12
-    static let collapse: Double = 0.40
-    static let micro: Double = 0.10
-    static let gridScale: CGFloat = 0.96
-    static let gridAlpha: Double = 0.25
+    nonisolated static let press: Double = 0.08
+    nonisolated static let expandEnd: Double = 0.40
+    nonisolated static let chromeFade: Double = 0.12
+    nonisolated static let collapse: Double = 0.40
+    nonisolated static let micro: Double = 0.10
+    nonisolated static let gridScale: CGFloat = 0.96
+    nonisolated static let gridAlpha: Double = 0.25
 
     /// Android `SpringSpec.asEasing()`：弹簧在包络衰减到 0.001 的时刻收住，再归一化到 [0, 1]。
     nonisolated static func settleEase(_ f: Double) -> Double {
@@ -122,11 +122,13 @@ struct SharedFlightLayer: View {
 }
 
 /// 清理页通过环境拿到「收回」：传当前照片 id 与已加载的大图；没有宿主（fullScreenCover / 测试）时退回 dismiss。
-struct ReviewCloseAction {
-    var handler: ((String?, UIImage?) -> Void)?
+struct ReviewCloseAction: Sendable {
+    var handler: (@MainActor (String?, UIImage?) -> Void)?
 }
 
-private struct ReviewCloseKey: EnvironmentKey { static let defaultValue = ReviewCloseAction() }
+private struct ReviewCloseKey: EnvironmentKey {
+    static let defaultValue = ReviewCloseAction()
+}
 private struct ReviewSharedEntryKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {

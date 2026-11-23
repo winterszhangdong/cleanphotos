@@ -2,6 +2,7 @@ import XCTest
 
 /// 最终对照：按设计稿 01–17 的状态逐个截图到 $OUT（NN-name-ios.png）。
 /// 前提：CP-Audit 刚 seed + 重装（首次启动无权限，教学未看过）。03 / 04（拎起过阈值）在录屏里取帧。
+@MainActor
 final class FinalShotsUITests: XCTestCase {
     var app: XCUIApplication!
     var out = "/tmp/cp-final"

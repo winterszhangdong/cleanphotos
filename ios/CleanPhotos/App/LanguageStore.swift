@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 import Combine
 
@@ -91,18 +92,15 @@ final class LanguageStore: ObservableObject {
 
 enum L10n {
     /// 显式 locale 的 String(localized:) 不走 CFBundle 的表缓存，每次都 open/读 .strings 文件（清理页每帧几十次），这里自己缓存。
-    private static var cache: [String: String] = [:]
-    private static let lock = NSLock()
+    private static let cache = OSAllocatedUnfairLock(initialState: [String: String]())
 
     static func string(_ key: String, locale: Locale) -> String {
         let k = locale.identifier + "\u{1}" + key
-        lock.lock()
-        if !PerfLegacy.on, let v = cache[k] { lock.unlock(); return v }
-        lock.unlock()
+        if !PerfLegacy.on, let v = cache.withLock({ $0[k] }) { return v }
         var resource = LocalizedStringResource(String.LocalizationValue(stringLiteral: key))
         resource.locale = locale
         let v = String(localized: resource)
-        lock.lock(); cache[k] = v; lock.unlock()
+        cache.withLock { $0[k] = v }
         return v
     }
 

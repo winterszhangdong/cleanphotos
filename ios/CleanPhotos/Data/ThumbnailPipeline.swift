@@ -84,8 +84,9 @@ final class ThumbnailToken: @unchecked Sendable {
             op.cancel()
         }
         if id != PHInvalidImageRequestID, let mgr {
-            let cancelWork = {
-                mgr.cancelImageRequest(id)
+            let manager = UncheckedBox(mgr)
+            let cancelWork = { @Sendable in
+                manager.value.cancelImageRequest(id)
             }
             if let queue {
                 let op = BlockOperation(block: cancelWork)
@@ -108,7 +109,8 @@ final class ThumbnailPipeline {
     nonisolated let cachingOptions: PHImageRequestOptions
     nonisolated let displayScale: CGFloat
 
-    nonisolated let cache = NSCache<NSString, UIImage>()
+    /// `NSCache` 自己加锁。外面包一层，后台预取的 `@Sendable` 闭包才能带着它走。
+    nonisolated let cache = UncheckedBox(NSCache<NSString, UIImage>())
     nonisolated let photoKitQueue: OperationQueue
     nonisolated let prefetchQueue: OperationQueue
     nonisolated let decodeQueue: OperationQueue
@@ -175,8 +177,8 @@ final class ThumbnailPipeline {
         fdQ.qualityOfService = .userInitiated
         self.fullDecodeQueue = fdQ
 
-        self.cache.countLimit = 800
-        self.cache.totalCostLimit = 160 * 1024 * 1024
+        self.cache.value.countLimit = 800
+        self.cache.value.totalCostLimit = 160 * 1024 * 1024
     }
 
     nonisolated func targetSize(side: CGFloat) -> CGSize {
@@ -188,7 +190,7 @@ final class ThumbnailPipeline {
     func cached(id: String, side: CGFloat, style: ThumbnailStyle) -> UIImage? {
         let px = ThumbnailCacheKey.pixelSide(points: side, scale: displayScale)
         let key = ThumbnailCacheKey.make(assetId: id, pixelSide: px, style: style)
-        return cache.object(forKey: key as NSString)
+        return cache.value.object(forKey: key as NSString)
     }
 
     func request(
@@ -210,7 +212,7 @@ final class ThumbnailPipeline {
 
         let fetchOp = BlockOperation {
             guard !token.isCancelled else { return }
-            if let hit = cache.object(forKey: key as NSString) {
+            if let hit = cache.value.object(forKey: key as NSString) {
                 token.markFinalDelivered()
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -232,7 +234,7 @@ final class ThumbnailPipeline {
                 let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
                 if degraded && token.hasDeliveredFinal { return }
                 if ScrollProbe.enabled {
-                    ScrollProbe.shared.thumb(main: Thread.isMainThread, degraded: degraded)
+                    ScrollProbe.thumb(main: Thread.isMainThread, degraded: degraded)
                 }
 
                 let decodeOp = BlockOperation {
@@ -249,7 +251,7 @@ final class ThumbnailPipeline {
                         token.markFinalDelivered()
                         let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height }
                             ?? Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4)
-                        cache.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
+                        cache.value.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
                     } else if token.hasDeliveredFinal {
                         return
                     }
@@ -344,7 +346,7 @@ final class ThumbnailPipeline {
     func prefetch(asset: PHAsset, side: CGFloat, style: ThumbnailStyle) -> ThumbnailToken? {
         let px = ThumbnailCacheKey.pixelSide(points: side, scale: displayScale)
         let key = ThumbnailCacheKey.make(assetId: asset.localIdentifier, pixelSide: px, style: style)
-        if cache.object(forKey: key as NSString) != nil {
+        if cache.value.object(forKey: key as NSString) != nil {
             return nil
         }
 
@@ -373,7 +375,7 @@ final class ThumbnailPipeline {
                     self.prefetchLock.unlock()
                 }
             }
-            guard !token.isCancelled, cache.object(forKey: key as NSString) == nil else { return }
+            guard !token.isCancelled, cache.value.object(forKey: key as NSString) == nil else { return }
 
             var fetched: UIImage?
             var isDegraded = false
@@ -397,7 +399,7 @@ final class ThumbnailPipeline {
             guard !token.isCancelled else { return }
             let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height }
                 ?? Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4)
-            cache.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
+            cache.value.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
         }
         op.queuePriority = .low
         token.attachOperation(op)
@@ -493,8 +495,9 @@ final class ThumbnailPrefetchWindow {
         let mgr = pipeline.imageManager
         let target = pipeline.targetSize(side: side)
         let opts = pipeline.cachingOptions
+        let batch = UncheckedBox(added)
         let op = BlockOperation {
-            mgr.startCachingImages(for: added, targetSize: target, contentMode: .aspectFill, options: opts)
+            mgr.startCachingImages(for: batch.value, targetSize: target, contentMode: .aspectFill, options: opts)
         }
         op.queuePriority = .low
         pipeline.photoKitQueue.addOperation(op)
@@ -514,8 +517,9 @@ final class ThumbnailPrefetchWindow {
         let mgr = pipeline.imageManager
         let target = pipeline.targetSize(side: cachedSide)
         let opts = pipeline.cachingOptions
+        let batch = UncheckedBox(removed)
         let op = BlockOperation {
-            mgr.stopCachingImages(for: removed, targetSize: target, contentMode: .aspectFill, options: opts)
+            mgr.stopCachingImages(for: batch.value, targetSize: target, contentMode: .aspectFill, options: opts)
         }
         op.queuePriority = .low
         pipeline.photoKitQueue.addOperation(op)
@@ -532,8 +536,9 @@ final class ThumbnailPrefetchWindow {
             let mgr = pipeline.imageManager
             let target = pipeline.targetSize(side: cachedSide)
             let opts = pipeline.cachingOptions
+            let batch = assets
             let op = BlockOperation {
-                mgr.stopCachingImages(for: assets, targetSize: target, contentMode: .aspectFill, options: opts)
+                mgr.stopCachingImages(for: batch, targetSize: target, contentMode: .aspectFill, options: opts)
             }
             op.queuePriority = .low
             pipeline.photoKitQueue.addOperation(op)

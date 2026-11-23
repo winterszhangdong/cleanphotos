@@ -661,7 +661,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         imageManager.requestImage(for: asset, targetSize: thumbTarget(side: side), contentMode: .aspectFill, options: thumbOptions) { image, info in
             if ScrollProbe.enabled {
                 let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                ScrollProbe.shared.thumb(main: Thread.isMainThread, degraded: degraded)
+                ScrollProbe.thumb(main: Thread.isMainThread, degraded: degraded)
             }
             completion(image)
         }

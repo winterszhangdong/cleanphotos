@@ -2,6 +2,7 @@ import XCTest
 
 /// 清理页左右翻页帧时间压测（配合 App 内 FrameMonitor，`-cpfps YES`）。
 /// 结果写在 App 沙盒 Library/Caches/cpfps.log，scripts/perf-swipe.sh 取出来。
+@MainActor
 final class PerfSwipeUITests: XCTestCase {
     private func run(label: String, velocity: CGFloat, count: Int, gap: UInt32) {
         let app = XCUIApplication()

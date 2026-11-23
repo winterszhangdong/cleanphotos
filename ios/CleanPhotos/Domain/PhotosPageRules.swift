@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /**
  * 日期滑块气泡的一行日期。中文「2024年8月3日」，英文「Aug 3, 2024」。
@@ -35,43 +36,45 @@ enum ScrubDateFormat {
 
     static func shortMonths(locale: Locale) -> [String] {
         let key = locale.identifier
-        lock.lock()
-        if let cached = monthNames[key] {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
+        if let cached = cache.withLock({ $0.monthNames[key] }) { return cached }
         let names = (1...12).map { shortMonth($0, locale: locale) }
-        lock.lock()
-        monthNames[key] = names
-        lock.unlock()
+        cache.withLock { $0.monthNames[key] = names }
         return names
     }
 
-    private static let lock = NSLock()
-    private static var monthNames: [String: [String]] = [:]
-    private static var formatters: [String: DateFormatter] = [:]
+    /// `DateFormatter` 不是 `Sendable`，只在锁里调用。
+    private struct HeldFormatter: @unchecked Sendable {
+        let value: DateFormatter
+    }
+
+    private struct Cache: Sendable {
+        var monthNames: [String: [String]] = [:]
+        var formatters: [String: HeldFormatter] = [:]
+    }
+
+    private static let cache = OSAllocatedUnfairLock(initialState: Cache())
 
     private static func shortMonth(_ month: Int, locale: Locale) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
         let date = calendar.date(from: DateComponents(year: 2000, month: month, day: 1))!
-        return monthFormatter(locale).string(from: date)
-    }
-
-    private static func monthFormatter(_ locale: Locale) -> DateFormatter {
         let key = locale.identifier
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = formatters[key] { return cached }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = locale
-        let created = DateFormatter()
-        created.locale = locale
-        created.calendar = calendar
-        created.dateFormat = "MMM"
-        formatters[key] = created
-        return created
+        return cache.withLock { state in
+            let formatter: DateFormatter
+            if let cached = state.formatters[key] {
+                formatter = cached.value
+            } else {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.locale = locale
+                let created = DateFormatter()
+                created.locale = locale
+                created.calendar = calendar
+                created.dateFormat = "MMM"
+                state.formatters[key] = HeldFormatter(value: created)
+                formatter = created
+            }
+            return formatter.string(from: date)
+        }
     }
 }
 

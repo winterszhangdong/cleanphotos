@@ -1990,14 +1990,15 @@ private struct HorizontalFollow<Content: View>: View {
             let towards = role > 0 ? min(0, dx) : max(0, dx)
             return Double(max(0, 1 - ReviewMath.enteringBrightness(towards, width: width)))
         }()
+        let x = (active ? baseX : 0) + dx
         content
             .overlay {
                 if veil > 0.001 {
                     Color.black.opacity(veil).allowsHitTesting(false)
                 }
             }
-            .visualEffect { view, _ in
-                view.offset(x: (active ? baseX : 0) + dx)
+            .visualEffect { [x] view, _ in
+                view.offset(x: x)
             }
     }
 }

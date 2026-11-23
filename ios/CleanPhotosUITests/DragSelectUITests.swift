@@ -2,6 +2,7 @@ import XCTest
 
 /// Drives the real long-press → drag-select gesture on the Photos grid and saves screenshots.
 /// Output dir: env CLEANPHOTOS_VERIFY_DIR (set via TEST_RUNNER_ prefix) or /tmp.
+@MainActor
 final class DragSelectUITests: XCTestCase {
     private var outDir: String {
         ProcessInfo.processInfo.environment["CLEANPHOTOS_VERIFY_DIR"] ?? NSTemporaryDirectory()

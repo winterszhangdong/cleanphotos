@@ -125,7 +125,8 @@ final class VideoCompressController: ObservableObject {
             makeTemp: { VideoCompressor.makeTempURL() },
             write: { plan, url, progress in
                 guard let av else { throw VideoCompressWriteError.unsupported }
-                return try await VideoCompressor.write(av, plan: plan, to: url, isCancelled: { flag.isCancelled }) { fraction in
+                nonisolated(unsafe) let asset = av
+                return try await VideoCompressor.write(asset, plan: plan, to: url, isCancelled: { flag.isCancelled }) { fraction in
                     progress(fraction)
                 }
             },

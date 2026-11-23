@@ -479,9 +479,9 @@ final class ReviewImageStore: ObservableObject {
 
 /// 只在 key 变化时才重算内容的包装：拖动时父视图每帧都在算 body，页内容 / 顶栏 / 导航这些跟 dx 无关的部分直接跳过。
 struct EquatableBox<Key: Equatable, Content: View>: View, Equatable {
-    let key: Key
+    nonisolated(unsafe) let key: Key
     @ViewBuilder let content: () -> Content
-    static func == (a: Self, b: Self) -> Bool { !PerfLegacy.on && a.key == b.key }
+    nonisolated static func == (a: Self, b: Self) -> Bool { !PerfLegacy.on && a.key == b.key }
     var body: some View { content() }
 }
 
@@ -581,7 +581,7 @@ final class ReviewDragModel: ObservableObject {
 
 @MainActor
 private final class ReviewDragLink: NSObject {
-    private var link: CADisplayLink?
+    nonisolated(unsafe) private var link: CADisplayLink?
     private let onFrame: @MainActor () -> Void
 
     init(onFrame: @escaping @MainActor () -> Void) {

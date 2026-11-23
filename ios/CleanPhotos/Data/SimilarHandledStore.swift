@@ -2,6 +2,7 @@ import Foundation
 
 /// 已处理的相似组。进程重启后哈希会重算，这些 key 仍把对应组藏掉。
 /// 每条是「还会留在相册里的 id」升序逗号连接，至少两张。
+@MainActor
 final class SimilarHandledStore {
     static let shared = SimilarHandledStore()
     private let defaultsKey = "cleanphotos.similar.handled"

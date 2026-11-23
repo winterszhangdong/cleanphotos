@@ -477,10 +477,11 @@ final class SimilarPageView: UIView, UICollectionViewDataSource, UICollectionVie
             }
         }
         guard !missing.isEmpty else { return }
+        let pending = missing
         rawResolveTask = Task { @MainActor [weak self] in
             let raws = await Task.detached(priority: .utility) {
                 var set = Set<String>()
-                for entry in missing {
+                for entry in pending {
                     if Task.isCancelled { break }
                     let info = AssetSizeCache.shared.info(for: entry.asset)
                     if ScopeRules.isRawFileName(info.originalFilename) {

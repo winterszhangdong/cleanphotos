@@ -296,26 +296,27 @@ enum VideoCompressor {
     }
 
     private static func requestLocalAsset(_ asset: PHAsset) async -> (asset: AVAsset?, inCloud: Bool) {
-        await withCheckedContinuation { cont in
+        let boxed = await withCheckedContinuation { cont in
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = false
             options.deliveryMode = .highQualityFormat
             options.version = .current
-            let gate = ResumeOnce<(asset: AVAsset?, inCloud: Bool)>()
+            let gate = ResumeOnce<UncheckedBox<(asset: AVAsset?, inCloud: Bool)>>()
             PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { av, _, info in
                 let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
                 let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
                 if cancelled {
-                    gate.resume(cont, returning: (asset: nil, inCloud: inCloud))
+                    gate.resume(cont, returning: UncheckedBox((asset: nil, inCloud: inCloud)))
                     return
                 }
-                gate.resume(cont, returning: (asset: av, inCloud: inCloud))
+                gate.resume(cont, returning: UncheckedBox((asset: av, inCloud: inCloud)))
             }
         }
+        return (boxed.value.asset, boxed.value.inCloud)
     }
 }
 
-private final class ResumeOnce<T>: @unchecked Sendable {
+private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
 

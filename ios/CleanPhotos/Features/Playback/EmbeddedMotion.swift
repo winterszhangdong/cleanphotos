@@ -1,10 +1,11 @@
 import Foundation
+import os
 import Photos
 
 /// 厂商嵌在 JPEG / HEIC 里的视频。只在要播的那一张（以及下一张预取）和相似对比的当前大图上读文件。
 /// 读失败抛错，调用方当成静图。识别为「不是动态照片」会记住；失败不记住。
 enum EmbeddedMotionCache {
-    private struct Memo {
+    private struct Memo: Sendable {
         var video: MotionPhotoVideo?
         var file: URL?
         var located: Bool
@@ -44,13 +45,16 @@ enum EmbeddedMotionCache {
         }
     }
 
-    private static let lock = NSLock()
-    private static var memo: [String: Memo] = [:]
-    private static var order: [String] = []
-    private static var inflightFile: [String: FileSlot] = [:]
-    private static var inflightLocate: [String: LocateSlot] = [:]
-    private static var prefetchTask: Task<Void, Never>?
-    private static var prefetchKey: String?
+    private struct Store: Sendable {
+        var memo: [String: Memo] = [:]
+        var order: [String] = []
+        var inflightFile: [String: FileSlot] = [:]
+        var inflightLocate: [String: LocateSlot] = [:]
+        var prefetchTask: Task<Void, Never>?
+        var prefetchKey: String?
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: Store())
     private static let streamGate = MotionStreamGate()
     private static let cap = 256
     private static let embeddable = ["jpg", "jpeg", "heic", "heif", "avif"]
@@ -58,31 +62,28 @@ enum EmbeddedMotionCache {
     static func prefetch(_ asset: PHAsset) {
         guard asset.mediaType == .image, !asset.mediaSubtypes.contains(.photoLive) else { return }
         let key = asset.localIdentifier
-        lock.lock()
-        if let cached = memo[key], cached.located {
-            let needsMaterialize = cached.video != nil && cached.file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
-            if !needsMaterialize {
-                lock.unlock()
-                return
+        state.withLock { s in
+            if let cached = s.memo[key], cached.located {
+                let needsMaterialize = cached.video != nil && cached.file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+                if !needsMaterialize { return }
+            }
+            s.prefetchTask?.cancel()
+            s.prefetchKey = key
+            s.prefetchTask = Task.detached(priority: .utility) {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                _ = try? await file(for: asset)
             }
         }
-        prefetchTask?.cancel()
-        prefetchKey = key
-        let task = Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            guard !Task.isCancelled else { return }
-            _ = try? await file(for: asset)
-        }
-        prefetchTask = task
-        lock.unlock()
     }
 
     static func cancelPrefetch() {
-        lock.lock()
-        let task = prefetchTask
-        prefetchTask = nil
-        prefetchKey = nil
-        lock.unlock()
+        let task = state.withLock { s -> Task<Void, Never>? in
+            let task = s.prefetchTask
+            s.prefetchTask = nil
+            s.prefetchKey = nil
+            return task
+        }
         task?.cancel()
     }
 
@@ -91,8 +92,8 @@ enum EmbeddedMotionCache {
         guard asset.mediaType == .image else { return nil }
         let key = asset.localIdentifier
         if let cached = cached(key), cached.located { return cached.video }
-        let slot: LocateSlot = lock.withLock {
-            if let existing = inflightLocate[key] {
+        let slot: LocateSlot = state.withLock { s in
+            if let existing = s.inflightLocate[key] {
                 existing.waiters += 1
                 return existing
             }
@@ -101,16 +102,16 @@ enum EmbeddedMotionCache {
             }
             let created = LocateSlot(task)
             created.waiters = 1
-            inflightLocate[key] = created
+            s.inflightLocate[key] = created
             return created
         }
         let leave = LeaveFlag()
-        let release = {
+        let release = { @Sendable in
             guard leave.claim() else { return }
-            let cancelTask: Task<MotionPhotoVideo?, Error>? = lock.withLock {
+            let cancelTask: Task<MotionPhotoVideo?, Error>? = state.withLock { s in
                 slot.waiters = max(0, slot.waiters - 1)
                 if slot.waiters == 0 {
-                    if inflightLocate[key] === slot { inflightLocate[key] = nil }
+                    if s.inflightLocate[key] === slot { s.inflightLocate[key] = nil }
                     return slot.task
                 }
                 return nil
@@ -146,8 +147,8 @@ enum EmbeddedMotionCache {
             if cached.located, cached.video == nil { return nil }
             if let file = cached.file, FileManager.default.fileExists(atPath: file.path) { return file }
         }
-        let slot: FileSlot = lock.withLock {
-            if let existing = inflightFile[key] {
+        let slot: FileSlot = state.withLock { s in
+            if let existing = s.inflightFile[key] {
                 existing.waiters += 1
                 return existing
             }
@@ -156,16 +157,16 @@ enum EmbeddedMotionCache {
             }
             let created = FileSlot(task)
             created.waiters = 1
-            inflightFile[key] = created
+            s.inflightFile[key] = created
             return created
         }
         let leave = LeaveFlag()
-        let release = {
+        let release = { @Sendable in
             guard leave.claim() else { return }
-            let cancelTask: Task<URL?, Error>? = lock.withLock {
+            let cancelTask: Task<URL?, Error>? = state.withLock { s in
                 slot.waiters = max(0, slot.waiters - 1)
                 if slot.waiters == 0 {
-                    if inflightFile[key] === slot { inflightFile[key] = nil }
+                    if s.inflightFile[key] === slot { s.inflightFile[key] = nil }
                     return slot.task
                 }
                 return nil
@@ -219,25 +220,25 @@ enum EmbeddedMotionCache {
     }
 
     private static func cached(_ key: String) -> Memo? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let found = memo[key] else { return nil }
-        if let index = order.firstIndex(of: key) {
-            order.remove(at: index)
-            order.append(key)
+        state.withLock { s in
+            guard let found = s.memo[key] else { return nil }
+            if let index = s.order.firstIndex(of: key) {
+                s.order.remove(at: index)
+                s.order.append(key)
+            }
+            return found
         }
-        return found
     }
 
     private static func store(_ key: String, _ value: Memo) {
-        lock.lock()
-        defer { lock.unlock() }
-        memo[key] = value
-        if let index = order.firstIndex(of: key) { order.remove(at: index) }
-        order.append(key)
-        while order.count > cap {
-            let eldest = order.removeFirst()
-            memo[eldest] = nil
+        state.withLock { s in
+            s.memo[key] = value
+            if let index = s.order.firstIndex(of: key) { s.order.remove(at: index) }
+            s.order.append(key)
+            while s.order.count > cap {
+                let eldest = s.order.removeFirst()
+                s.memo[eldest] = nil
+            }
         }
     }
 

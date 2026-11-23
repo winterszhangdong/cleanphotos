@@ -58,14 +58,14 @@ enum VideoCompressJob {
         media: VideoCompressMedia,
         freeBytes: Int64,
         makeTemp: () -> URL,
-        write: (_ plan: VideoCompressPlan.Output, _ url: URL, _ onProgress: @escaping (Double) -> Void) async throws -> TimeInterval,
+        write: (_ plan: VideoCompressPlan.Output, _ url: URL, _ onProgress: @escaping @Sendable (Double) -> Void) async throws -> TimeInterval,
         save: (VideoCompressSaveRequest) async throws -> String,
         addFavorite: (String) -> Void,
         markSeen: (String) -> Void,
         moveToTrash: (String) -> Void,
         deleteFile: (URL) -> Void,
         isCancelled: () -> Bool,
-        onProgress: @escaping (Double) -> Void
+        onProgress: @escaping @Sendable (Double) -> Void
     ) async -> Result<String, VideoCompressFailure> {
         if isCancelled() { return .failure(.cancelled) }
         let facts: VideoCompressMediaFacts

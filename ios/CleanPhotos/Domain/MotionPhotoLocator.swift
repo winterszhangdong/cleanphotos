@@ -1,7 +1,7 @@
 import Foundation
 
 /// 内嵌视频在原文件里的字节范围。识别不到就是 nil。
-struct MotionPhotoVideo: Equatable {
+struct MotionPhotoVideo: Equatable, Sendable {
     var offset: Int64
     var length: Int64
 }
