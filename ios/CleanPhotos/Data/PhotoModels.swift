@@ -1,31 +1,175 @@
 import Foundation
 import Photos
 
-/// 线程安全的文件大小缓存：只在真正要显示/统计大小时才查 PHAssetResource。
+/// 线程安全的文件大小缓存：只在真正要显示/统计大小时才查 PHAssetResource，并按修改时间与尺寸校验落盘复用。
 final class AssetSizeCache: @unchecked Sendable {
     static let shared = AssetSizeCache()
-    struct Info { let bytes: Int64; let name: String?; let originalFilename: String? }
-    private var map: [String: Info] = [:]
+    struct Info: Sendable { let bytes: Int64; let name: String?; let originalFilename: String? }
+    private struct StoredEntry {
+        var stamp: AssetStamp
+        var info: Info
+    }
+
+    private var map: [String: StoredEntry] = [:]
     private let lock = NSLock()
+    private var diskLoaded = false
+    private var dirty = false
+    private var persistWorkItem: DispatchWorkItem?
+    private let ioQueue = DispatchQueue(label: "cleanphotos.assetfactscache.io", qos: .utility)
+
+    private static let fileSizeSelector = NSSelectorFromString("fileSize")
+    private static let cacheFileURL: URL? = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?
+        .appendingPathComponent("asset_facts_v1.bin")
+
+    static func stamp(for asset: PHAsset) -> AssetStamp {
+        let modMs = Int64(((asset.modificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        return AssetStamp(
+            modMillis: modMs,
+            pixelWidth: Int32(clamping: asset.pixelWidth),
+            pixelHeight: Int32(clamping: asset.pixelHeight)
+        )
+    }
+
+    func loadFromDiskIfNeeded() {
+        lock.lock()
+        let already = diskLoaded
+        lock.unlock()
+        guard !already, let url = Self.cacheFileURL else { return }
+        let decoded: [String: AssetFactRecord]
+        if let data = try? Data(contentsOf: url) {
+            decoded = AssetFactsCacheCodec.decode(data)
+        } else {
+            decoded = [:]
+        }
+        lock.lock()
+        if !diskLoaded {
+            for (id, rec) in decoded where map[id] == nil {
+                let stem = AssetFilenameRule.displayStem(rec.originalFilename)
+                map[id] = StoredEntry(
+                    stamp: rec.stamp,
+                    info: Info(bytes: rec.bytes, name: stem, originalFilename: rec.originalFilename)
+                )
+            }
+            diskLoaded = true
+        }
+        lock.unlock()
+    }
+
+    /// 用图库最新资产列表校验磁盘/内存缓存，剔除已改过或已删除的条目。
+    func reconcile(assets: [PHAsset], pruneMissing: Bool) {
+        loadFromDiskIfNeeded()
+        var stamps: [(id: String, stamp: AssetStamp)] = []
+        stamps.reserveCapacity(assets.count)
+        for asset in assets {
+            stamps.append((asset.localIdentifier, Self.stamp(for: asset)))
+        }
+        let validIds: Set<String>? = (pruneMissing && !assets.isEmpty) ? Set(stamps.map(\.id)) : nil
+
+        lock.lock()
+        var changed = false
+        for pair in stamps {
+            if let existing = map[pair.id], existing.stamp != pair.stamp {
+                map.removeValue(forKey: pair.id)
+                changed = true
+            }
+        }
+        if let validIds {
+            for key in Array(map.keys) where !validIds.contains(key) {
+                map.removeValue(forKey: key)
+                changed = true
+            }
+        }
+        if changed {
+            dirty = true
+            schedulePersistLocked()
+        }
+        lock.unlock()
+    }
+
+    /// 一次性锁内筛选尚未缓存（或修改时间/像素尺寸已变化）的资产。
+    func uncachedAssets(in items: [PhotoItem]) -> [(id: String, asset: PHAsset)] {
+        loadFromDiskIfNeeded()
+        var missing: [(id: String, asset: PHAsset)] = []
+        lock.lock()
+        for item in items {
+            let s = Self.stamp(for: item.asset)
+            if let entry = map[item.id], entry.stamp == s {
+                continue
+            }
+            missing.append((item.id, item.asset))
+        }
+        lock.unlock()
+        return missing
+    }
+
+    func bytesSnapshot() -> [String: Int64] {
+        lock.lock()
+        defer { lock.unlock() }
+        var out: [String: Int64] = [:]
+        out.reserveCapacity(map.count)
+        for (id, entry) in map {
+            out[id] = entry.info.bytes
+        }
+        return out
+    }
+
+    func screenshotNameIdsSnapshot(in ids: [String]) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        var out = Set<String>()
+        for id in ids {
+            if let file = map[id]?.info.originalFilename,
+               ScopeRules.filenameLooksLikeScreenshot(file) {
+                out.insert(id)
+            }
+        }
+        return out
+    }
+
+    func storeBatch(_ entries: [(id: String, stamp: AssetStamp, info: Info)]) {
+        guard !entries.isEmpty else { return }
+        lock.lock()
+        for entry in entries {
+            map[entry.id] = StoredEntry(stamp: entry.stamp, info: entry.info)
+        }
+        dirty = true
+        schedulePersistLocked()
+        lock.unlock()
+    }
+
+    func flushToDiskIfNeeded() {
+        guard !PerfDryRun.on else { return }
+        lock.lock()
+        let shouldWrite = dirty
+        persistWorkItem?.cancel()
+        persistWorkItem = nil
+        lock.unlock()
+        guard shouldWrite else { return }
+        ioQueue.async { [weak self] in
+            self?.writeSnapshotToDisk()
+        }
+    }
 
     func bytes(for asset: PHAsset) -> Int64 { info(for: asset).bytes }
 
     /// 已经算过的大小（没算过返回 nil，不触发 PHAssetResource 查询）。
     func cachedBytes(_ id: String) -> Int64? {
         lock.lock(); defer { lock.unlock() }
-        return map[id]?.bytes
+        return map[id]?.info.bytes
     }
 
     /// 已经算过的原始文件名（含扩展名）。没算过返回 nil，不查 PHAssetResource。
     func cachedOriginalFilename(_ id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
-        return map[id]?.originalFilename
+        return map[id]?.info.originalFilename
     }
 
     /// 已经查过的文件信息（含文件名与字节数）。没查过返回 nil，不触发 PHAssetResource 查询。
     func cachedInfo(_ id: String) -> Info? {
         lock.lock(); defer { lock.unlock() }
-        return map[id]
+        return map[id]?.info
     }
 
     /// 异步查询文件信息，避免在主线程视图求值期间同步调用 PHAssetResource。
@@ -42,12 +186,21 @@ final class AssetSizeCache: @unchecked Sendable {
     func name(for asset: PHAsset) -> String? { info(for: asset).name }
 
     func info(for asset: PHAsset) -> Info {
+        loadFromDiskIfNeeded()
         let id = asset.localIdentifier
+        let s = Self.stamp(for: asset)
         lock.lock()
-        if let v = map[id] { lock.unlock(); return v }
+        if let entry = map[id], entry.stamp == s {
+            lock.unlock()
+            return entry.info
+        }
         lock.unlock()
         let v = Self.compute(asset)
-        lock.lock(); map[id] = v; lock.unlock()
+        lock.lock()
+        map[id] = StoredEntry(stamp: s, info: v)
+        dirty = true
+        schedulePersistLocked()
+        lock.unlock()
         return v
     }
 
@@ -55,21 +208,58 @@ final class AssetSizeCache: @unchecked Sendable {
     func prefetch(_ assets: [PHAsset]) {
         guard !assets.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            for a in assets { _ = self.info(for: a) }
+            for a in assets {
+                autoreleasepool { _ = self.info(for: a) }
+            }
         }
     }
 
-    private static func compute(_ asset: PHAsset) -> Info {
+    static func compute(_ asset: PHAsset) -> Info {
         let resources = PHAssetResource.assetResources(for: asset)
         let original = resources.first?.originalFilename
-        let name = original.map { ($0 as NSString).deletingPathExtension }
+        let name = AssetFilenameRule.displayStem(original)
         guard let r = resources.first(where: { $0.type == .photo || $0.type == .fullSizePhoto || $0.type == .video }) ?? resources.first else {
             return Info(bytes: 0, name: name, originalFilename: original)
         }
         // fileSize 是非公开属性：先确认还在，免得哪个系统版本去掉后 value(forKey:) 抛 NSUnknownKeyException 直接崩
-        guard r.responds(to: NSSelectorFromString("fileSize")) else { return Info(bytes: 0, name: name, originalFilename: original) }
+        guard r.responds(to: fileSizeSelector) else { return Info(bytes: 0, name: name, originalFilename: original) }
         let bytes = (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
         return Info(bytes: bytes, name: name, originalFilename: original)
+    }
+
+    private func schedulePersistLocked() {
+        guard !PerfDryRun.on else { return }
+        persistWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.writeSnapshotToDisk()
+        }
+        persistWorkItem = item
+        ioQueue.asyncAfter(deadline: .now() + 1.0, execute: item)
+    }
+
+    private func writeSnapshotToDisk() {
+        guard !PerfDryRun.on, let url = Self.cacheFileURL else { return }
+        lock.lock()
+        guard dirty else {
+            lock.unlock()
+            return
+        }
+        var records: [String: AssetFactRecord] = [:]
+        records.reserveCapacity(map.count)
+        for (id, entry) in map {
+            records[id] = AssetFactRecord(
+                stamp: entry.stamp,
+                bytes: entry.info.bytes,
+                originalFilename: entry.info.originalFilename
+            )
+        }
+        dirty = false
+        lock.unlock()
+
+        let data = AssetFactsCacheCodec.encode(records)
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 }
 

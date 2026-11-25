@@ -70,17 +70,6 @@ final class SimilarSession: ObservableObject {
     private let store: SimilarHandledStore
     private var hidden: [String: SimilarCard] = [:]
 
-    private var hashMap: [String: UInt64] = [:]
-    private var hashGot = 0
-    private var hashExpected = 0
-    private var hashCont: CheckedContinuation<[String: UInt64], Never>?
-
-    private var sharpScores: [String: Double] = [:]
-    private var sharpBytes: [String: Int64] = [:]
-    private var sharpGot = 0
-    private var sharpExpected = 0
-    private var sharpCont: CheckedContinuation<(scores: [String: Double], bytes: [String: Int64]), Never>?
-
     private struct TrashWatch {
         let token: UUID
         let record: String?
@@ -334,34 +323,189 @@ final class SimilarSession: ObservableObject {
     private func scan() async {
         guard let library else { return }
         await waitForLibrary(library)
+        guard !Task.isCancelled else { return }
+
+        let tScan0 = CFAbsoluteTimeGetCurrent()
         let snap = library.photosOrdered
-        let refs: [SimilarPhotoRef] = snap.compactMap { photo in
-            guard photo.asset.mediaType == .image, !photo.isFavorite, !photo.isTrashed else { return nil }
-            guard photo.creationDate.timeIntervalSince1970 > 0 else { return nil }
-            let w = photo.asset.pixelWidth
-            let h = photo.asset.pixelHeight
-            let pixels = (w > 0 && h > 0) ? Int64(w) * Int64(h) : 0
-            return SimilarPhotoRef(id: photo.id, takenAt: photo.creationDate, pixelCount: pixels, byteSize: 0)
-        }
-        let candidates = SimilarRules.hashCandidateIds(refs)
-        total = candidates.count
-        done = 0
-        let manager = library.imageManager
-        let hashes = await collectHashes(candidates, manager: manager)
-        let preliminary = SimilarRules.group(refs, hashes: hashes)
-        let memberIds = unique(preliminary.flatMap(\.ids))
-        total = candidates.count + memberIds.count
-        let sharp = await collectSharpness(memberIds, manager: manager)
-        var scored = refs
-        for i in scored.indices {
-            if let bytes = sharp.bytes[scored[i].id] { scored[i].byteSize = bytes }
-        }
         let handled = store.records()
-        let grouped = SimilarRules.group(scored, hashes: hashes, sharpness: sharp.scores)
-            .filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledKeys: handled) }
-        let byId = Dictionary(uniqueKeysWithValues: snap.map { ($0.id, $0) })
-        publish(grouped, photos: byId)
+        let isFullAccess = library.authorization == .authorized
+        let validLibraryIds: Set<String>? = isFullAccess ? Set(library.allById.keys) : nil
+
+        // 1) 后台构筑候选集、计算资产一致性标记，并命中磁盘 dHash 缓存
+        let prep = await Task.detached(priority: .userInitiated) { () -> (
+            refs: [SimilarPhotoRef],
+            assetById: [String: PHAsset],
+            stamps: [String: AssetStamp],
+            candidates: [String],
+            cachedHashes: [String: UInt64],
+            missingHashItems: [(id: String, asset: PHAsset)],
+            byId: [String: PhotoItem]
+        ) in
+            var refs: [SimilarPhotoRef] = []
+            refs.reserveCapacity(snap.count)
+            var assetById: [String: PHAsset] = [:]
+            assetById.reserveCapacity(snap.count)
+            var stamps: [String: AssetStamp] = [:]
+            stamps.reserveCapacity(snap.count)
+            var byId: [String: PhotoItem] = [:]
+            byId.reserveCapacity(snap.count)
+
+            for photo in snap {
+                byId[photo.id] = photo
+                guard photo.asset.mediaType == .image, !photo.isFavorite, !photo.isTrashed else { continue }
+                guard photo.creationDate.timeIntervalSince1970 > 0 else { continue }
+                let w = photo.asset.pixelWidth
+                let h = photo.asset.pixelHeight
+                let pixels = (w > 0 && h > 0) ? Int64(w) * Int64(h) : 0
+                refs.append(SimilarPhotoRef(id: photo.id, takenAt: photo.creationDate, pixelCount: pixels, byteSize: 0))
+                assetById[photo.id] = photo.asset
+                stamps[photo.id] = AssetSizeCache.stamp(for: photo.asset)
+            }
+
+            let candidates = Self.uniqueIds(SimilarRules.hashCandidateIds(refs))
+            var candStamps: [String: AssetStamp] = [:]
+            candStamps.reserveCapacity(candidates.count)
+            for id in candidates {
+                if let stamp = stamps[id] { candStamps[id] = stamp }
+            }
+            let cachedHashes = SimilarDiskCache.shared.cachedHashes(for: candStamps)
+            var missingHashItems: [(id: String, asset: PHAsset)] = []
+            for id in candidates where cachedHashes[id] == nil {
+                if let asset = assetById[id] {
+                    missingHashItems.append((id, asset))
+                }
+            }
+            return (refs, assetById, stamps, candidates, cachedHashes, missingHashItems, byId)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        total = prep.candidates.count
+        done = prep.cachedHashes.count
+
+        // 2) 仅对缓存未命中的候选照片并发计算 dHash（进度每 50ms 节流刷新）
+        let tHash0 = CFAbsoluteTimeGetCurrent()
+        let baseHashDone = prep.cachedHashes.count
+        let computedHashes = await SimilarImaging.hash(items: prep.missingHashItems) { [weak self] completed in
+            let nextDone = baseHashDone + completed
+            Task { @MainActor [weak self] in
+                guard let self, nextDone > self.done else { return }
+                self.done = min(nextDone, self.total)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let hashMs = Int((CFAbsoluteTimeGetCurrent() - tHash0) * 1000)
+
+        // 3) 初步分组 → 先剔除已处理组 → 再查磁盘清晰度缓存
+        let sharpPrep = await Task.detached(priority: .userInitiated) { () -> (
+            allHashes: [String: UInt64],
+            handledSets: [Set<String>],
+            activePrelim: [SimilarGrouping],
+            memberIds: [String],
+            cachedSharp: [String: Double],
+            missingSharpItems: [(id: String, asset: PHAsset)]
+        ) in
+            let allHashes = prep.cachedHashes.merging(computedHashes) { _, new in new }
+            let handledSets = SimilarRules.parseHandledKeys(handled)
+            let preliminary = SimilarRules.group(prep.refs, hashes: allHashes)
+            let activePrelim = preliminary.filter {
+                !SimilarRules.isSuppressed(groupIds: $0.ids, handledSets: handledSets)
+            }
+            let memberIds = Self.uniqueIds(activePrelim.flatMap(\.ids))
+            var memberStamps: [String: AssetStamp] = [:]
+            memberStamps.reserveCapacity(memberIds.count)
+            for id in memberIds {
+                if let stamp = prep.stamps[id] { memberStamps[id] = stamp }
+            }
+            let cachedSharp = SimilarDiskCache.shared.cachedSharpness(for: memberStamps)
+            var missingSharpItems: [(id: String, asset: PHAsset)] = []
+            for id in memberIds where cachedSharp[id] == nil {
+                if let asset = prep.assetById[id] {
+                    missingSharpItems.append((id, asset))
+                }
+            }
+            return (allHashes, handledSets, activePrelim, memberIds, cachedSharp, missingSharpItems)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        total = prep.candidates.count + sharpPrep.memberIds.count
+        done = prep.candidates.count + sharpPrep.cachedSharp.count
+
+        // 4) 仅对未命中的未处理组成员算 512px 清晰度
+        let tSharp0 = CFAbsoluteTimeGetCurrent()
+        let baseSharpDone = prep.candidates.count + sharpPrep.cachedSharp.count
+        let computedSharp = await SimilarImaging.sharpness(items: sharpPrep.missingSharpItems) { [weak self] completed in
+            let nextDone = baseSharpDone + completed
+            Task { @MainActor [weak self] in
+                guard let self, nextDone > self.done else { return }
+                self.done = min(nextDone, self.total)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let sharpMs = Int((CFAbsoluteTimeGetCurrent() - tSharp0) * 1000)
+
+        // 5) 按需给清晰度与像素并列的平局成员查 byteSize，完成最终推荐分组并持久化缓存
+        let finalize = await Task.detached(priority: .userInitiated) { () -> (
+            grouped: [SimilarGrouping],
+            tieFetchCount: Int
+        ) in
+            let allSharp = sharpPrep.cachedSharp.merging(computedSharp) { _, new in new }
+            let cachedBytes = AssetSizeCache.shared.bytesSnapshot()
+            var scored = prep.refs
+            var refIndexById: [String: Int] = [:]
+            refIndexById.reserveCapacity(sharpPrep.memberIds.count)
+            let memberSet = Set(sharpPrep.memberIds)
+            for i in scored.indices {
+                let id = scored[i].id
+                if let bytes = cachedBytes[id] {
+                    scored[i].byteSize = bytes
+                }
+                if memberSet.contains(id) {
+                    refIndexById[id] = i
+                }
+            }
+
+            var refsById: [String: SimilarPhotoRef] = [:]
+            refsById.reserveCapacity(refIndexById.count)
+            for (id, idx) in refIndexById {
+                refsById[id] = scored[idx]
+            }
+
+            let tieIds = SimilarRules.tieBreakerIds(
+                groups: sharpPrep.activePrelim,
+                refsById: refsById,
+                sharpness: allSharp
+            )
+            var tieFetchCount = 0
+            for id in tieIds where cachedBytes[id] == nil {
+                guard let asset = prep.assetById[id], let idx = refIndexById[id] else { continue }
+                scored[idx].byteSize = AssetSizeCache.shared.bytes(for: asset)
+                tieFetchCount += 1
+            }
+
+            let grouped = SimilarRules.group(scored, hashes: sharpPrep.allHashes, sharpness: allSharp)
+                .filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledSets: sharpPrep.handledSets) }
+
+            SimilarDiskCache.shared.merge(
+                hashes: computedHashes,
+                sharpness: computedSharp,
+                stamps: prep.stamps,
+                validLibraryIds: validLibraryIds,
+                pruneMissing: isFullAccess
+            )
+
+            return (grouped, tieFetchCount)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        done = total
+        publish(finalize.grouped, photos: prep.byId)
         phase = .ready
+
+        let totalMs = Int((CFAbsoluteTimeGetCurrent() - tScan0) * 1000)
+        PerfLog.mark(
+            "similarScan",
+            "cand=\(prep.candidates.count) hashHit=\(prep.cachedHashes.count) hashMiss=\(prep.missingHashItems.count) hashMs=\(hashMs) members=\(sharpPrep.memberIds.count) sharpHit=\(sharpPrep.cachedSharp.count) sharpMiss=\(sharpPrep.missingSharpItems.count) sharpMs=\(sharpMs) tieBytes=\(finalize.tieFetchCount) groups=\(finalize.grouped.count) totalMs=\(totalMs)"
+        )
     }
 
     private func waitForLibrary(_ library: PhotoLibraryService) async {
@@ -382,57 +526,6 @@ final class SimilarSession: ObservableObject {
             if idleEmpty >= 20 { return }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-    }
-
-    private func collectHashes(_ ids: [String], manager: PHCachingImageManager) async -> [String: UInt64] {
-        let ids = unique(ids)
-        guard !ids.isEmpty else { return [:] }
-        hashMap = [:]
-        hashGot = 0
-        hashExpected = ids.count
-        return await withCheckedContinuation { cont in
-            hashCont = cont
-            SimilarImaging.hash(ids: ids, manager: manager) { [weak self] id, hash in
-                Task { @MainActor in self?.noteHash(id, hash: hash) }
-            }
-        }
-    }
-
-    private func noteHash(_ id: String, hash: UInt64?) {
-        if let hash { hashMap[id] = hash }
-        hashGot += 1
-        done += 1
-        guard hashGot == hashExpected, let cont = hashCont else { return }
-        hashCont = nil
-        cont.resume(returning: hashMap)
-    }
-
-    private func collectSharpness(
-        _ ids: [String],
-        manager: PHCachingImageManager
-    ) async -> (scores: [String: Double], bytes: [String: Int64]) {
-        let ids = unique(ids)
-        guard !ids.isEmpty else { return ([:], [:]) }
-        sharpScores = [:]
-        sharpBytes = [:]
-        sharpGot = 0
-        sharpExpected = ids.count
-        return await withCheckedContinuation { cont in
-            sharpCont = cont
-            SimilarImaging.sharpness(ids: ids, manager: manager) { [weak self] id, sample in
-                Task { @MainActor in self?.noteSharp(id, sample: sample) }
-            }
-        }
-    }
-
-    private func noteSharp(_ id: String, sample: SimilarSharpSample) {
-        if let score = sample.score { sharpScores[id] = score }
-        sharpBytes[id] = sample.byteSize
-        sharpGot += 1
-        done += 1
-        guard sharpGot == sharpExpected, let cont = sharpCont else { return }
-        sharpCont = nil
-        cont.resume(returning: (scores: sharpScores, bytes: sharpBytes))
     }
 
     private func publish(_ grouped: [SimilarGrouping], photos: [String: PhotoItem]) {
@@ -601,20 +694,184 @@ final class SimilarSession: ObservableObject {
         restore(key)
     }
 
-    private func unique(_ ids: [String]) -> [String] {
+    nonisolated private static func uniqueIds(_ ids: [String]) -> [String] {
         var seen = Set<String>()
+        seen.reserveCapacity(ids.count)
         return ids.filter { seen.insert($0).inserted }
     }
 }
 
-struct SimilarSharpSample: Sendable {
-    var score: Double?
-    var byteSize: Int64
-}
+/// 相似哈希与清晰度磁盘缓存（按 `AssetStamp` 校验一致性，避免重复解码）。
+final class SimilarDiskCache: @unchecked Sendable {
+    static let shared = SimilarDiskCache()
 
-private final class SimilarManagerBox: @unchecked Sendable {
-    let manager: PHCachingImageManager
-    init(_ manager: PHCachingImageManager) { self.manager = manager }
+    private var map: [String: SimilarCacheRecord] = [:]
+    private let lock = NSLock()
+    private var diskLoaded = false
+    private var dirty = false
+    private var persistWorkItem: DispatchWorkItem?
+    private let ioQueue = DispatchQueue(label: "cleanphotos.similarcache.io", qos: .utility)
+
+    private static let cacheFileURL: URL? = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?
+        .appendingPathComponent("similar_cache_v1.bin")
+
+    func loadFromDiskIfNeeded() {
+        lock.lock()
+        let already = diskLoaded
+        lock.unlock()
+        guard !already, let url = Self.cacheFileURL else { return }
+        let decoded: [String: SimilarCacheRecord]
+        if let data = try? Data(contentsOf: url) {
+            decoded = SimilarCacheCodec.decode(data)
+        } else {
+            decoded = [:]
+        }
+        lock.lock()
+        if !diskLoaded {
+            for (id, rec) in decoded where map[id] == nil {
+                map[id] = rec
+            }
+            diskLoaded = true
+        }
+        lock.unlock()
+    }
+
+    func cachedHashes(for stamps: [String: AssetStamp]) -> [String: UInt64] {
+        loadFromDiskIfNeeded()
+        var out: [String: UInt64] = [:]
+        out.reserveCapacity(stamps.count)
+        lock.lock()
+        var changed = false
+        for (id, stamp) in stamps {
+            guard let rec = map[id] else { continue }
+            if rec.stamp == stamp {
+                if let hash = rec.dHash { out[id] = hash }
+            } else {
+                map.removeValue(forKey: id)
+                changed = true
+            }
+        }
+        if changed {
+            dirty = true
+            schedulePersistLocked()
+        }
+        lock.unlock()
+        return out
+    }
+
+    func cachedSharpness(for stamps: [String: AssetStamp]) -> [String: Double] {
+        loadFromDiskIfNeeded()
+        var out: [String: Double] = [:]
+        out.reserveCapacity(stamps.count)
+        lock.lock()
+        var changed = false
+        for (id, stamp) in stamps {
+            guard let rec = map[id] else { continue }
+            if rec.stamp == stamp {
+                if let score = rec.sharpness { out[id] = score }
+            } else {
+                map.removeValue(forKey: id)
+                changed = true
+            }
+        }
+        if changed {
+            dirty = true
+            schedulePersistLocked()
+        }
+        lock.unlock()
+        return out
+    }
+
+    func merge(
+        hashes: [String: UInt64],
+        sharpness: [String: Double],
+        stamps: [String: AssetStamp],
+        validLibraryIds: Set<String>?,
+        pruneMissing: Bool
+    ) {
+        loadFromDiskIfNeeded()
+        lock.lock()
+        var changed = false
+        for (id, hash) in hashes {
+            guard let stamp = stamps[id] else { continue }
+            if var rec = map[id], rec.stamp == stamp {
+                if rec.dHash != hash {
+                    rec.dHash = hash
+                    map[id] = rec
+                    changed = true
+                }
+            } else {
+                map[id] = SimilarCacheRecord(stamp: stamp, dHash: hash, sharpness: nil)
+                changed = true
+            }
+        }
+        for (id, score) in sharpness {
+            guard let stamp = stamps[id] else { continue }
+            if var rec = map[id], rec.stamp == stamp {
+                if rec.sharpness != score {
+                    rec.sharpness = score
+                    map[id] = rec
+                    changed = true
+                }
+            } else {
+                map[id] = SimilarCacheRecord(stamp: stamp, dHash: hashes[id], sharpness: score)
+                changed = true
+            }
+        }
+        if pruneMissing, let validLibraryIds, !validLibraryIds.isEmpty {
+            for key in Array(map.keys) where !validLibraryIds.contains(key) {
+                map.removeValue(forKey: key)
+                changed = true
+            }
+        }
+        if changed {
+            dirty = true
+            schedulePersistLocked()
+        }
+        lock.unlock()
+    }
+
+    func flushToDiskIfNeeded() {
+        guard !PerfDryRun.on else { return }
+        lock.lock()
+        let shouldWrite = dirty
+        persistWorkItem?.cancel()
+        persistWorkItem = nil
+        lock.unlock()
+        guard shouldWrite else { return }
+        ioQueue.async { [weak self] in
+            self?.writeSnapshotToDisk()
+        }
+    }
+
+    private func schedulePersistLocked() {
+        guard !PerfDryRun.on else { return }
+        persistWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.writeSnapshotToDisk()
+        }
+        persistWorkItem = item
+        ioQueue.asyncAfter(deadline: .now() + 1.0, execute: item)
+    }
+
+    private func writeSnapshotToDisk() {
+        guard !PerfDryRun.on, let url = Self.cacheFileURL else { return }
+        lock.lock()
+        guard dirty else {
+            lock.unlock()
+            return
+        }
+        let snapshot = map
+        dirty = false
+        lock.unlock()
+
+        let data = SimilarCacheCodec.encode(snapshot)
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
 }
 
 private final class SimilarCursor: @unchecked Sendable {
@@ -629,74 +886,213 @@ private final class SimilarCursor: @unchecked Sendable {
     }
 }
 
-/// 像素哈希和清晰度。同时最多算 2 张。单张失败记成空，不让整页失败。
+private final class SimilarCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
+private final class SimilarResultMap<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var map: [String: T]
+
+    init(capacity: Int) {
+        self.map = Dictionary(minimumCapacity: capacity)
+    }
+
+    func set(_ key: String, value: T) {
+        lock.lock()
+        map[key] = value
+        lock.unlock()
+    }
+
+    func snapshot() -> [String: T] {
+        lock.lock()
+        defer { lock.unlock() }
+        return map
+    }
+}
+
+private final class SimilarProgressCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var lastNotifyTime: CFTimeInterval = 0
+
+    func step(minInterval: CFTimeInterval = 0.05) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastNotifyTime >= minInterval {
+            lastNotifyTime = now
+            return count
+        }
+        return nil
+    }
+}
+
+/// 像素哈希和清晰度。独立 `PHImageManager` + 多核并发 + `autoreleasepool`。单张失败记成空，不让整页失败。
 enum SimilarImaging {
+    private nonisolated static let imageManager = PHImageManager()
+
     nonisolated static func hash(
-        ids: [String],
-        manager: PHCachingImageManager,
-        onEach: @escaping @Sendable (String, UInt64?) -> Void
-    ) {
-        let box = SimilarManagerBox(manager)
-        run(ids, work: { id -> UInt64? in
-            guard let image = request(box.manager, id: id, side: 96) else { return nil }
+        items: [(id: String, asset: PHAsset)],
+        onProgress: @escaping @Sendable (Int) -> Void
+    ) async -> [String: UInt64] {
+        await run(items, onProgress: onProgress) { asset -> UInt64? in
+            guard let image = requestHashImage(asset: asset) else { return nil }
             return SimilarPixels.dHash(image)
-        }, onEach: onEach)
-    }
-
-    nonisolated static func sharpness(
-        ids: [String],
-        manager: PHCachingImageManager,
-        onEach: @escaping @Sendable (String, SimilarSharpSample) -> Void
-    ) {
-        let box = SimilarManagerBox(manager)
-        run(ids, work: { id -> SimilarSharpSample in
-            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
-            guard let asset = fetched.firstObject else { return SimilarSharpSample(score: nil, byteSize: 0) }
-            let bytes = AssetSizeCache.shared.bytes(for: asset)
-            guard let image = request(box.manager, asset: asset, side: 512) else {
-                return SimilarSharpSample(score: nil, byteSize: bytes)
-            }
-            return SimilarSharpSample(score: SimilarPixels.sharpness(image), byteSize: bytes)
-        }, onEach: onEach)
-    }
-
-    private nonisolated static func run<T: Sendable>(
-        _ ids: [String],
-        work: @escaping @Sendable (String) -> T,
-        onEach: @escaping @Sendable (String, T) -> Void
-    ) {
-        guard !ids.isEmpty else { return }
-        let workers = min(SimilarRules.hashParallelism, ids.count)
-        let cursor = SimilarCursor()
-        let queue = DispatchQueue(label: "cleanphotos.similar", qos: .userInitiated, attributes: .concurrent)
-        for _ in 0..<workers {
-            queue.async {
-                while true {
-                    let index = cursor.next()
-                    if index >= ids.count { return }
-                    let id = ids[index]
-                    onEach(id, work(id))
-                }
-            }
         }
     }
 
-    private nonisolated static func request(_ manager: PHCachingImageManager, id: String, side: CGFloat) -> UIImage? {
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
-        guard let asset = fetched.firstObject else { return nil }
-        return request(manager, asset: asset, side: side)
+    nonisolated static func sharpness(
+        items: [(id: String, asset: PHAsset)],
+        onProgress: @escaping @Sendable (Int) -> Void
+    ) async -> [String: Double] {
+        await run(items, onProgress: onProgress) { asset -> Double? in
+            guard let image = requestSharpnessImage(asset: asset) else { return nil }
+            return SimilarPixels.sharpness(image)
+        }
     }
 
-    private nonisolated static func request(_ manager: PHCachingImageManager, asset: PHAsset, side: CGFloat) -> UIImage? {
+    private nonisolated static func run<T: Sendable>(
+        _ items: [(id: String, asset: PHAsset)],
+        onProgress: @escaping @Sendable (Int) -> Void,
+        work: @escaping @Sendable (PHAsset) -> T?
+    ) async -> [String: T] {
+        guard !items.isEmpty else { return [:] }
+        let workers = SimilarRules.workerCount(
+            processorCount: ProcessInfo.processInfo.activeProcessorCount,
+            taskCount: items.count,
+            maxWorkers: 8
+        )
+        let box = UncheckedBox(items)
+        let cursor = SimilarCursor()
+        let progress = SimilarProgressCounter()
+        let cancelFlag = SimilarCancelFlag()
+        let results = SimilarResultMap<T>(capacity: items.count)
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "cleanphotos.similar", qos: .userInitiated, attributes: .concurrent)
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<[String: T], Never>) in
+                for _ in 0..<workers {
+                    group.enter()
+                    queue.async {
+                        defer { group.leave() }
+                        while !cancelFlag.isCancelled {
+                            let index = cursor.next()
+                            if index >= box.value.count { return }
+                            let entry = box.value[index]
+                            autoreleasepool {
+                                if let val = work(entry.asset) {
+                                    results.set(entry.id, value: val)
+                                }
+                            }
+                            if let reported = progress.step() {
+                                onProgress(reported)
+                            }
+                        }
+                    }
+                }
+                group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
+                    cont.resume(returning: results.snapshot())
+                }
+            }
+        } onCancel: {
+            cancelFlag.cancel()
+        }
+    }
+
+    /// 三档取图计算 dHash：
+    /// 1. 优先命中本地快速缩略图（256px），核对宽高比一致即刻采用；
+    /// 2. 比例不一致（如正方形裁切缓存）则本地非精确下采样 96px；
+    /// 3. 仍无本地原图时复用第 1 步缩略图避免触发 iCloud 下载，最后才请求网络小图。
+    private nonisolated static func requestHashImage(asset: PHAsset) -> UIImage? {
+        let fast = syncRequest(
+            asset: asset,
+            targetSize: CGSize(width: 256, height: 256),
+            deliveryMode: .fastFormat,
+            resizeMode: .fast,
+            network: false
+        )
+        if let fast {
+            let imgW = Double(fast.size.width * max(fast.scale, 1))
+            let imgH = Double(fast.size.height * max(fast.scale, 1))
+            if SimilarRules.aspectMatches(
+                imageWidth: imgW,
+                imageHeight: imgH,
+                assetWidth: asset.pixelWidth,
+                assetHeight: asset.pixelHeight
+            ) {
+                return fast
+            }
+        }
+        if let hqLocal = syncRequest(
+            asset: asset,
+            targetSize: CGSize(width: 96, height: 96),
+            deliveryMode: .highQualityFormat,
+            resizeMode: .fast,
+            network: false
+        ) {
+            return hqLocal
+        }
+        if let fast {
+            return fast
+        }
+        return syncRequest(
+            asset: asset,
+            targetSize: CGSize(width: 96, height: 96),
+            deliveryMode: .fastFormat,
+            resizeMode: .fast,
+            network: true
+        )
+    }
+
+    private nonisolated static func requestSharpnessImage(asset: PHAsset) -> UIImage? {
+        if let local = syncRequest(
+            asset: asset,
+            targetSize: CGSize(width: 512, height: 512),
+            deliveryMode: .highQualityFormat,
+            resizeMode: .fast,
+            network: false
+        ) {
+            return local
+        }
+        return syncRequest(
+            asset: asset,
+            targetSize: CGSize(width: 512, height: 512),
+            deliveryMode: .highQualityFormat,
+            resizeMode: .fast,
+            network: true
+        )
+    }
+
+    private nonisolated static func syncRequest(
+        asset: PHAsset,
+        targetSize: CGSize,
+        deliveryMode: PHImageRequestOptionsDeliveryMode,
+        resizeMode: PHImageRequestOptionsResizeMode,
+        network: Bool
+    ) -> UIImage? {
         let opts = PHImageRequestOptions()
-        opts.deliveryMode = .highQualityFormat
-        opts.resizeMode = .exact
-        opts.isNetworkAccessAllowed = true
+        opts.deliveryMode = deliveryMode
+        opts.resizeMode = resizeMode
+        opts.isNetworkAccessAllowed = network
         opts.isSynchronous = true
         var image: UIImage?
-        manager.requestImage(
+        imageManager.requestImage(
             for: asset,
-            targetSize: CGSize(width: side, height: side),
+            targetSize: targetSize,
             contentMode: .aspectFit,
             options: opts
         ) { img, _ in
@@ -707,33 +1103,88 @@ enum SimilarImaging {
 }
 
 enum SimilarPixels {
+    private static let deviceRGB = CGColorSpaceCreateDeviceRGB()
+    private static let deviceGray = CGColorSpaceCreateDeviceGray()
+
     static func dHash(_ image: UIImage) -> UInt64? {
-        guard let luma = luma(image, width: SimilarRules.dHashWidth, height: SimilarRules.dHashHeight) else { return nil }
+        guard let luma = luma9x8(image) else { return nil }
         return SimilarRules.dHash(luma: luma)
     }
 
     /// 长边约 512px 的灰度图。解出来比这小就用原尺寸；不到 3×3 不算。
+    /// 拉普拉斯方差对旋转与镜像不变，优先直绘原始 `CGImage` 到 8-bit 灰度缓冲区。
     static func sharpness(_ image: UIImage) -> Double? {
+        if let cg = image.cgImage {
+            return sharpnessFromCGImage(cg)
+        }
         let orientedW = max(1, Int((image.size.width * max(image.scale, 1)).rounded()))
         let orientedH = max(1, Int((image.size.height * max(image.scale, 1)).rounded()))
         let long = max(orientedW, orientedH)
         let scale = long > 512 ? 512.0 / Double(long) : 1
         let w = max(1, Int((Double(orientedW) * scale).rounded()))
         let h = max(1, Int((Double(orientedH) * scale).rounded()))
-        guard w >= 3, h >= 3, let luma = luma(image, width: w, height: h) else { return nil }
-        return SimilarRules.laplacianVariance(luma: luma, width: w, height: h)
-    }
-
-    private static func luma(_ image: UIImage, width: Int, height: Int) -> [Int]? {
-        guard width > 0, height > 0 else { return nil }
+        guard w >= 3, h >= 3 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format)
         let rendered = renderer.image { _ in
-            image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        guard let cg = rendered.cgImage else { return nil }
+        guard let fallbackCG = rendered.cgImage else { return nil }
+        return sharpnessFromCGImage(fallbackCG)
+    }
+
+    private static func sharpnessFromCGImage(_ cg: CGImage) -> Double? {
+        let rawW = cg.width
+        let rawH = cg.height
+        let long = max(rawW, rawH)
+        guard long > 0 else { return nil }
+        let scale = long > 512 ? 512.0 / Double(long) : 1.0
+        let w = max(1, Int((Double(rawW) * scale).rounded()))
+        let h = max(1, Int((Double(rawH) * scale).rounded()))
+        guard w >= 3, h >= 3 else { return nil }
+        var gray = [UInt8](repeating: 0, count: w * h)
+        let drew = gray.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: w,
+                    height: h,
+                    bitsPerComponent: 8,
+                    bytesPerRow: w,
+                    space: deviceGray,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drew else { return nil }
+        return SimilarRules.laplacianVariance(luma: gray, width: w, height: h)
+    }
+
+    private static func luma9x8(_ image: UIImage) -> [Int]? {
+        let width = SimilarRules.dHashWidth
+        let height = SimilarRules.dHashHeight
+        let cgImage: CGImage
+        let orientation: ImageOrientationTransform.Orientation
+        if let cg = image.cgImage {
+            cgImage = cg
+            orientation = mapOrientation(image.imageOrientation)
+        } else {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+            let rendered = renderer.image { _ in
+                image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            guard let fallback = rendered.cgImage else { return nil }
+            cgImage = fallback
+            orientation = .up
+        }
+
         var buf = [UInt8](repeating: 0, count: width * height * 4)
         let drew = buf.withUnsafeMutableBytes { raw -> Bool in
             guard let base = raw.baseAddress,
@@ -743,11 +1194,17 @@ enum SimilarPixels {
                     height: height,
                     bitsPerComponent: 8,
                     bytesPerRow: width * 4,
-                    space: CGColorSpaceCreateDeviceRGB(),
+                    space: deviceRGB,
                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
                   ) else { return false }
             ctx.interpolationQuality = .medium
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let params = ImageOrientationTransform.drawParameters(
+                orientation: orientation,
+                targetWidth: CGFloat(width),
+                targetHeight: CGFloat(height)
+            )
+            ctx.concatenate(params.transform)
+            ctx.draw(cgImage, in: params.drawRect)
             return true
         }
         guard drew else { return nil }
@@ -762,5 +1219,19 @@ enum SimilarPixels {
             i += 4
         }
         return out.count == width * height ? out : nil
+    }
+
+    private static func mapOrientation(_ o: UIImage.Orientation) -> ImageOrientationTransform.Orientation {
+        switch o {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
+        }
     }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 相似照片的纯规则。只依赖 Foundation，给单测和界面共用。
@@ -78,6 +79,37 @@ enum SimilarRules {
         return sumSq / n - mean * mean
     }
 
+    /// 4 邻域拉普拉斯方差（`UInt8` 无越界检查版本，避免 512×512 `[Int]` 分配）。
+    static func laplacianVariance(luma: [UInt8], width: Int, height: Int) -> Double {
+        luma.withUnsafeBufferPointer { buf in
+            laplacianVariance(luma: buf, width: width, height: height)
+        }
+    }
+
+    static func laplacianVariance(luma: UnsafeBufferPointer<UInt8>, width: Int, height: Int) -> Double {
+        precondition(luma.count == width * height, "亮度个数 \(luma.count) 与 \(width)×\(height) 不符")
+        precondition(width >= 3 && height >= 3, "拉普拉斯至少需要 3×3，实际 \(width)×\(height)")
+        guard let base = luma.baseAddress else { return 0 }
+        var sum: Int64 = 0
+        var sumSq: Int64 = 0
+        for y in 1..<(height - 1) {
+            let row = y * width
+            for x in 1..<(width - 1) {
+                let idx = row + x
+                let v = Int64(base[idx - width])
+                    + Int64(base[idx + width])
+                    + Int64(base[idx - 1])
+                    + Int64(base[idx + 1])
+                    - (Int64(base[idx]) << 2)
+                sum &+= v
+                sumSq &+= v &* v
+            }
+        }
+        let n = Double((width - 2) * (height - 2))
+        let mean = Double(sum) / n
+        return Double(sumSq) / n - mean * mean
+    }
+
     /// 10 秒内有邻居的图片。孤立的一张、视频、没有拍摄时间的都不算哈希。
     static func hashCandidateIds(_ photos: [SimilarPhotoRef]) -> [String] {
         let sorted = eligible(photos)
@@ -123,7 +155,13 @@ enum SimilarRules {
         if run.count >= 2 { runs.append(run) }
         return runs.map { members in
             let ids = members.map(\.id)
-            let scores = sharpness.filter { ids.contains($0.key) }
+            var scores: [String: Double] = [:]
+            if !sharpness.isEmpty {
+                scores.reserveCapacity(ids.count)
+                for id in ids {
+                    if let score = sharpness[id] { scores[id] = score }
+                }
+            }
             let recommended = chooseRecommended(members, sharpness: scores)
             return SimilarGrouping(
                 ids: ids,
@@ -163,6 +201,77 @@ enum SimilarRules {
         return false
     }
 
+    /// 预解析已处理记录集合，避免每组重复分割字符串。
+    static func parseHandledKeys(_ handledKeys: some Sequence<String>) -> [Set<String>] {
+        handledKeys.compactMap { key in
+            let set = Set(key.split(separator: ",").map(String.init))
+            return set.count >= 2 ? set : nil
+        }
+    }
+
+    static func isSuppressed(groupIds: [String], handledSets: [Set<String>]) -> Bool {
+        let group = Set(groupIds)
+        guard group.count >= 2 else { return false }
+        return handledSets.contains { group.isSubset(of: $0) }
+    }
+
+    /// 仅当清晰度与像素数都并列最高时，才需要按文件大小决胜。返回这些需要查文件大小的 id。
+    static func tieBreakerIds(
+        groups: [SimilarGrouping],
+        refsById: [String: SimilarPhotoRef],
+        sharpness: [String: Double]
+    ) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for group in groups {
+            let members = group.ids.compactMap { refsById[$0] }
+            guard members.count >= 2 else { continue }
+            var bestSharp: Double?
+            for m in members {
+                if let s = sharpness[m.id] {
+                    if let cur = bestSharp {
+                        if s > cur { bestSharp = s }
+                    } else {
+                        bestSharp = s
+                    }
+                }
+            }
+            let topSharp: [SimilarPhotoRef]
+            if let bestSharp {
+                topSharp = members.filter { sharpness[$0.id] == bestSharp }
+            } else {
+                topSharp = members
+            }
+            guard topSharp.count >= 2 else { continue }
+            let maxPixels = topSharp.map(\.pixelCount).max() ?? 0
+            let topPixels = topSharp.filter { $0.pixelCount == maxPixels }
+            guard topPixels.count >= 2 else { continue }
+            for m in topPixels where seen.insert(m.id).inserted {
+                out.append(m.id)
+            }
+        }
+        return out
+    }
+
+    /// 校验快速缩略图是否和资产保持一致的宽高比（忽略 90°/270° 旋转）。任一维度无效时放行。
+    static func aspectMatches(
+        imageWidth: Double,
+        imageHeight: Double,
+        assetWidth: Int,
+        assetHeight: Int,
+        tolerance: Double = 0.12
+    ) -> Bool {
+        guard imageWidth > 0, imageHeight > 0, assetWidth > 0, assetHeight > 0 else { return true }
+        let imgRatio = max(imageWidth, imageHeight) / min(imageWidth, imageHeight)
+        let assetRatio = max(Double(assetWidth), Double(assetHeight)) / min(Double(assetWidth), Double(assetHeight))
+        return abs(imgRatio - assetRatio) / assetRatio <= tolerance
+    }
+
+    static func workerCount(processorCount: Int, taskCount: Int, maxWorkers: Int = 8) -> Int {
+        guard taskCount > 0 else { return 0 }
+        return min(taskCount, max(4, min(maxWorkers, processorCount)))
+    }
+
     private static func eligible(_ photos: [SimilarPhotoRef]) -> [SimilarPhotoRef] {
         photos
             .filter { $0.isImage && ($0.takenAt.map { $0.timeIntervalSince1970 > 0 } ?? false) }
@@ -193,6 +302,74 @@ enum SimilarRules {
         let bt = best.takenAt?.timeIntervalSince1970 ?? .greatestFiniteMagnitude
         if pt != bt { return pt < bt }
         return photo.id < best.id
+    }
+}
+
+/// 8 种照片方向到 CoreGraphics 绘制矩阵的映射，避免绕道 `UIGraphicsImageRenderer` 二次拷贝。
+enum ImageOrientationTransform {
+    enum Orientation: Int, CaseIterable, Sendable {
+        case up = 0
+        case down = 1
+        case left = 2
+        case right = 3
+        case upMirrored = 4
+        case downMirrored = 5
+        case leftMirrored = 6
+        case rightMirrored = 7
+    }
+
+    static func drawParameters(
+        orientation: Orientation,
+        targetWidth: CGFloat,
+        targetHeight: CGFloat
+    ) -> (transform: CGAffineTransform, drawRect: CGRect) {
+        let w = targetWidth
+        let h = targetHeight
+        switch orientation {
+        case .up:
+            return (.identity, CGRect(x: 0, y: 0, width: w, height: h))
+        case .down:
+            return (
+                CGAffineTransform(translationX: w, y: h).rotated(by: .pi),
+                CGRect(x: 0, y: 0, width: w, height: h)
+            )
+        case .upMirrored:
+            return (
+                CGAffineTransform(translationX: w, y: 0).scaledBy(x: -1, y: 1),
+                CGRect(x: 0, y: 0, width: w, height: h)
+            )
+        case .downMirrored:
+            return (
+                CGAffineTransform(translationX: 0, y: h).scaledBy(x: 1, y: -1),
+                CGRect(x: 0, y: 0, width: w, height: h)
+            )
+        case .left:
+            return (
+                CGAffineTransform(translationX: w, y: 0).rotated(by: .pi / 2),
+                CGRect(x: 0, y: 0, width: h, height: w)
+            )
+        case .right:
+            return (
+                CGAffineTransform(translationX: 0, y: h).rotated(by: -.pi / 2),
+                CGRect(x: 0, y: 0, width: h, height: w)
+            )
+        case .leftMirrored:
+            return (
+                CGAffineTransform(translationX: w, y: 0)
+                    .rotated(by: .pi / 2)
+                    .translatedBy(x: h, y: 0)
+                    .scaledBy(x: -1, y: 1),
+                CGRect(x: 0, y: 0, width: h, height: w)
+            )
+        case .rightMirrored:
+            return (
+                CGAffineTransform(translationX: 0, y: h)
+                    .rotated(by: -.pi / 2)
+                    .translatedBy(x: h, y: 0)
+                    .scaledBy(x: -1, y: 1),
+                CGRect(x: 0, y: 0, width: h, height: w)
+            )
+        }
     }
 }
 

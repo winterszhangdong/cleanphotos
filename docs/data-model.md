@@ -1259,7 +1259,7 @@ interface SimilarPhotoRepository {
 }
 ```
 
-实现是 `SimilarPhotoRepositoryImpl`，在 IO 上计算，并发不超过 `HASH_PARALLELISM`。单张失败不写入结果。`PhotoHashDataSource` 和 `PhotoSharpnessDataSource` 把结果放在进程内 Map，进程重启后重算。
+实现是 `SimilarPhotoRepositoryImpl`，在 IO 上计算，并发不超过 `HASH_PARALLELISM`。单张失败不写入结果。`PhotoHashDataSource` 和 `PhotoSharpnessDataSource` 把结果放在进程内 Map，进程重启后重算。iOS 端额外在 `Library/Caches` 通过 `SimilarDiskCache` / `AssetSizeCache` 持久化 dHash、清晰度、文件大小与原始文件名，按 `AssetStamp`（修改时间与像素尺寸）校验一致性并在二次启动时直接复用。
 
 ### UseCase
 

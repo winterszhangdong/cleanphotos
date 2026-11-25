@@ -24,9 +24,14 @@ struct RootView: View {
         .task {
             await library.refreshAuthorization()
         }
-        // 从系统设置改完照片权限回来：不用重开 App
+        // 从系统设置改完照片权限回来：不用重开 App；离开活跃状态前刷盘缓存
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await library.refreshAuthorizationIfChanged() } }
+            if phase == .active {
+                Task { await library.refreshAuthorizationIfChanged() }
+            } else {
+                AssetSizeCache.shared.flushToDiskIfNeeded()
+                SimilarDiskCache.shared.flushToDiskIfNeeded()
+            }
         }
     }
 }

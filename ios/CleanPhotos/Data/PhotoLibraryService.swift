@@ -89,6 +89,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             fetchOrdered.removeAll { $0.id == item.id }
             let index = fetchOrdered.firstIndex { $0.creationDate < item.creationDate } ?? fetchOrdered.count
             fetchOrdered.insert(item, at: index)
+            sourceVersion &+= 1
         }
         if reviewActive {
             seenDirty = true
@@ -115,6 +116,10 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     private var today = Date()
     private var factsRequested = false
     private var factScan: Task<Void, Never>?
+    private var factScanBoosted = false
+    private var factScanGeneration: UInt64 = 0
+    private var factWarmupTask: Task<Void, Never>?
+    private var sourceVersion: UInt64 = 0
     private static let favoriteImportKey = "cleanphotos.didImportSystemFavorites"
 
     override init() {
@@ -281,26 +286,47 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             warmThumbnails()
         }
 
-        // 2) 全量：后台遍历 + 相册标题分类，完成后一次性替换。
+        // 2) 全量：后台遍历 + 相册标题分类 + 校验磁盘缓存，完成后一次性替换。
         // 相册标题不是逐张 fileSize。iOS 没有 relativePath，截图 / 聊天只能看相册名（外加截图的 mediaSubtype）。
-        let full: (items: [PhotoItem], albums: AlbumMarks) = await Task.detached(priority: .userInitiated) {
+        let isFullAccess = authorization == .authorized
+        let full: (items: [PhotoItem], albums: AlbumMarks, cachedShots: Set<String>, uncachedIds: Set<String>) = await Task.detached(priority: .userInitiated) {
             let items = Self.makeItems(result, range: 0..<total)
-            return (items, Self.classifyAlbums())
+            let albums = Self.classifyAlbums()
+            AssetSizeCache.shared.reconcile(assets: items.map(\.asset), pruneMissing: isFullAccess)
+            let uncached = AssetSizeCache.shared.uncachedAssets(in: items)
+            let cachedShots = AssetSizeCache.shared.screenshotNameIdsSnapshot(in: items.map(\.id))
+            return (items, albums, cachedShots, Set(uncached.map(\.id)))
         }.value
-        PerfLog.mark("fullBuilt", "items=\(full.items.count)")
+        PerfLog.mark("fullBuilt", "items=\(full.items.count) uncachedFacts=\(full.uncachedIds.count)")
         screenshotAlbumIds = full.albums.shots
         chatAlbumIds = full.albums.chats
+        screenshotNameIds.formUnion(full.cachedShots)
+        let visibleMissing = full.items.contains { item in
+            !trash.contains(item.id) && !favorites.contains(item.id) && full.uncachedIds.contains(item.id)
+        }
+        if !visibleMissing {
+            sizesReady = true
+        }
         let imported = importSystemFavoritesIfNeeded(full.items)
         // 后台期间用户可能收藏/删除过，或这次刚导入系统收藏：按最新状态重算。
         if !imported && snapshot() == snap {
             apply(Self.derive(source: full.items, snap: snap), source: full.items)
         } else {
             fetchOrdered = full.items
+            sourceVersion &+= 1
             rebuildDerived()
         }
         if !isPartial { warmThumbnails() }
         await cleanupStores(libraryIds: Set(full.items.map(\.id)), libraryCount: total)
-        if factsRequested || sizesReady { startFactScan() }
+        if !full.uncachedIds.isEmpty {
+            if factsRequested {
+                factWarmupTask?.cancel()
+                factWarmupTask = nil
+                startFactScan(boosted: true)
+            } else {
+                scheduleBackgroundFactWarmup()
+            }
+        }
     }
 
     /// 失效条目清理（Android PhotoRepositoryImpl.cleanupStores）：收藏 / 看过 / 垃圾桶里已经不在图库的照片。
@@ -389,7 +415,9 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         pageUnseen = unseenOnly
         if scope.showsByteTotal {
             factsRequested = true
-            startFactScan()
+            factWarmupTask?.cancel()
+            factWarmupTask = nil
+            startFactScan(boosted: true)
         }
         if unseenChanged || pages[scope] == nil {
             rebuildDerived()
@@ -466,14 +494,15 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         let dateOrder = oldest ? Array(ordered.reversed()) : ordered
         var onThisDay = 0
         for item in ordered where isOnThisDay(item, snap) { onThisDay += 1 }
+        let bytesMap = AssetSizeCache.shared.bytesSnapshot()
         var built: [LibraryScope: ScopePage] = [:]
         for scope in LibraryScope.allCases {
-            let scoped = scopedItems(dateOrder: dateOrder, newest: ordered, scope: scope, snap: snap)
+            let scoped = scopedItems(dateOrder: dateOrder, newest: ordered, scope: scope, snap: snap, bytesMap: bytesMap)
             let visible = (snap.unseen && scope != .similar) ? scoped.filter(\.isUnseen) : scoped
             let layout: GroupLayout = scope.isFlat ? .flat : (scope.groupsByMonth ? .month : .day)
             let cap: Int? = scope == .onThisDay ? ScopeRules.dayVisibleCap : nil
             let groups = buildGroups(visible: visible, pool: scoped, layout: layout, cap: cap, ascending: scope.isFlat ? false : oldest)
-            let bytes = visible.reduce(Int64(0)) { $0 + (AssetSizeCache.shared.cachedBytes($1.id) ?? 0) }
+            let bytes = scope.showsByteTotal ? visible.reduce(Int64(0)) { $0 + (bytesMap[$1.id] ?? 0) } : 0
             built[scope] = ScopePage(groups: groups, flat: visible, scopeCount: scoped.count, visibleCount: visible.count, visibleBytes: bytes)
         }
         let active = built[snap.scope] ?? ScopePage(groups: [], flat: [], scopeCount: 0, visibleCount: 0, visibleBytes: 0)
@@ -497,7 +526,13 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         ScopeRules.isOnThisDay(date: item.creationDate, today: snap.today, calendar: .current)
     }
 
-    nonisolated private static func scopedItems(dateOrder: [PhotoItem], newest: [PhotoItem], scope: LibraryScope, snap: Snapshot) -> [PhotoItem] {
+    nonisolated private static func scopedItems(
+        dateOrder: [PhotoItem],
+        newest: [PhotoItem],
+        scope: LibraryScope,
+        snap: Snapshot,
+        bytesMap: [String: Int64]
+    ) -> [PhotoItem] {
         switch scope {
         case .all, .similar:
             return dateOrder
@@ -512,10 +547,10 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         case .largeFiles:
             // 大小还没逐张查过时不把未知 size 算进去。调用方用骨架等着。
             guard snap.sizesReady else { return [] }
-            return newest.filter { ScopeRules.isLargeFile(bytes: AssetSizeCache.shared.cachedBytes($0.id)) }
+            return newest.filter { ScopeRules.isLargeFile(bytes: bytesMap[$0.id]) }
                 .sorted { a, b in
-                    let sa = AssetSizeCache.shared.cachedBytes(a.id) ?? -1
-                    let sb = AssetSizeCache.shared.cachedBytes(b.id) ?? -1
+                    let sa = bytesMap[a.id] ?? -1
+                    let sb = bytesMap[b.id] ?? -1
                     if sa != sb { return sa > sb }
                     if a.creationDate != b.creationDate { return a.creationDate > b.creationDate }
                     return a.id < b.id
@@ -524,7 +559,10 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     }
 
     private func apply(_ d: Derived, source: [PhotoItem]?) {
-        if let source { fetchOrdered = source }
+        if let source {
+            fetchOrdered = source
+            sourceVersion &+= 1
+        }
         allById = d.allById
         photosOrdered = d.photosOrdered
         totalCount = d.photosOrdered.count
@@ -552,39 +590,168 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         return true
     }
 
-    /// 进入大文件 / 截图 / 聊天才查 PHAssetResource。截图文件名和大小是同一次查询。
-    private func startFactScan() {
-        guard factsRequested, !isPartial, factScan == nil else { return }
+    /// 首屏稳定后再在后台低优先级预热文件大小，尽量避免干扰首屏缩略图解码。
+    private func scheduleBackgroundFactWarmup() {
+        factWarmupTask?.cancel()
+        factWarmupTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.factWarmupTask = nil
+            guard !self.isPartial else { return }
+            self.startFactScan(boosted: self.factsRequested)
+        }
+    }
+
+    /// 进入大文件 / 截图 / 聊天才高并发查 PHAssetResource；闲时低并发预热。截图文件名和大小是同一次查询。
+    private func startFactScan(boosted: Bool) {
+        guard !isPartial else { return }
+        if factScan != nil {
+            guard boosted && !factScanBoosted else { return }
+            factScan?.cancel()
+            factScan = nil
+        }
+
         let source = fetchOrdered
-        let pending = source.filter { AssetSizeCache.shared.cachedBytes($0.id) == nil }
-        if pending.isEmpty {
+        let primarySource = photosOrdered
+        let primary = AssetSizeCache.shared.uncachedAssets(in: primarySource)
+        if primary.isEmpty {
             refreshScreenshotNames(source)
-            if !sizesReady {
+            let needReady = !sizesReady
+            if needReady {
                 sizesReady = true
-                rebuildDerived()
             }
+            let secondary = AssetSizeCache.shared.uncachedAssets(in: source)
+            if secondary.isEmpty {
+                if needReady { rebuildDerived() }
+                return
+            }
+            launchFactScan(
+                items: secondary,
+                isPrimary: false,
+                boosted: false,
+                needDerivedRefresh: needReady
+            )
             return
         }
-        let box = pending.map { ($0.id, $0.asset) }
-        factScan = Task.detached(priority: .utility) {
-            var names = Set<String>()
-            for pair in box {
-                if Task.isCancelled { return }
-                let info = AssetSizeCache.shared.info(for: pair.1)
-                if ScopeRules.filenameLooksLikeScreenshot(info.originalFilename) {
-                    names.insert(pair.0)
+
+        launchFactScan(
+            items: primary,
+            isPrimary: true,
+            boosted: boosted,
+            needDerivedRefresh: true
+        )
+    }
+
+    private func launchFactScan(
+        items: [(id: String, asset: PHAsset)],
+        isPrimary: Bool,
+        boosted: Bool,
+        needDerivedRefresh: Bool
+    ) {
+        factScanGeneration &+= 1
+        let gen = factScanGeneration
+        factScanBoosted = boosted
+        let workers = boosted
+            ? SimilarRules.workerCount(processorCount: ProcessInfo.processInfo.activeProcessorCount, taskCount: items.count, maxWorkers: 8)
+            : min(3, items.count)
+        let qos: DispatchQoS.QoSClass = boosted ? .userInitiated : .utility
+        let taskPriority: TaskPriority = boosted ? .userInitiated : .utility
+        let box = UncheckedBox(items)
+        let startedAt = CFAbsoluteTimeGetCurrent()
+
+        factScan = Task.detached(priority: taskPriority) { [weak self] in
+            let cancelFlag = FactCancelFlag()
+            await withTaskCancellationHandler {
+                await Self.scanAssetFacts(items: box.value, workers: workers, qos: qos, cancelFlag: cancelFlag)
+            } onCancel: {
+                cancelFlag.cancel()
+            }
+            guard !Task.isCancelled, !cancelFlag.isCancelled, let self else { return }
+
+            let context: (snap: Snapshot, src: [PhotoItem], ver: UInt64, shouldDerive: Bool)? = await MainActor.run {
+                guard self.factScanGeneration == gen else { return nil }
+                self.factScan = nil
+                self.factScanBoosted = false
+                let beforeShots = self.screenshotNameIds
+                let beforeReady = self.sizesReady
+                self.refreshScreenshotNames(self.fetchOrdered)
+                if isPrimary {
+                    self.sizesReady = true
+                }
+                let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
+                PerfLog.mark(
+                    "factScan",
+                    "primary=\(isPrimary) n=\(box.value.count) workers=\(workers) boosted=\(boosted) ms=\(elapsedMs)"
+                )
+                let changed = (self.screenshotNameIds != beforeShots)
+                    || (self.sizesReady != beforeReady)
+                    || needDerivedRefresh
+                    || self.factsRequested
+                return (self.snapshot(), self.fetchOrdered, self.sourceVersion, changed)
+            }
+
+            guard let context else { return }
+            if context.shouldDerive {
+                let derived = Self.derive(source: context.src, snap: context.snap)
+                await MainActor.run {
+                    if self.sourceVersion == context.ver && self.snapshot() == context.snap {
+                        self.apply(derived, source: nil)
+                    } else {
+                        self.rebuildDerived()
+                    }
                 }
             }
-            let found = names
+
             await MainActor.run {
-                self.factScan = nil
-                self.screenshotNameIds.formUnion(found)
-                self.refreshScreenshotNames(self.fetchOrdered)
-                self.sizesReady = true
-                self.rebuildDerived()
-                if self.factsRequested && self.fetchOrdered.contains(where: { AssetSizeCache.shared.cachedBytes($0.id) == nil }) {
-                    self.startFactScan()
+                guard self.factScan == nil else { return }
+                let remaining = AssetSizeCache.shared.uncachedAssets(in: self.fetchOrdered)
+                if !remaining.isEmpty {
+                    self.startFactScan(boosted: self.factsRequested)
                 }
+            }
+        }
+    }
+
+    nonisolated private static func scanAssetFacts(
+        items: [(id: String, asset: PHAsset)],
+        workers: Int,
+        qos: DispatchQoS.QoSClass,
+        cancelFlag: FactCancelFlag
+    ) async {
+        guard !items.isEmpty, workers > 0 else { return }
+        let box = UncheckedBox(items)
+        let cursor = FactScanCursor()
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "cleanphotos.facts", qos: DispatchQoS(qosClass: qos, relativePriority: 0), attributes: .concurrent)
+
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            for _ in 0..<workers {
+                group.enter()
+                queue.async {
+                    defer { group.leave() }
+                    var batch: [(id: String, stamp: AssetStamp, info: AssetSizeCache.Info)] = []
+                    batch.reserveCapacity(24)
+                    while !cancelFlag.isCancelled {
+                        let range = cursor.nextRange(batchSize: 24, limit: box.value.count)
+                        if range.isEmpty { break }
+                        autoreleasepool {
+                            batch.removeAll(keepingCapacity: true)
+                            for i in range {
+                                if cancelFlag.isCancelled { break }
+                                let pair = box.value[i]
+                                let stamp = AssetSizeCache.stamp(for: pair.1)
+                                let info = AssetSizeCache.compute(pair.1)
+                                batch.append((pair.0, stamp, info))
+                            }
+                            if !batch.isEmpty {
+                                AssetSizeCache.shared.storeBatch(batch)
+                            }
+                        }
+                    }
+                }
+            }
+            group.notify(queue: DispatchQueue.global(qos: qos)) {
+                cont.resume()
             }
         }
     }
@@ -832,6 +999,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         // 整库重读放到溶解播完之后（大图库要几百 ms 到几秒，之前溶解要干等它）
         let gone = Set(ids)
         fetchOrdered.removeAll { gone.contains($0.id) }
+        sourceVersion &+= 1
         allById = allById.filter { !gone.contains($0.key) }
         rebuildDerived()
         deferredReload?.cancel()
@@ -1064,4 +1232,36 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
 struct UncheckedBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
+}
+
+private final class FactCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
+private final class FactScanCursor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var index = 0
+
+    func nextRange(batchSize: Int, limit: Int) -> Range<Int> {
+        lock.lock()
+        defer { lock.unlock() }
+        guard index < limit else { return 0..<0 }
+        let start = index
+        let end = min(limit, start + batchSize)
+        index = end
+        return start..<end
+    }
 }

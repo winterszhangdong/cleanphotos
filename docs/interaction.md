@@ -456,7 +456,7 @@ scope = AllPhotos 表示上滑手势语义为"收藏"
 
 范围是「全部照片」里的图片：`ObserveAllPhotosUseCase` 已经去掉收藏和垃圾桶，这里再去掉视频（`mediaType != Image`）和没有有效拍摄时间的（`dateTaken` 为空或 ≤ 0）。
 
-只给排序后 10 秒内有邻居的照片算 64 位 dHash。Android 10+ 用 `ContentResolver.loadThumbnail` 拿小图，8–9 用 `inSampleSize` 解小图，缩成 9×8 灰度后按行比较相邻像素。同时最多算 2 张。哈希只留在进程内存，重启要重算。某一张取图失败就跳过它，不让整页失败。
+只给排序后 10 秒内有邻居的照片算 64 位 dHash。Android 10+ 用 `ContentResolver.loadThumbnail` 拿小图，8–9 用 `inSampleSize` 解小图，缩成 9×8 灰度后按行比较相邻像素。同时最多算 2 张。哈希只留在进程内存，重启要重算。某一张取图失败就跳过它，不让整页失败。iOS 端按 CPU 核数并发（4–8 并发）、优先读取本地宽高比匹配的快速缩略图（不匹配再本地快速下采样，均无本地图才走网络），并在 `Library/Caches` 按修改时间与像素尺寸校验落盘复用 dHash、清晰度与文件元数据；已处理组在算清晰度前即过滤跳过，且仅在清晰度与像素并列时按需查文件大小。
 
 分组确定之后，只给组里的照片算清晰度：长边约 512px 的灰度图，拉普拉斯方差。Android 10+ 用 `loadThumbnail(Size(512, 512))`，8–9 用 `inSampleSize`。HARDWARE 位图先拷成软件位图。结果和哈希一样只留在进程内存。单张失败得到空，这张不参与推荐。并发仍是 2。
 
