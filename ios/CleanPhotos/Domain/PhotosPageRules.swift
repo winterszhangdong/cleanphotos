@@ -111,6 +111,7 @@ enum PhotosLeave {
         var more: CGFloat
         var tilePitch: CGFloat
         var columns: Int
+        var topBannerHeight: CGFloat = 0
     }
 
     static func yearKey(year: Int, dayKey: String) -> String { "year-\(year)-\(dayKey)" }
@@ -259,7 +260,7 @@ enum PhotosLeave {
         metrics: Metrics,
         _ body: (_ index: Int, _ top: CGFloat, _ height: CGFloat, _ count: Int) -> Bool
     ) {
-        var y = metrics.chrome
+        var y = metrics.chrome + metrics.topBannerHeight
         var index = 0
         let columns = max(metrics.columns, 1)
         func emit(_ height: CGFloat, _ count: Int) -> Bool {
@@ -378,6 +379,7 @@ enum ScopePagerMath {
 enum PhotosGridGeometry {
     struct SectionSpec: Equatable {
         enum Kind: Equatable {
+            case banner(height: CGFloat)
             case year
             case dayHeader(id: String)
             case monthHeader
@@ -429,6 +431,9 @@ enum PhotosGridGeometry {
         var cursorY = chromeHeight
         for spec in specs {
             switch spec.kind {
+            case .banner(let height):
+                slices.append(LayoutSlice(yStart: cursorY, height: height, itemCount: 1, kind: spec.kind))
+                cursorY += height
             case .year:
                 slices.append(LayoutSlice(yStart: cursorY, height: yearHeight, itemCount: 1, kind: spec.kind))
                 cursorY += yearHeight

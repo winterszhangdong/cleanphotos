@@ -5,9 +5,15 @@ enum AppTab: Hashable {
 }
 
 struct MainTabView: View {
+    private struct RandomDayLaunch: Identifiable {
+        let id = UUID()
+        let initialCandidate: RandomDayCandidate?
+        let initialPlace: PlaceName?
+    }
+
     @State private var tab: AppTab = .photos
     @State private var reviewLaunch: ReviewLaunch?
-    @State private var randomDayOpen = false
+    @State private var randomDayLaunch: RandomDayLaunch?
     @State private var hideTabBar = false
     @State private var dimTabBar = false
     @EnvironmentObject private var library: PhotoLibraryService
@@ -44,14 +50,14 @@ struct MainTabView: View {
                         reviewLaunch: launchBinding,
                         hideTabBar: $hideTabBar,
                         dimTabBar: $dimTabBar,
-                        photosVisible: tab == .photos && ((reviewLaunch == nil && !randomDayOpen) || clock != nil || edgeBackVisibility.active),
+                        photosVisible: tab == .photos && ((reviewLaunch == nil && randomDayLaunch == nil) || clock != nil || edgeBackVisibility.active),
                         onOpenTrash: { tab = .trash },
-                        onOpenRandomDay: { openRandomDay() }
+                        onOpenRandomDay: { candidate, place in openRandomDay(candidate: candidate, place: place) }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(tab == .photos ? 1 : 0)
                     .animation(nil, value: tab)
-                    .allowsHitTesting(tab == .photos && reviewLaunch == nil && !randomDayOpen)
+                    .allowsHitTesting(tab == .photos && reviewLaunch == nil && randomDayLaunch == nil)
                     .accessibilityHidden(tab != .photos)
                     .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil && tab == .photos))
 
@@ -117,11 +123,11 @@ struct MainTabView: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .presentationBackground(.clear)
         }
-        .fullScreenCover(isPresented: $randomDayOpen) {
-            RandomDayFlowView {
+        .fullScreenCover(item: $randomDayLaunch) { launch in
+            RandomDayFlowView(initialCandidate: launch.initialCandidate, initialPlace: launch.initialPlace) {
                 var tx = Transaction(animation: nil)
                 tx.disablesAnimations = true
-                withTransaction(tx) { randomDayOpen = false }
+                withTransaction(tx) { randomDayLaunch = nil }
             }
             .environmentObject(library)
             .environmentObject(language)
@@ -202,7 +208,7 @@ struct MainTabView: View {
 
     private func open(_ launch: ReviewLaunch) {
         // 首屏 240 张还没补全时不建会话，否则账本会停在这批照片上。已打开的会话也不换队列。
-        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayOpen) else { return }
+        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
         transitionToken += 1
         let token = transitionToken
         let id = launch.startPhotoId
@@ -250,11 +256,13 @@ struct MainTabView: View {
         }
     }
 
-    private func openRandomDay() {
-        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayOpen) else { return }
+    private func openRandomDay(candidate: RandomDayCandidate? = nil, place: PlaceName? = nil) {
+        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
         var tx = Transaction(animation: nil)
         tx.disablesAnimations = true
-        withTransaction(tx) { randomDayOpen = true }
+        withTransaction(tx) {
+            randomDayLaunch = RandomDayLaunch(initialCandidate: candidate, initialPlace: place)
+        }
     }
 
     /// 不要系统 cover 的上滑 / 下滑动画。

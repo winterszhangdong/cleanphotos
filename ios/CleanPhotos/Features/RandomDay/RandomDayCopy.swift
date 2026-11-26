@@ -1,5 +1,26 @@
 import Foundation
 
+/// 「随机一天」首次引导曝光状态（点击卡片、关闭卡片或点顶栏骰子后不再出现）。
+enum RandomDayPrefs {
+    static let inviteKey = "has_seen_random_day_invite"
+
+    static var hasSeenInvite: Bool {
+        if AuditHooks.enabled, ProcessInfo.processInfo.arguments.contains("-cpForceRandomDayInvite") {
+            return false
+        }
+        if AuditHooks.enabled, ProcessInfo.processInfo.environment["CLEANPHOTOS_SHOTS"] == "1" {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: inviteKey)
+    }
+
+    static func markInviteSeen() {
+        if !PerfDryRun.on {
+            UserDefaults.standard.set(true, forKey: inviteKey)
+        }
+    }
+}
+
 /// 「随机一天」双语文案（不往 Localizable.xcstrings 加词条，与 PhotoPageCopy / SimilarCopy 一致）。
 enum RandomDayCopy {
     static func entryLabel(zh: Bool) -> String {
@@ -40,8 +61,36 @@ enum RandomDayCopy {
         return "\(total) \(photoWord)"
     }
 
-    static func hint(zh: Bool) -> String {
-        zh ? "从早到晚重走这一天 · 左滑换一天" : "Relive the day in order · Swipe left to shuffle"
+    static func hint(canGoBack: Bool, zh: Bool) -> String {
+        if canGoBack {
+            return zh ? "从早到晚重走这一天 · 左右滑切换" : "Relive the day in order · Swipe to browse"
+        }
+        return zh ? "从早到晚重走这一天 · 左滑换一天" : "Relive the day in order · Swipe left to shuffle"
+    }
+
+    static func inviteEyebrow(age: String, place: String?, zh: Bool) -> String {
+        let tag = coverTag(zh: zh)
+        if let place, !place.isEmpty {
+            return "\(tag) · \(age) · \(place)"
+        }
+        return "\(tag) · \(age)"
+    }
+
+    static func inviteSubtitle(total: Int, zh: Bool) -> String {
+        if zh {
+            return "不知道从哪开始？翻开这一天的 \(total) 张照片"
+        }
+        return total == 1
+            ? "Not sure where to start? Open 1 photo from this day"
+            : "Not sure where to start? Open \(total) photos from this day"
+    }
+
+    static func inviteDismissLabel(zh: Bool) -> String {
+        zh ? "关闭随机一天推荐" : "Dismiss random day invite"
+    }
+
+    static func inviteOpenLabel(dateText: String, zh: Bool) -> String {
+        zh ? "随机一天，翻开 \(dateText)" : "Random day, open \(dateText)"
     }
 
     static func openDay(zh: Bool) -> String {

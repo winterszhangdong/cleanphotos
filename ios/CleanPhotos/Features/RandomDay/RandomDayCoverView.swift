@@ -5,15 +5,17 @@ import UIKit
 /// 「随机一天」封皮页（风格 A · 35mm 底片灯箱）：
 /// - 暗房底色 + 随抽中那天的代表图呼吸切换的模糊环境光；
 /// - 眉标「几年前 · 周几 · 城市」（无定位自动省略）+ 里程表日期 + 视频/截图构成明细；
-/// - 居中微斜 35mm 胶片条（上下齿孔 + 片边码 + 早/午/晚 3 格实拍，支持左滑直接过片换一天）；
-/// - 底部相纸白「翻开这一天」+ 玻璃「换一天」，支持左缘右滑返回首页。
+/// - 居中微斜 35mm 胶片条（上下齿孔 + 片边码 + 早/午/晚 3 格实拍，支持左滑抽下一天、右滑退回上一天）；
+/// - 底部相纸白「翻开这一天」+ 轻量文字「换一天」，支持左缘右滑返回首页。
 struct RandomDayCoverView: View {
     let drawn: RandomDayFlowView.DrawnDay
     let itemsById: [String: PhotoItem]
     let locale: Locale
     let chinese: Bool
+    let canGoBack: Bool
     let onOpen: () -> Void
-    let onShuffle: () -> Void
+    let onForward: () -> Void
+    let onBack: () -> Void
     let onClose: () -> Void
 
     @EnvironmentObject private var library: PhotoLibraryService
@@ -24,6 +26,7 @@ struct RandomDayCoverView: View {
     @State private var glowToken: ThumbnailToken?
     @State private var stripDragX: CGFloat = 0
     @State private var stripDirection: CGFloat = 1
+    @GestureState private var stripDragLive = false
 
     private var candidate: RandomDayCandidate { drawn.candidate }
 
@@ -55,30 +58,15 @@ struct RandomDayCoverView: View {
                 VStack(spacing: 0) {
                     topBar
                         .padding(.horizontal, DarkroomDimens.screenSide)
-                        .padding(.top, insets.top + 8)
+                        .padding(.top, insets.top + 12)
 
-                    Spacer(minLength: isLandscape ? 8 : 20)
-
-                    headerBlock
-                        .padding(.horizontal, 24)
-
-                    Spacer(minLength: isLandscape ? 10 : 22)
-
-                    filmStripStage(screenWidth: size.width, compact: isLandscape)
-
-                    Text(RandomDayCopy.hint(zh: chinese))
-                        .font(Font.custom("NotoSansSC-Regular", size: 11.5))
-                        .foregroundStyle(DarkroomColors.paper.opacity(0.48))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .padding(.top, isLandscape ? 10 : 18)
-
-                    Spacer(minLength: isLandscape ? 10 : 24)
+                    centralStage(screenWidth: size.width, compact: isLandscape)
 
                     bottomButtons(compact: isLandscape)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, max(20, insets.bottom + (isLandscape ? 12 : 20)))
+                        .padding(.bottom, max(12, insets.bottom + (isLandscape ? 6 : 12)))
                 }
+                .frame(width: size.width, height: size.height)
             }
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
@@ -89,7 +77,13 @@ struct RandomDayCoverView: View {
                 glowToken = nil
             }
         }
-        .edgeSwipeBack(enabled: true, onCommit: onClose)
+        .edgeSwipeBack(
+            enabled: true,
+            onBegin: {
+                if stripDragX != 0 { stripDragX = 0 }
+            },
+            onCommit: onClose
+        )
         .environment(\.locale, locale)
         .statusBarHidden(false)
     }
@@ -116,6 +110,7 @@ struct RandomDayCoverView: View {
     private var headerBlock: some View {
         let eyebrow = eyebrowText
         let epochDay = Int64(((candidate.date.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 86400).rounded(.down))
+        let dateFont = Font.custom("NotoSansSC-SemiBold", size: 28).monospacedDigit()
         let dateString = DateFormatCache.string(candidate.date, format: chinese ? "yyyy年 M月 d日" : "MMM d, yyyy", locale: locale)
         let meta = RandomDayCopy.metaLine(
             total: candidate.totalCount,
@@ -131,18 +126,37 @@ struct RandomDayCoverView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(minHeight: 18)
-                .animation(reduceMotion ? nil : DarkroomMotion.shortCurve, value: eyebrow)
 
-            OdometerText(
-                value: epochDay,
-                text: dateString,
-                font: Font.custom("NotoSansSC-SemiBold", size: 28),
-                color: DarkroomColors.paper,
-                tracking: -0.4,
-                rolls: !reduceMotion
-            )
-            .padding(.top, 6)
+            Group {
+                if chinese {
+                    let year = DateFormatCache.string(candidate.date, format: "yyyy", locale: locale)
+                    let month = DateFormatCache.string(candidate.date, format: "M", locale: locale)
+                    let day = DateFormatCache.string(candidate.date, format: "d", locale: locale)
+                    HStack(spacing: 0) {
+                        odometerDatePart(year, epochDay: epochDay, font: dateFont)
+                        dateSeparator("年 ", font: dateFont)
+                        odometerDatePart(month, epochDay: epochDay, font: dateFont)
+                        dateSeparator("月 ", font: dateFont)
+                        odometerDatePart(day, epochDay: epochDay, font: dateFont)
+                        dateSeparator("日", font: dateFont)
+                    }
+                } else {
+                    let month = DateFormatCache.string(candidate.date, format: "MMM", locale: locale)
+                    let day = DateFormatCache.string(candidate.date, format: "d", locale: locale)
+                    let year = DateFormatCache.string(candidate.date, format: "yyyy", locale: locale)
+                    HStack(spacing: 0) {
+                        odometerDatePart(month, epochDay: epochDay, font: dateFont)
+                        dateSeparator(" ", font: dateFont)
+                        odometerDatePart(day, epochDay: epochDay, font: dateFont)
+                        dateSeparator(", ", font: dateFont)
+                        odometerDatePart(year, epochDay: epochDay, font: dateFont)
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(dateString))
             .accessibilityIdentifier("random-day-date")
+            .padding(.top, 6)
 
             Text(meta)
                 .font(DarkroomFonts.plexMono(size: 11.5))
@@ -153,6 +167,25 @@ struct RandomDayCoverView: View {
                 .accessibilityIdentifier("random-day-meta")
         }
         .multilineTextAlignment(.center)
+        .transaction { $0.animation = nil }
+    }
+
+    private func odometerDatePart(_ text: String, epochDay: Int64, font: Font) -> some View {
+        OdometerText(
+            value: epochDay,
+            text: text,
+            font: font,
+            color: DarkroomColors.paper,
+            tracking: -0.4,
+            rolls: !reduceMotion
+        )
+    }
+
+    private func dateSeparator(_ text: String, font: Font) -> some View {
+        Text(text)
+            .font(font)
+            .tracking(-0.4)
+            .foregroundStyle(DarkroomColors.paper)
     }
 
     private var eyebrowText: String {
@@ -165,6 +198,82 @@ struct RandomDayCoverView: View {
     }
 
     // MARK: - 35mm Film Strip Lightbox
+
+    private func centralStage(screenWidth: CGFloat, compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: compact ? 8 : 20)
+
+            headerBlock
+                .padding(.horizontal, 24)
+
+            Spacer(minLength: compact ? 10 : 22)
+
+            filmStripStage(screenWidth: screenWidth, compact: compact)
+
+            Text(RandomDayCopy.hint(canGoBack: canGoBack, zh: chinese))
+                .font(Font.custom("NotoSansSC-Regular", size: 11.5))
+                .foregroundStyle(DarkroomColors.paper.opacity(0.48))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+                .padding(.top, compact ? 10 : 18)
+
+            Spacer(minLength: compact ? 10 : 24)
+        }
+        .frame(width: screenWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .updating($stripDragLive) { _, live, _ in live = true }
+                .onChanged { value in
+                    guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else { return }
+                    let dx = value.translation.width
+                    if dx > 0 {
+                        if canGoBack {
+                            if stripDirection != -1 { stripDirection = -1 }
+                            stripDragX = dx
+                        } else {
+                            stripDragX = ReviewMath.edgeResistance(dx, length: screenWidth * 0.18)
+                        }
+                    } else {
+                        if stripDirection != 1 { stripDirection = 1 }
+                        stripDragX = dx
+                    }
+                }
+                .onEnded { value in
+                    guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else {
+                        if stripDragX != 0 {
+                            withAnimation(reduceMotion ? nil : DarkroomMotion.settle) { stripDragX = 0 }
+                        }
+                        return
+                    }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    let vx = value.velocity.width
+                    let horizontal = abs(dx) >= abs(dy) * 0.7 || abs(vx) > 500
+                    if horizontal && (dx < -56 || vx < -500) {
+                        triggerStep(direction: 1)
+                    } else if horizontal && canGoBack && (dx > 56 || vx > 500) {
+                        triggerStep(direction: -1)
+                    } else {
+                        withAnimation(reduceMotion ? nil : DarkroomMotion.settle) {
+                            stripDragX = 0
+                        }
+                    }
+                }
+        )
+        .onChange(of: stripDragLive) { _, live in
+            if !live {
+                DispatchQueue.main.async {
+                    if stripDragX != 0 {
+                        withAnimation(reduceMotion ? nil : DarkroomMotion.settle) {
+                            stripDragX = 0
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private func filmStripStage(screenWidth: CGFloat, compact: Bool) -> some View {
         let stripWidth = screenWidth + 32
@@ -200,35 +309,8 @@ struct RandomDayCoverView: View {
             }
             .offset(x: stripDragX)
             .rotationEffect(.degrees(-1.6 + Double(stripDragX / max(1, screenWidth)) * 2.2))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .onChanged { value in
-                        guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else { return }
-                        let dx = value.translation.width
-                        stripDragX = dx > 0 ? ReviewMath.edgeResistance(dx, length: screenWidth * 0.18) : dx
-                    }
-                    .onEnded { value in
-                        guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else {
-                            if stripDragX != 0 {
-                                withAnimation(reduceMotion ? nil : DarkroomMotion.settle) { stripDragX = 0 }
-                            }
-                            return
-                        }
-                        let dx = value.translation.width
-                        let vx = value.velocity.width
-                        if dx < -56 || vx < -500 {
-                            triggerShuffle(direction: 1)
-                        } else {
-                            withAnimation(reduceMotion ? nil : DarkroomMotion.settle) {
-                                stripDragX = 0
-                            }
-                        }
-                    }
-            )
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: compact ? 156 : 194)
+        .frame(width: screenWidth, height: compact ? 156 : 194)
         .clipped()
     }
 
@@ -300,7 +382,7 @@ struct RandomDayCoverView: View {
     // MARK: - Bottom Actions
 
     private func bottomButtons(compact: Bool) -> some View {
-        VStack(spacing: compact ? 8 : 12) {
+        VStack(spacing: compact ? 4 : 8) {
             Button(action: onOpen) {
                 HStack(spacing: 6) {
                     Text(RandomDayCopy.openDay(zh: chinese))
@@ -315,21 +397,16 @@ struct RandomDayCoverView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("random-day-open")
 
-            Button { triggerShuffle(direction: 1) } label: {
-                HStack(spacing: 6) {
-                    DarkroomIconView(icon: .dice, size: 16)
+            Button { triggerStep(direction: 1) } label: {
+                HStack(spacing: 5) {
+                    DarkroomIconView(icon: .dice, size: 14)
                     Text(RandomDayCopy.anotherDay(zh: chinese))
-                        .font(Font.custom("NotoSansSC-Medium", size: 14))
+                        .font(Font.custom("NotoSansSC-Regular", size: 13))
                 }
-                .foregroundStyle(DarkroomColors.paper)
-                .frame(maxWidth: .infinity)
-                .frame(height: compact ? 40 : 44)
-                .background {
-                    Capsule()
-                        .fill(DarkroomColors.glass)
-                        .background { DarkroomBlurBackdrop().clipShape(Capsule()) }
-                        .overlay(Capsule().strokeBorder(DarkroomColors.glassRim, lineWidth: 1))
-                }
+                .foregroundStyle(DarkroomColors.paper.opacity(0.68))
+                .padding(.horizontal, 20)
+                .frame(minHeight: compact ? 38 : 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("random-day-shuffle")
@@ -338,17 +415,32 @@ struct RandomDayCoverView: View {
 
     // MARK: - Actions & Glow
 
-    private func triggerShuffle(direction: CGFloat) {
-        stripDirection = direction
+    private func triggerStep(direction: CGFloat) {
         ReviewHaptics.tick()
+        let action = direction > 0 ? onForward : onBack
         if reduceMotion {
+            stripDirection = direction
             stripDragX = 0
-            onShuffle()
+            action()
             return
         }
-        withAnimation(DarkroomMotion.settle) {
-            stripDragX = 0
-            onShuffle()
+        if stripDirection != direction {
+            var tx = Transaction(animation: nil)
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                stripDirection = direction
+            }
+            Task { @MainActor in
+                withAnimation(DarkroomMotion.settle) {
+                    stripDragX = 0
+                    action()
+                }
+            }
+        } else {
+            withAnimation(DarkroomMotion.settle) {
+                stripDragX = 0
+                action()
+            }
         }
     }
 

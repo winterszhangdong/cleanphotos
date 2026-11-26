@@ -99,4 +99,64 @@ final class RandomDayRulesTests: XCTestCase {
         XCTAssertEqual(RandomDayRules.relativeAge(from: date(2026, 11, 20), to: today, chinese: true, calendar: cal), "6 天前")
         XCTAssertEqual(RandomDayRules.relativeAge(from: today, to: today, chinese: true, calendar: cal), "今天")
     }
+
+    func testBrowseStackSupportsBackForwardResetAndPlaceUpdate() {
+        struct Entry: Equatable {
+            let key: String
+            var place: String?
+        }
+
+        var stack = RandomDayBrowseStack<Entry>()
+        XCTAssertNil(stack.current)
+        XCTAssertFalse(stack.canGoBack)
+        XCTAssertFalse(stack.canGoForward)
+        XCTAssertNil(stack.stepBack())
+        XCTAssertNil(stack.stepForward())
+
+        stack.reset(with: Entry(key: "A", place: nil))
+        XCTAssertEqual(stack.current, Entry(key: "A", place: nil))
+        XCTAssertFalse(stack.canGoBack)
+        XCTAssertFalse(stack.canGoForward)
+
+        stack.push(Entry(key: "B", place: nil))
+        stack.push(Entry(key: "C", place: "厦门"))
+        XCTAssertTrue(stack.canGoBack)
+        XCTAssertFalse(stack.canGoForward)
+
+        stack.updateFirst(where: { $0.key == "A" }) { $0.place = "北京" }
+
+        XCTAssertEqual(stack.stepBack()?.key, "B")
+        XCTAssertTrue(stack.canGoBack)
+        XCTAssertTrue(stack.canGoForward)
+
+        let backToA = stack.stepBack()
+        XCTAssertEqual(backToA, Entry(key: "A", place: "北京"))
+        XCTAssertFalse(stack.canGoBack)
+        XCTAssertTrue(stack.canGoForward)
+        XCTAssertNil(stack.stepBack())
+
+        XCTAssertEqual(stack.stepForward()?.key, "B")
+        XCTAssertEqual(stack.stepForward(), Entry(key: "C", place: "厦门"))
+        XCTAssertFalse(stack.canGoForward)
+        XCTAssertNil(stack.stepForward())
+
+        // 从中间节点推入新日子会截断之后的前进分支
+        XCTAssertEqual(stack.stepBack()?.key, "B")
+        stack.push(Entry(key: "D", place: nil))
+        XCTAssertEqual(stack.items.map(\.key), ["A", "B", "D"])
+        XCTAssertFalse(stack.canGoForward)
+
+        // 新一轮重置浏览栈
+        stack.reset(with: Entry(key: "E", place: nil))
+        XCTAssertEqual(stack.items.map(\.key), ["E"])
+        XCTAssertFalse(stack.canGoBack)
+        XCTAssertFalse(stack.canGoForward)
+    }
+
+    func testShouldShowInviteThresholdAndSeenFlag() {
+        XCTAssertFalse(RandomDayRules.shouldShowInvite(hasSeenInvite: true, candidateCount: 10, totalPhotoCount: 100))
+        XCTAssertFalse(RandomDayRules.shouldShowInvite(hasSeenInvite: false, candidateCount: 1, totalPhotoCount: 20))
+        XCTAssertFalse(RandomDayRules.shouldShowInvite(hasSeenInvite: false, candidateCount: 2, totalPhotoCount: 5))
+        XCTAssertTrue(RandomDayRules.shouldShowInvite(hasSeenInvite: false, candidateCount: 2, totalPhotoCount: 6))
+    }
 }

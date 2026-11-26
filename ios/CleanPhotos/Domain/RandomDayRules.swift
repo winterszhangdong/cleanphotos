@@ -34,6 +34,12 @@ enum RandomDayRules {
     static let idealMinCount = 5
     static let idealMaxCount = 40
     static let memoryMinDaysAgo = 14
+    static let inviteMinDays = 2
+    static let inviteMinPhotos = 6
+
+    static func shouldShowInvite(hasSeenInvite: Bool, candidateCount: Int, totalPhotoCount: Int) -> Bool {
+        !hasSeenInvite && candidateCount >= inviteMinDays && totalPhotoCount >= inviteMinPhotos
+    }
 
     /// 将平铺照片按日分组，过滤掉未知日期，组内按时间正序排列。
     static func buildCandidates(from items: [RandomDayPhotoInput]) -> [RandomDayCandidate] {
@@ -215,3 +221,48 @@ private extension Array {
         indices.contains(index) ? self[index] : nil
     }
 }
+
+/// 封皮选片浏览栈：本轮内支持左滑前进、右滑回看之前抽过的日子，按栈顺序往返不丢失。
+struct RandomDayBrowseStack<Item> {
+    private(set) var items: [Item] = []
+    private(set) var index: Int = -1
+
+    var current: Item? { items.indices.contains(index) ? items[index] : nil }
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index >= 0 && index + 1 < items.count }
+
+    mutating func reset(with item: Item) {
+        items = [item]
+        index = 0
+    }
+
+    mutating func push(_ item: Item) {
+        if index >= 0 && index + 1 < items.count {
+            items.removeLast(items.count - 1 - index)
+        }
+        items.append(item)
+        index = items.count - 1
+    }
+
+    @discardableResult
+    mutating func stepBack() -> Item? {
+        guard canGoBack else { return nil }
+        index -= 1
+        return items[index]
+    }
+
+    @discardableResult
+    mutating func stepForward() -> Item? {
+        guard canGoForward else { return nil }
+        index += 1
+        return items[index]
+    }
+
+    mutating func updateFirst(where predicate: (Item) -> Bool, mutate: (inout Item) -> Void) {
+        guard let idx = items.firstIndex(where: predicate) else { return }
+        mutate(&items[idx])
+    }
+}
+
+extension RandomDayBrowseStack: Equatable where Item: Equatable {}
+extension RandomDayBrowseStack: Sendable where Item: Sendable {}

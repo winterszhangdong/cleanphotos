@@ -13,7 +13,7 @@ struct PhotosView: View {
     /// 底部切走收藏或垃圾桶时为 false。视图还在，只是不画出来。
     var photosVisible: Bool = true
     var onOpenTrash: () -> Void = {}
-    var onOpenRandomDay: () -> Void = {}
+    var onOpenRandomDay: (_ candidate: RandomDayCandidate?, _ place: PlaceName?) -> Void = { _, _ in }
 
     @State private var scope: LibraryScope = .all
     @State private var unseenOnly = false
@@ -31,6 +31,11 @@ struct PhotosView: View {
 
     @State private var initialIDs: Set<String> = []
     @State private var didSeedDevelop = false
+
+    @State private var inviteDismissed = RandomDayPrefs.hasSeenInvite
+    @State private var inviteCandidate: RandomDayCandidate?
+    @State private var invitePlace: PlaceName?
+    @State private var invitePlaceTask: Task<Void, Never>?
 
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -87,6 +92,11 @@ struct PhotosView: View {
             if library.sections.isEmpty { await library.reload() }
             if scope == .similar { SimilarSession.shared.start(library) }
             seedDevelopIfNeeded()
+            prepareRandomDayInviteIfNeeded()
+        }
+        .onDisappear {
+            invitePlaceTask?.cancel()
+            invitePlaceTask = nil
         }
         .fullScreenCover(item: $similarCompare) { route in
             SimilarCompareView(
@@ -106,6 +116,13 @@ struct PhotosView: View {
         .onChange(of: library.sections) { _, _ in
             seedDevelopIfNeeded()
             pruneSelection()
+            prepareRandomDayInviteIfNeeded()
+        }
+        .onChange(of: library.isLoading) { _, loading in
+            if !loading { prepareRandomDayInviteIfNeeded() }
+        }
+        .onChange(of: library.isPartial) { _, partial in
+            if !partial { prepareRandomDayInviteIfNeeded() }
         }
         .onChange(of: selecting) { _, on in
             hideTabBar = on || showLanguageSheet
@@ -205,7 +222,8 @@ struct PhotosView: View {
             locale: locale,
             chromeHeight: chromeHeight,
             library: library,
-            overlay: overlay
+            overlay: overlay,
+            randomDayInvite: activeRandomDayInvite
         )
     }
 
@@ -257,6 +275,18 @@ struct PhotosView: View {
             onOpenSimilarPhoto: { groupKey, photoId in
                 similarCompare = SimilarCompareRoute(groupKey: groupKey, photoId: photoId)
             },
+            onTapRandomDayInvite: {
+                guard let candidate = inviteCandidate else {
+                    openRandomDayFromHeader()
+                    return
+                }
+                let place = invitePlace
+                dismissRandomDayInvite()
+                onOpenRandomDay(candidate, place)
+            },
+            onDismissRandomDayInvite: {
+                dismissRandomDayInvite()
+            },
             onScrubbingChanged: { active in
                 if scrubbing != active { scrubbing = active }
             }
@@ -274,7 +304,7 @@ struct PhotosView: View {
                     menuOpen: menuOpen,
                     pip: unseenOnly,
                     randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
-                    onRandomDay: onOpenRandomDay,
+                    onRandomDay: openRandomDayFromHeader,
                     onMore: toggleMenu,
                     onClose: exitSelection
                 )
@@ -289,7 +319,7 @@ struct PhotosView: View {
                     menuOpen: menuOpen,
                     pip: unseenOnly,
                     selecting: selecting,
-                    onRandomDay: onOpenRandomDay,
+                    onRandomDay: openRandomDayFromHeader,
                     randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
                     onMore: toggleMenu,
                     onClose: exitSelection
@@ -422,11 +452,96 @@ struct PhotosView: View {
         didSeedDevelop = true
     }
 
+    // MARK: Random Day Invite
+
+    private var activeRandomDayInvite: RandomDayInviteBanner? {
+        guard !inviteDismissed,
+              scope == .all,
+              viewMode == .dateGrouped,
+              !unseenOnly,
+              !selecting,
+              !library.isLoading,
+              !library.isPartial,
+              let candidate = inviteCandidate else {
+            return nil
+        }
+        let coverItems: [PhotoItem?] = (0..<3).map { idx in
+            guard candidate.coverPhotoIds.indices.contains(idx) else { return nil }
+            return library.allById[candidate.coverPhotoIds[idx]]
+        }
+        guard coverItems.contains(where: { $0 != nil }) else { return nil }
+        return RandomDayInviteBanner(candidate: candidate, coverItems: coverItems, place: invitePlace)
+    }
+
+    private func prepareRandomDayInviteIfNeeded() {
+        guard !inviteDismissed, !library.isLoading, !library.isPartial else { return }
+        let candidates = library.randomDayCandidates()
+        guard RandomDayRules.shouldShowInvite(
+            hasSeenInvite: inviteDismissed,
+            candidateCount: candidates.count,
+            totalPhotoCount: library.photosOrdered.count
+        ) else {
+            invitePlaceTask?.cancel()
+            invitePlaceTask = nil
+            inviteCandidate = nil
+            invitePlace = nil
+            return
+        }
+        if let current = inviteCandidate,
+           let updated = candidates.first(where: { $0.dayKey == current.dayKey }) {
+            if updated != current {
+                inviteCandidate = updated
+            }
+            return
+        }
+        var rng = SystemRandomNumberGenerator()
+        guard let picked = RandomDayRules.pickNext(
+            from: candidates,
+            excluding: [],
+            lastDayKey: nil,
+            today: Date(),
+            using: &rng
+        ) else {
+            inviteCandidate = nil
+            return
+        }
+        inviteCandidate = picked
+        invitePlace = nil
+        invitePlaceTask?.cancel()
+        let dayKey = picked.dayKey
+        let assets = picked.orderedPhotoIds.compactMap { library.allById[$0]?.asset }
+        invitePlaceTask = Task {
+            let resolved = await PlaceLookupService.shared.resolveDayPlace(assets: assets)
+            guard !Task.isCancelled, let resolved else { return }
+            await MainActor.run {
+                guard !inviteDismissed, inviteCandidate?.dayKey == dayKey else { return }
+                invitePlace = resolved
+            }
+        }
+    }
+
+    private func dismissRandomDayInvite() {
+        invitePlaceTask?.cancel()
+        invitePlaceTask = nil
+        inviteDismissed = true
+        inviteCandidate = nil
+        invitePlace = nil
+        RandomDayPrefs.markInviteSeen()
+    }
+
+    private func openRandomDayFromHeader() {
+        if !inviteDismissed {
+            dismissRandomDayInvite()
+        }
+        onOpenRandomDay(nil, nil)
+    }
+
     // MARK: Leave & Restore
 
     private func leavePhotosPage() {
         let metrics = gridMetrics()
-        let allOffset = allRestoreOffset(metrics: metrics)
+        let bannerH = (!inviteDismissed && inviteCandidate != nil && !unseenOnly && !selecting && !library.isLoading && !library.isPartial) ? RandomDayInviteBanner.sliceHeight : 0
+        let allOffset = allRestoreOffset(metrics: gridMetrics(topBannerHeight: bannerH))
         let todayOffset = todayRestoreOffset(metrics: metrics)
         pager.prepareLeave(metrics: metrics, allOffset: allOffset, todayOffset: todayOffset)
         var transaction = Transaction()
@@ -442,7 +557,7 @@ struct PhotosView: View {
         if !selecting { hideTabBar = false }
     }
 
-    private func gridMetrics() -> PhotosLeave.Metrics {
+    private func gridMetrics(topBannerHeight: CGFloat = 0) -> PhotosLeave.Metrics {
         let cols = CGFloat(DarkroomDimens.gridColumns)
         let gap = DarkroomDimens.gridGap
         let side = (max(listWidth, 1) - gap * (cols - 1)) / cols
@@ -452,7 +567,8 @@ struct PhotosView: View {
             header: DarkroomDimens.dayHeight,
             more: DarkroomDimens.minTouch,
             tilePitch: side + gap,
-            columns: DarkroomDimens.gridColumns
+            columns: DarkroomDimens.gridColumns,
+            topBannerHeight: topBannerHeight
         )
     }
 

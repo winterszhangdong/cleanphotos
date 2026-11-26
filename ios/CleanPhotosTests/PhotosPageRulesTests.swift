@@ -223,4 +223,66 @@ final class PhotosPageRulesTests: XCTestCase {
         XCTAssertTrue(fastReverse.settled)
         XCTAssertEqual(fastReverse.x, 0)
     }
+
+    func testGridGeometryAndPhotosLeaveAccountForTopBanner() {
+        let width: CGFloat = 390
+        let gap: CGFloat = 2
+        let side = (width - gap * 3) / 4
+        let pitch = side + gap
+        let bannerH: CGFloat = 178
+        let leaveMetrics = PhotosLeave.Metrics(
+            chrome: 96,
+            year: 32,
+            header: 50,
+            more: 48,
+            tilePitch: pitch,
+            columns: 4,
+            topBannerHeight: bannerH
+        )
+        let sections = [day("a", 1...4, year: 2025), day("b", 5...6)]
+
+        let specs: [PhotosGridGeometry.SectionSpec] = [
+            .init(kind: .banner(height: bannerH)),
+            .init(kind: .year),
+            .init(kind: .dayHeader(id: "a")),
+            .init(kind: .tiles(count: 4, dayId: "a")),
+            .init(kind: .dayHeader(id: "b")),
+            .init(kind: .tiles(count: 2, dayId: "b")),
+        ]
+        let built = PhotosGridGeometry.build(
+            width: width,
+            chromeHeight: 96,
+            bottomReserve: 176,
+            yearHeight: 32,
+            headerHeight: 50,
+            moreHeight: 48,
+            gridGap: gap,
+            columns: 4,
+            specs: specs
+        )
+
+        XCTAssertEqual(built.slices[0].yStart, 96, accuracy: 0.01)
+        XCTAssertEqual(built.slices[1].yStart, 96 + bannerH, accuracy: 0.01)
+        XCTAssertEqual(built.dayMarks[0].headerY ?? -1, 96 + bannerH + 32, accuracy: 0.01)
+        XCTAssertEqual(built.dayAnchors[0], 96 + bannerH + 32, accuracy: 0.01)
+
+        let keys = PhotosLeave.gridKeys(sections, expandedDayKey: nil)
+        let aHeader = keys.firstIndex(of: .header("a"))!
+        let bFirstPhoto = keys.firstIndex(of: .photo("5"))!
+        XCTAssertEqual(
+            built.slices[1].yStart,
+            PhotosLeave.contentTop(index: 0, sections: sections, expandedDayKey: nil, metrics: leaveMetrics)!,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            built.slices[2].yStart,
+            PhotosLeave.contentTop(index: aHeader, sections: sections, expandedDayKey: nil, metrics: leaveMetrics)!,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            built.slices[5].yStart,
+            PhotosLeave.contentTop(index: bFirstPhoto, sections: sections, expandedDayKey: nil, metrics: leaveMetrics)!,
+            accuracy: 0.01
+        )
+    }
 }

@@ -63,6 +63,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         var chromeHeight: CGFloat
         var library: PhotoLibraryService
         var overlay: ScrollChromeDriver
+        var randomDayInvite: RandomDayInviteBanner?
     }
 
     struct Callbacks {
@@ -77,6 +78,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         var onSelectAllScope: (() -> Void)?
         var onOpenTrash: (() -> Void)?
         var onOpenSimilarPhoto: ((_ groupKey: String, _ photoId: String) -> Void)?
+        var onTapRandomDayInvite: (() -> Void)?
+        var onDismissRandomDayInvite: (() -> Void)?
         var onScrubbingChanged: ((Bool) -> Void)?
     }
 
@@ -796,6 +799,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         slot.onShowAllSeen = { [weak self] in self?.callbacks.onShowAllSeen?() }
         slot.onSelectAllScope = { [weak self] in self?.callbacks.onSelectAllScope?() }
         slot.onOpenTrash = { [weak self] in self?.callbacks.onOpenTrash?() }
+        slot.onTapRandomDayInvite = { [weak self] in self?.callbacks.onTapRandomDayInvite?() }
+        slot.onDismissRandomDayInvite = { [weak self] in self?.callbacks.onDismissRandomDayInvite?() }
 
         slot.onScrollState = { [weak self] y, moving, programmatic, _ in
             guard let self, let props = self.props, props.currentScope == scope, props.photosVisible else { return }
@@ -856,7 +861,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
             pinY: props.overlay.pinY,
             menuOpen: props.menuOpen,
             showLanguageSheet: props.showLanguageSheet,
-            stuckDayId: currentStuckDayId
+            stuckDayId: currentStuckDayId,
+            randomDayInvite: scope == .all ? props.randomDayInvite : nil
         )
 
         if props.photosVisible, let pendingY = pendingOffsets[scope], body == .grid, let grid = slot.gridView {
@@ -1062,6 +1068,8 @@ private final class ScopePageSlot: UIView {
     var onShowAllSeen: (() -> Void)?
     var onSelectAllScope: (() -> Void)?
     var onOpenTrash: (() -> Void)?
+    var onTapRandomDayInvite: (() -> Void)?
+    var onDismissRandomDayInvite: (() -> Void)?
     var onScrollState: ((CGFloat, Bool, Bool, Bool) -> Void)?
     var onScrollSettled: (() -> Void)?
 
@@ -1135,7 +1143,8 @@ private final class ScopePageSlot: UIView {
         pinY: CGFloat,
         menuOpen: Bool,
         showLanguageSheet: Bool,
-        stuckDayId: String?
+        stuckDayId: String?,
+        randomDayInvite: RandomDayInviteBanner?
     ) {
         currentBody = body
 
@@ -1161,7 +1170,8 @@ private final class ScopePageSlot: UIView {
                 pinY: pinY,
                 menuOpen: menuOpen,
                 showLanguageSheet: showLanguageSheet,
-                stuckDayId: stuckDayId
+                stuckDayId: stuckDayId,
+                randomDayInvite: randomDayInvite
             )
             if let gridView {
                 gridView.isHidden = false
@@ -1177,6 +1187,8 @@ private final class ScopePageSlot: UIView {
                 gv.onToggleSelectDay = { [weak self] in self?.onGridToggleSelectDay?($0) }
                 gv.onSelectionChanged = { [weak self] next, enter in self?.onGridSelectionChanged?(next, enter) }
                 gv.onDragSelectActiveChanged = { [weak self] active in self?.onGridDragSelectActive?(active) }
+                gv.onTapRandomDayInvite = { [weak self] in self?.onTapRandomDayInvite?() }
+                gv.onDismissRandomDayInvite = { [weak self] in self?.onDismissRandomDayInvite?() }
                 gv.onScrollState = { [weak self] y, m, prog, can in self?.onScrollState?(y, m, prog, can) }
                 gv.onScrollSettled = { [weak self] in self?.onScrollSettled?() }
                 gv.onLayoutChanged = { [weak self] built, can in self?.onGridLayoutChanged?(built, can) }

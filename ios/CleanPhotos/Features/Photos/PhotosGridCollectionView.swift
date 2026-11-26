@@ -38,7 +38,7 @@ final class PhotosGridLayout: UICollectionViewLayout {
         for sIdx in range {
             let slice = built.slices[sIdx]
             switch slice.kind {
-            case .year, .dayHeader, .monthHeader, .more:
+            case .banner, .year, .dayHeader, .monthHeader, .more:
                 let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: sIdx))
                 attr.frame = CGRect(x: 0, y: slice.yStart, width: built.width, height: slice.height)
                 attrs.append(attr)
@@ -73,7 +73,7 @@ final class PhotosGridLayout: UICollectionViewLayout {
         guard built.slices.indices.contains(indexPath.section) else { return nil }
         let slice = built.slices[indexPath.section]
         switch slice.kind {
-        case .year, .dayHeader, .monthHeader, .more:
+        case .banner, .year, .dayHeader, .monthHeader, .more:
             guard indexPath.item == 0 else { return nil }
             let attr = UICollectionViewLayoutAttributes(forCellWith: indexPath)
             attr.frame = CGRect(x: 0, y: slice.yStart, width: built.width, height: slice.height)
@@ -100,6 +100,7 @@ final class PhotosGridLayout: UICollectionViewLayout {
 @MainActor
 final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate {
     private enum SectionData {
+        case randomDayInvite(RandomDayInviteBanner)
         case year(Int)
         case dayHeader(PhotoDaySection)
         case monthHeader(PhotoDaySection)
@@ -123,6 +124,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         var menuOpen: Bool
         var showLanguageSheet: Bool
         var stuckDayId: String?
+        var randomDayInvite: RandomDayInviteBanner?
     }
 
     private let gridLayout = PhotosGridLayout()
@@ -186,6 +188,8 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     var onToggleSelectDay: ((PhotoDaySection) -> Void)?
     var onSelectionChanged: ((_ nextSelected: Set<String>, _ enterSelecting: Bool) -> Void)?
     var onDragSelectActiveChanged: ((Bool) -> Void)?
+    var onTapRandomDayInvite: (() -> Void)?
+    var onDismissRandomDayInvite: (() -> Void)?
     var onScrollState: ((_ y: CGFloat, _ moving: Bool, _ programmatic: Bool, _ canScroll: Bool) -> Void)?
     var onScrollSettled: (() -> Void)?
     var onLayoutChanged: ((_ built: PhotosGridGeometry.BuiltLayout, _ canScroll: Bool) -> Void)?
@@ -206,6 +210,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         collectionView.delaysContentTouches = true
         collectionView.canCancelContentTouches = true
 
+        collectionView.register(RandomDayInviteCell.self, forCellWithReuseIdentifier: RandomDayInviteCell.reuseIdentifier)
         collectionView.register(DarkroomDividerCell.self, forCellWithReuseIdentifier: DarkroomDividerCell.reuseIdentifier)
         collectionView.register(PhotosDayHeaderCell.self, forCellWithReuseIdentifier: PhotosDayHeaderCell.reuseIdentifier)
         collectionView.register(PhotosMoreRowCell.self, forCellWithReuseIdentifier: PhotosMoreRowCell.reuseIdentifier)
@@ -265,6 +270,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         let localeChanged = next.locale.identifier != lastLocaleId || next.chinese != lastChinese
         let stuckChanged = next.stuckDayId != config.stuckDayId
         let initialAppeared = next.initialIDs != config.initialIDs
+        let inviteMetaChanged = next.randomDayInvite != config.randomDayInvite
 
         config = next
 
@@ -278,12 +284,12 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             updateStuckDayId(next.stuckDayId)
         }
 
-        if selectionChanged || localeChanged {
+        if selectionChanged || localeChanged || inviteMetaChanged {
             lastSelecting = next.selecting
             lastSelected = next.selected
             lastLocaleId = next.locale.identifier
             lastChinese = next.chinese
-            refreshVisibleCells(animated: selectionChanged && !localeChanged)
+            refreshVisibleCells(animated: selectionChanged && !localeChanged && !inviteMetaChanged)
         }
     }
 
@@ -412,7 +418,8 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             return "\(year.id)[\(days)]"
         }.joined(separator: ";")
         let flatSig = "\(cfg.page.flat.first?.id ?? "")-\(cfg.page.flat.last?.id ?? "")-\(cfg.page.flat.count)"
-        return "\(cfg.scope.rawValue)|\(cfg.immersive)|\(cfg.expandedDayId ?? "")|\(cfg.page.visibleCount)|\(cfg.chromeHeight)|\(flatSig)|\(groupSig)"
+        let inviteSig = (cfg.scope == .all && !cfg.immersive && !cfg.selecting) ? (cfg.randomDayInvite?.candidate.dayKey ?? "") : ""
+        return "\(cfg.scope.rawValue)|\(cfg.immersive)|\(cfg.expandedDayId ?? "")|\(cfg.page.visibleCount)|\(cfg.chromeHeight)|\(inviteSig)|\(flatSig)|\(groupSig)"
     }
 
     private func rebuildDataAndLayout(width: CGFloat, keepOffset: Bool) {
@@ -450,6 +457,11 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
                 }
             }
         } else {
+            if config.scope == .all, !config.selecting, let invite = config.randomDayInvite {
+                nextStartRows.append(0)
+                nextSections.append(.randomDayInvite(invite))
+                specs.append(.init(kind: .banner(height: RandomDayInviteBanner.sliceHeight)))
+            }
             let daysAll = config.page.groups.flatMap(\.days)
             let lastDayId = daysAll.last { $0.header == .day }?.id
             for year in config.page.groups {
@@ -594,6 +606,10 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
                     animated: animated
                 )
                 cell.contentView.alpha = (flying == item.id) ? 0 : 1
+            case .randomDayInvite(let banner):
+                if let cell = collectionView.cellForItem(at: ip) as? RandomDayInviteCell {
+                    cell.updateMeta(banner: config.randomDayInvite ?? banner, chinese: config.chinese, locale: config.locale)
+                }
             case .year:
                 break
             }
@@ -616,7 +632,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         switch sections[section] {
-        case .year, .dayHeader, .monthHeader, .more:
+        case .randomDayInvite, .year, .dayHeader, .monthHeader, .more:
             return 1
         case .tiles(let items, _, _):
             return items.count
@@ -625,6 +641,22 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         switch sections[indexPath.section] {
+        case .randomDayInvite(let banner):
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: RandomDayInviteCell.reuseIdentifier, for: indexPath) as! RandomDayInviteCell
+            cell.configure(
+                banner: config.randomDayInvite ?? banner,
+                chinese: config.chinese,
+                locale: config.locale,
+                pipeline: pipeline
+            )
+            cell.onOpen = { [weak self] in
+                guard let self, self.tapsAllowed() else { return }
+                self.onTapRandomDayInvite?()
+            }
+            cell.onDismiss = { [weak self] in
+                self?.onDismissRandomDayInvite?()
+            }
+            return cell
         case .year(let year):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: DarkroomDividerCell.reuseIdentifier, for: indexPath) as! DarkroomDividerCell
             cell.configure(title: String(year), topPadding: 0, tracking: 0.88)
@@ -729,7 +761,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         switch sections[indexPath.section] {
         case .tiles, .more:
             return true
-        case .year, .dayHeader, .monthHeader:
+        case .randomDayInvite, .year, .dayHeader, .monthHeader:
             return false
         }
     }
@@ -748,7 +780,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             } else if tapsAllowed() {
                 onTapPhoto?(item)
             }
-        case .year, .dayHeader, .monthHeader:
+        case .randomDayInvite, .year, .dayHeader, .monthHeader:
             break
         }
     }
