@@ -49,6 +49,8 @@ enum DarkroomDimens {
     static let menuPadding: CGFloat = 4
     static let menuItemHeight: CGFloat = 44
     static let menuItemCorner: CGFloat = 12
+    static let menuHeaderPadding: CGFloat = 12
+    static let undoAboveNav: CGFloat = 16
 
     static let langSheetCorner: CGFloat = 24
     static let langItemHeight: CGFloat = 56

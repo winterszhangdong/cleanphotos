@@ -303,20 +303,34 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         return h > 0 && built.totalHeight > h + 1
     }
 
+    func viewportHeight() -> CGFloat {
+        collectionView.bounds.height
+    }
+
     func isListMoving() -> Bool {
         collectionView.isDragging || collectionView.isDecelerating
     }
 
-    func setScrollOffset(_ y: CGFloat, programmatic: Bool) {
+    func stopDecelerationIfNeeded() {
+        guard collectionView.isDecelerating else { return }
+        programmaticScroll = true
+        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        programmaticScroll = false
+    }
+
+    func setScrollOffset(_ y: CGFloat, programmatic: Bool, resolveRaw: Bool = true) {
         if collectionView.window != nil && (collectionView.bounds.width <= 1 || abs(collectionView.bounds.width - lastWidth) > 0.5) {
             collectionView.layoutIfNeeded()
         }
-        let maxY = max(0, built.totalHeight - max(collectionView.bounds.height, UIScreen.main.bounds.height))
+        let viewH = collectionView.bounds.height > 1 ? collectionView.bounds.height : UIScreen.main.bounds.height
+        let maxY = max(0, built.totalHeight - viewH)
         let target = min(maxY, max(0, y))
         programmaticScroll = programmatic
         collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
         programmaticScroll = false
-        resolveVisibleRawIfIdle()
+        if resolveRaw {
+            resolveVisibleRawIfIdle()
+        }
     }
 
     /// 获取 pinY 下方的第一张可见照片（供「日期分组 ↔ 沉浸」视图切换无缝对齐锚点）。
@@ -489,7 +503,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         )
 
         if config.immersive {
-            let allDays = config.page.groups.flatMap(\.days).filter { $0.header == .day }
+            let allDays = config.page.groups.flatMap(\.days).filter { $0.header == .day && !$0.allItems.isEmpty }
             nextBuilt.dayAnchors = PhotosGridGeometry.immersiveDayAnchors(
                 dayItemCounts: allDays.map(\.allItems.count),
                 chromeHeight: config.chromeHeight,
@@ -509,7 +523,8 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         collectionView.reloadData()
 
         if keepOffset {
-            let maxY = max(0, nextBuilt.totalHeight - max(collectionView.bounds.height, UIScreen.main.bounds.height))
+            let viewH = collectionView.bounds.height > 1 ? collectionView.bounds.height : UIScreen.main.bounds.height
+            let maxY = max(0, nextBuilt.totalHeight - viewH)
             let clamped = min(maxY, max(0, oldOffset))
             if abs(clamped - collectionView.contentOffset.y) > 0.5 {
                 programmaticScroll = true
@@ -788,7 +803,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
 
     // MARK: Lazy RAW Resolution (Idle Only)
 
-    private func resolveVisibleRawIfIdle() {
+    func resolveVisibleRawIfIdle() {
         rawResolveTask?.cancel()
         guard !isListMoving(), !config.isLoading else { return }
         let showSize = config.scope == .largeFiles

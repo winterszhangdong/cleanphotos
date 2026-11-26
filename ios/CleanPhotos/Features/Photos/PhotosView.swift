@@ -20,13 +20,12 @@ struct PhotosView: View {
     @State private var expandedDayId: String?
     @State private var menuOpen = false
     @State private var showLanguageSheet = false
-    @State private var canScroll = false
     @State private var viewportH: CGFloat = UIScreen.main.bounds.height
     @State private var listWidth: CGFloat = UIScreen.main.bounds.width
 
     @State private var overlay = ScrollChromeDriver()
     @State private var pager = PhotosPagerController()
-    @State private var scrubIndex: Int?
+    @State private var scrubbing = false
     @State private var similarCompare: SimilarCompareRoute?
 
     @State private var initialIDs: Set<String> = []
@@ -54,16 +53,6 @@ struct PhotosView: View {
                 callbacks: pagerCallbacks
             )
             .ignoresSafeArea(.container, edges: .bottom)
-
-            if kind(scope) == .grid {
-                listFade
-                    .zIndex(1)
-            }
-
-            if scope == .all && canScroll && kind(scope) == .grid {
-                scrubber
-                    .zIndex(2)
-            }
 
             if menuOpen && !showLanguageSheet {
                 Color(red: 0x0A/255, green: 0x09/255, blue: 0x08/255)
@@ -97,10 +86,6 @@ struct PhotosView: View {
             if library.sections.isEmpty { await library.reload() }
             if scope == .similar { SimilarSession.shared.start(library) }
             seedDevelopIfNeeded()
-        }
-        .onChange(of: scrubIndex) { _, index in
-            overlay.scrubLockIndex = index
-            pager.setScrubActive(index != nil)
         }
         .fullScreenCover(item: $similarCompare) { route in
             SimilarCompareView(
@@ -213,7 +198,7 @@ struct PhotosView: View {
             menuOpen: menuOpen,
             showLanguageSheet: showLanguageSheet,
             photosVisible: photosVisible,
-            scrubActive: scrubIndex != nil,
+            safeViewportHeight: viewportH,
             reduceMotion: reduceMotion,
             chinese: chinese,
             locale: locale,
@@ -230,9 +215,6 @@ struct PhotosView: View {
                     scope = nextScope
                     library.setPage(scope: nextScope, unseenOnly: unseenOnly)
                 }
-            },
-            onCanScrollChanged: { can in
-                if canScroll != can { canScroll = can }
             },
             onTapPhoto: { item in
                 tap(item)
@@ -273,6 +255,9 @@ struct PhotosView: View {
             onOpenTrash: onOpenTrash,
             onOpenSimilarPhoto: { groupKey, photoId in
                 similarCompare = SimilarCompareRoute(groupKey: groupKey, photoId: photoId)
+            },
+            onScrubbingChanged: { active in
+                if scrubbing != active { scrubbing = active }
             }
         )
     }
@@ -308,7 +293,7 @@ struct PhotosView: View {
             ScopeDialView(
                 scopes: scopes,
                 chinese: chinese,
-                interactionEnabled: !selecting && !menuOpen && !showLanguageSheet && scrubIndex == nil,
+                interactionEnabled: !selecting && !menuOpen && !showLanguageSheet && !scrubbing,
                 onAttach: { dial in pager.attachDial(dial) },
                 onSelect: { idx in pager.tapScope(idx) },
                 onDrag: { dx, stride, ended, vx in pager.dialDrag(dx: dx, stride: stride, ended: ended, velocityX: vx) }
@@ -430,98 +415,6 @@ struct PhotosView: View {
         for id in ids { GridDevelopSession.seed(grid: .photos, id: id) }
         initialIDs = ids
         didSeedDevelop = true
-    }
-
-    // MARK: Scrubber
-
-    private var scrubber: some View {
-        let days = scrubDays
-        return HStack {
-            Spacer()
-            Color.clear
-                .frame(width: DarkroomDimens.minTouch)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .background { OverlayAnchor(driver: overlay, slot: .scrubHit) }
-                .overlay(alignment: .topTrailing) {
-                    ZStack(alignment: .topTrailing) {
-                        Capsule()
-                            .fill(DarkroomColors.paper)
-                            .frame(width: DarkroomDimens.scrubberThumbWidth, height: DarkroomDimens.scrubberThumbHeight)
-                            .padding(.trailing, DarkroomDimens.scrubberInset)
-                        if let scrubIndex, days.indices.contains(scrubIndex) {
-                            scrubBubble(days[scrubIndex])
-                                .fixedSize()
-                                .offset(x: -(DarkroomDimens.minTouch + DarkroomDimens.scrubberBubbleGap - DarkroomDimens.screenSide))
-                        }
-                    }
-                    .background { OverlayAnchor(driver: overlay, slot: .scrubThumb) }
-                }
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let top = overlay.pinY
-                            let bottom = max(top + DarkroomDimens.scrubberThumbHeight, overlay.viewportH - DarkroomDimens.navBottom - DarkroomDimens.navHeight)
-                            scrub(to: value.location.y, days: days, top: top, bottom: bottom)
-                        }
-                        .onEnded { value in
-                            let top = overlay.pinY
-                            let bottom = max(top + DarkroomDimens.scrubberThumbHeight, overlay.viewportH - DarkroomDimens.navBottom - DarkroomDimens.navHeight)
-                            scrub(to: value.location.y, days: days, top: top, bottom: bottom)
-                            scrubIndex = nil
-                        }
-                )
-        }
-    }
-
-    private var scrubDays: [PhotoDaySection] {
-        pageData(.all).groups.flatMap(\.days).filter { $0.header == .day }
-    }
-
-    private func scrub(to y: CGFloat, days: [PhotoDaySection], top: CGFloat, bottom: CGFloat) {
-        guard !days.isEmpty else { return }
-        let span = max(1, bottom - top)
-        let t = min(1, max(0, (y - top) / span))
-        let index = days.count == 1 ? 0 : min(days.count - 1, Int(floor(t * CGFloat(days.count))))
-        overlay.scrubLockIndex = index
-        scrubIndex = index
-        pager.setScrubActive(true)
-        pager.scrubTo(allDayIndex: index, dayId: days[index].id, pinTop: top)
-    }
-
-    @ViewBuilder
-    private func scrubBubble(_ day: PhotoDaySection) -> some View {
-        if day.id == DayKeyRule.unknown {
-            scrubChrome(Text(L10n.string("date_unknown", locale: locale)))
-        } else {
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: day.date)
-            let label = ScrubDateFormat.label(
-                year: parts.year ?? 0,
-                month: parts.month ?? 1,
-                day: parts.day ?? 1,
-                locale: locale
-            )
-            scrubChrome(ScrubDateLine(label: label, locale: locale))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(ScrubDateFormat.phrase(label))
-        }
-    }
-
-    private func scrubChrome<Content: View>(_ content: Content) -> some View {
-        content
-            .font(DarkroomType.menuItem.monospacedDigit())
-            .foregroundStyle(DarkroomColors.paper)
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, DarkroomDimens.photosHeaderBottom)
-            .background {
-                RoundedRectangle(cornerRadius: DarkroomDimens.menuItemCorner, style: .continuous)
-                    .fill(DarkroomColors.tray)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: DarkroomDimens.menuItemCorner, style: .continuous)
-                            .strokeBorder(DarkroomColors.rim, lineWidth: 1)
-                    }
-            }
     }
 
     // MARK: Leave & Restore
@@ -679,23 +572,6 @@ struct PhotosView: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(6)
         }
-    }
-
-    private var listFade: some View {
-        VStack {
-            Spacer()
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: DarkroomColors.listFadeMid, location: 0.7),
-                    .init(color: DarkroomColors.room, location: 1),
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: DarkroomDimens.listFade)
-            .allowsHitTesting(false)
-        }
-        .ignoresSafeArea(edges: .bottom)
     }
 
     private var menus: some View {
@@ -916,49 +792,6 @@ private struct SimilarKeptUndoOverlay: View {
                         similarSession.expireKept(undo.id)
                     }
             }
-        }
-    }
-}
-
-/// 滑块气泡的一行。月、日各占两位，个位数靠右；英文月份占十二个短名里最宽的宽度。
-private struct ScrubDateLine: View {
-    let label: ScrubDateFormat.Label
-    let locale: Locale
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if label.chinese {
-                Text(label.year)
-                Text("年")
-                digitSlot(label.month)
-                Text("月")
-                digitSlot(label.day)
-                Text("日")
-            } else {
-                monthSlot(label.month)
-                Text(" ")
-                digitSlot(label.day)
-                Text(", ")
-                Text(label.year)
-            }
-        }
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: true)
-    }
-
-    private func digitSlot(_ value: String) -> some View {
-        ZStack(alignment: .trailing) {
-            Text("00").hidden().accessibilityHidden(true)
-            Text(value)
-        }
-    }
-
-    private func monthSlot(_ name: String) -> some View {
-        ZStack(alignment: .leading) {
-            ForEach(Array(ScrubDateFormat.shortMonths(locale: locale).enumerated()), id: \.offset) { _, month in
-                Text(month).hidden().accessibilityHidden(true)
-            }
-            Text(name)
         }
     }
 }

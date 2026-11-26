@@ -104,27 +104,28 @@ enum ScrollChrome {
         return Stuck(id: day.id, y: y)
     }
 
-    /// 滑块当前落在哪一天。`anchors` 是各天在内容坐标里的升序落点，用 O(log D) 二分查找。
-    static func scrubIndex(scrollY: CGFloat, pinY: CGFloat, anchors: [CGFloat]) -> Int {
-        guard !anchors.isEmpty else { return 0 }
-        var lo = 0
-        var hi = anchors.count - 1
-        var result = 0
-        while lo <= hi {
-            let mid = (lo + hi) >> 1
-            if anchors[mid] - scrollY <= pinY + 1 {
-                result = mid
-                lo = mid + 1
-            } else {
-                hi = mid - 1
-            }
-        }
-        return result
+    static func scrubThumbY(fraction: CGFloat, top: CGFloat, bottom: CGFloat, thumbHeight: CGFloat) -> CGFloat {
+        let travel = max(0, bottom - top - thumbHeight)
+        return top + min(1, max(0, fraction)) * travel
     }
 
-    static func scrubThumbY(index: Int, count: Int, top: CGFloat, bottom: CGFloat, thumbHeight: CGFloat) -> CGFloat {
-        let travel = max(1, bottom - top - thumbHeight)
-        let t: CGFloat = count <= 1 ? 0 : CGFloat(index) / CGFloat(count - 1)
-        return top + t * travel
+    /// 手指在轨道里的位置 [0, 1]。拇指高度从可滑距离里扣掉，拇指中心贴到两头。
+    static func scrubFractionFromTouch(y: CGFloat, trackTop: CGFloat, trackBottom: CGFloat, thumbHeight: CGFloat) -> CGFloat {
+        let travel = max(1, trackBottom - trackTop - thumbHeight)
+        return min(1, max(0, (y - trackTop - thumbHeight / 2) / travel))
+    }
+
+    /// 0 在轨道顶（列表开头），1 在轨道底。一天时永远是 0。半格进下一天。
+    static func scrubDayIndex(fraction: CGFloat, dayCount: Int) -> Int {
+        guard dayCount > 1 else { return 0 }
+        let scaled = min(1, max(0, fraction)) * CGFloat(dayCount - 1)
+        return Int(scaled.rounded(.toNearestOrAwayFromZero))
+    }
+
+    /// 没在拖时拇指跟列表项。不满两项停在顶上。
+    static func scrubFractionForItems(index: Int, offset: CGFloat, itemHeight: CGFloat, itemCount: Int) -> CGFloat {
+        guard itemCount > 1 else { return 0 }
+        let partial = itemHeight > 0 ? offset / itemHeight : 0
+        return min(1, max(0, (CGFloat(index) + partial) / CGFloat(itemCount - 1)))
     }
 }

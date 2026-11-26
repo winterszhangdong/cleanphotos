@@ -35,15 +35,27 @@ struct PhotoHeaderBar: View {
                     }
                     .frame(height: 34, alignment: .center)
                 } else {
+                    // 副文字（· 12.4 GB）不能在单位前折行。第一候选按固有宽度量：
+                    // 放得下就和数字同一行；放不下整段换到下一行，再放不下才省略。
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             bigNumber
                             unitText
-                            subText.padding(.leading, 4)
+                            subText
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.leading, 4)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) { bigNumber; unitText }
-                            subText.lineLimit(1).truncationMode(.tail)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                bigNumber
+                                unitText
+                            }
+                            subText
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
                     .frame(minHeight: 34, alignment: .bottom)
@@ -79,6 +91,8 @@ struct PhotoHeaderBar: View {
             Text(unit)
                 .font(DarkroomType.countUnit)
                 .foregroundStyle(DarkroomColors.dim)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 

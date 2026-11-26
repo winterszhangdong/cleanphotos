@@ -485,6 +485,53 @@ enum PhotosGridGeometry {
         return anchors
     }
 
+    /// 视口顶上那一项：下标、在这一项里已经滚过的距离、这一项的高、总项数。
+    /// 照片按行算，一行里先看见最左边那张。没有项时下标和总数都是 0。
+    static func firstVisibleItem(
+        scrollY: CGFloat,
+        slices: [LayoutSlice],
+        columns: Int,
+        rowPitch: CGFloat
+    ) -> (index: Int, offset: CGFloat, itemHeight: CGFloat, count: Int) {
+        let cols = max(columns, 1)
+        let y = max(0, scrollY)
+        var count = 0
+        var before = 0
+        var found: (Int, CGFloat, CGFloat)?
+        for slice in slices {
+            count += slice.itemCount
+            if found == nil, y < slice.yStart + slice.height {
+                found = itemInSlice(slice, before: before, into: max(0, y - slice.yStart), columns: cols, rowPitch: rowPitch)
+            }
+            before += slice.itemCount
+        }
+        if found == nil, let last = slices.last, last.itemCount > 0 {
+            found = itemInSlice(last, before: before - last.itemCount, into: max(0, last.height), columns: cols, rowPitch: rowPitch)
+        }
+        let hit = found ?? (0, 0, 1)
+        return (hit.0, hit.1, hit.2, count)
+    }
+
+    private static func itemInSlice(
+        _ slice: LayoutSlice,
+        before: Int,
+        into: CGFloat,
+        columns: Int,
+        rowPitch: CGFloat
+    ) -> (Int, CGFloat, CGFloat) {
+        guard slice.itemCount > 0 else { return (before, 0, max(slice.height, 1)) }
+        if case .tiles = slice.kind {
+            let pitch = max(rowPitch, 1)
+            let rows = max(1, (slice.itemCount + columns - 1) / columns)
+            let row = min(rows - 1, max(0, Int(into / pitch)))
+            let index = before + min(slice.itemCount - 1, row * columns)
+            let offset = min(pitch, max(0, into - CGFloat(row) * pitch))
+            return (index, offset, pitch)
+        }
+        let height = max(slice.height, 1)
+        return (before, min(into, height), height)
+    }
+
     static func sliceRange(in slices: [LayoutSlice], minY: CGFloat, maxY: CGFloat) -> Range<Int> {
         guard !slices.isEmpty, maxY >= minY else { return 0..<0 }
         var lo = 0

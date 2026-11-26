@@ -2,25 +2,19 @@ import SwiftUI
 import UIKit
 
 /// 滚动位移和顶栏收起量。不发 SwiftUI 通知。
-/// 吸顶日期、顶栏、滑块拇指的位置在 UIKit 上改 transform，吸顶与滑块均用 O(log D) 查找。
+/// 吸顶日期、顶栏的位置在 UIKit 上改 transform，吸顶用 O(log D) 查找。
 @MainActor
 final class ScrollChromeDriver: NSObject {
     var chromeHeight: CGFloat = 96
     var viewportH: CGFloat = 0
-    var scrubBottomReserve: CGFloat = 0
-    var thumbHeight: CGFloat = 36
     var sticks = false
-    var scrubEnabled = false
     var reduceMotion = false
-    /// 手指按在滑块上时锁住下标，不跟着内容偏移再算一次。
-    var scrubLockIndex: Int?
 
     private(set) var scrollY: CGFloat = 0
     private(set) var collapse: CGFloat = 0
     var pinY: CGFloat { chromeHeight - collapse }
 
     private var sortedDayMarks: [ScrollChrome.DayMark] = []
-    private var anchors: [CGFloat] = []
     private var lastOffset: CGFloat = 0
     private var skipDelta = false
     private var stuckId: String?
@@ -29,8 +23,6 @@ final class ScrollChromeDriver: NSObject {
     private var snapFrom: CGFloat = 0
     private var snapTo: CGFloat = 0
     private var snapStart: CFTimeInterval = 0
-    private var scrubShown = false
-    var showsScrubber: Bool { scrubShown }
 
     /// DisplayLink 的 target。弱引用 driver，避免和 CADisplayLink 互相留住。
     private final class SnapProxy: NSObject {
@@ -44,18 +36,14 @@ final class ScrollChromeDriver: NSObject {
 
     weak var chromeView: UIView?
     weak var stickyView: UIView?
-    weak var scrubThumb: UIView?
-    weak var scrubHit: UIView?
 
     /// 吸住的日期变了才调用。滚动的中间帧不调用。
     var onStuckDay: ((String?) -> Void)?
 
     /// 直接接收按 `headerY` 升序排列的列表布局切片元数据（零每帧字典分配与重建）。
-    func replaceLayout(dayMarks: [ScrollChrome.DayMark], anchors: [CGFloat]) {
+    func replaceLayout(dayMarks: [ScrollChrome.DayMark]) {
         sortedDayMarks = dayMarks
-        self.anchors = anchors
         applyAndPublish()
-        updateThumb()
     }
 
     /// 切范围时对齐到那一页已经记住的偏移，下一次增量不算进收起。
@@ -66,7 +54,6 @@ final class ScrollChromeDriver: NSObject {
         self.scrollY = scrollY
         collapse = 0
         applyAndPublish()
-        updateThumb()
     }
 
     func setCollapse(_ value: CGFloat, animated: Bool) {
@@ -83,7 +70,6 @@ final class ScrollChromeDriver: NSObject {
         if skipped || programmatic {
             if programmatic { cancelSnap() }
             applyAndPublish()
-            updateThumb()
             if ScrollProbe.enabled { ScrollProbe.shared.ingest(CACurrentMediaTime() - t0) }
             return
         }
@@ -92,7 +78,6 @@ final class ScrollChromeDriver: NSObject {
             current: collapse, delta: delta, scrollY: y, chromeHeight: chromeHeight, forceOpen: forceOpen
         )
         applyAndPublish()
-        updateThumb()
         if ScrollProbe.enabled { ScrollProbe.shared.ingest(CACurrentMediaTime() - t0) }
     }
 
@@ -103,42 +88,20 @@ final class ScrollChromeDriver: NSObject {
         animateCollapse(to: target)
     }
 
-    func setScrubVisible(_ on: Bool) {
-        guard on != scrubShown else { return }
-        scrubShown = on
-        let updates = {
-            self.scrubThumb?.alpha = on ? 1 : 0
-            self.scrubHit?.isUserInteractionEnabled = on
-        }
-        if reduceMotion {
-            updates()
-        } else {
-            UIView.animate(withDuration: DarkroomMotion.short, animations: updates)
-        }
-    }
-
     func attach(_ slot: Slot, _ view: UIView?) {
         switch slot {
         case .chrome: chromeView = view
         case .sticky: stickyView = view
-        case .scrubThumb: scrubThumb = view
-        case .scrubHit: scrubHit = view
         }
         applyAndPublish()
-        updateThumb()
-        if slot == .scrubThumb || slot == .scrubHit {
-            scrubThumb?.alpha = scrubShown ? 1 : 0
-            scrubHit?.isUserInteractionEnabled = scrubShown
-        }
     }
 
-    enum Slot { case chrome, sticky, scrubThumb, scrubHit }
+    enum Slot { case chrome, sticky }
 
     private func jumpCollapse(_ value: CGFloat) {
         cancelSnap()
         collapse = value
         applyAndPublish()
-        updateThumb()
     }
 
     private func animateCollapse(to target: CGFloat) {
@@ -146,7 +109,6 @@ final class ScrollChromeDriver: NSObject {
         guard abs(collapse - target) > 0.5 else {
             collapse = target
             applyAndPublish()
-            updateThumb()
             return
         }
         if reduceMotion {
@@ -172,11 +134,9 @@ final class ScrollChromeDriver: NSObject {
         let p = min(1, spring.value(at: t))
         collapse = snapFrom + (snapTo - snapFrom) * CGFloat(p)
         applyAndPublish()
-        updateThumb()
         if t >= span {
             collapse = snapTo
             applyAndPublish()
-            updateThumb()
             cancelSnap()
         }
     }
@@ -201,17 +161,6 @@ final class ScrollChromeDriver: NSObject {
         } else {
             stickyView?.isHidden = true
         }
-    }
-
-    private func updateThumb() {
-        guard scrubEnabled, !anchors.isEmpty else { return }
-        let index = scrubLockIndex ?? ScrollChrome.scrubIndex(scrollY: scrollY, pinY: pinY, anchors: anchors)
-        let top = pinY
-        let bottom = max(top + thumbHeight, viewportH - scrubBottomReserve)
-        let y = ScrollChrome.scrubThumbY(
-            index: index, count: anchors.count, top: top, bottom: bottom, thumbHeight: thumbHeight
-        )
-        scrubThumb?.transform = CGAffineTransform(translationX: 0, y: y)
     }
 }
 

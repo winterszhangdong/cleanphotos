@@ -370,6 +370,23 @@
         }
       }
     },
+    "cd_date_scrubber" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to a date"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按日期快速跳转"
+          }
+        }
+      }
+    },
     "cd_enter_day" : {
       "extractionState" : "manual",
       "localizations" : {

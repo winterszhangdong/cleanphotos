@@ -4,6 +4,7 @@ import UIKit
 /// UIKit 侧暗房调色板，数值与 DarkroomColors 一致。
 enum DarkroomUIColors {
     static let room = UIColor(red: 0x0F/255, green: 0x0E/255, blue: 0x0D/255, alpha: 1)
+    static let listFadeMid = room.withAlphaComponent(0.92)
     static let tray = UIColor(red: 0x1A/255, green: 0x18/255, blue: 0x16/255, alpha: 1)
     static let tray2 = UIColor(red: 0x24/255, green: 0x21/255, blue: 0x1E/255, alpha: 1)
     static let rim = UIColor(red: 1, green: 240/255, blue: 225/255, alpha: 0.09)

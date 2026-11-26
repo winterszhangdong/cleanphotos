@@ -54,19 +54,22 @@ final class ScrollChromeTests: XCTestCase {
         XCTAssertNil(ScrollChrome.stuck(pinY: 96, scrollY: 120, days: days))
     }
 
-    func testScrubIndexFollowsTheAnchorThatPassedThePin() {
-        let anchors: [CGFloat] = [100, 400, 800]
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 0, pinY: 96, anchors: anchors), 0)
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 4, pinY: 96, anchors: anchors), 0)
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 5, pinY: 96, anchors: anchors), 0)
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 304, pinY: 96, anchors: anchors), 1) // 400 - 304 <= 97
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 704, pinY: 96, anchors: anchors), 2)
+    func testScrubDayIndexSplitsTheTrackEvenly() {
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 0, dayCount: 1), 0)
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 0.9, dayCount: 1), 0)
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 0, dayCount: 3), 0)
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 0.5, dayCount: 3), 1)
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 1, dayCount: 3), 2)
+        XCTAssertEqual(ScrollChrome.scrubDayIndex(fraction: 0.5, dayCount: 2), 1)
     }
 
-    func testScrubThumbMovesByDayNotByPixel() {
-        XCTAssertEqual(ScrollChrome.scrubThumbY(index: 0, count: 3, top: 96, bottom: 496, thumbHeight: 36), 96)
-        XCTAssertEqual(ScrollChrome.scrubThumbY(index: 2, count: 3, top: 96, bottom: 496, thumbHeight: 36), 496 - 36)
-        XCTAssertEqual(ScrollChrome.scrubThumbY(index: 0, count: 1, top: 96, bottom: 400, thumbHeight: 36), 96)
+    func testScrubThumbFollowsTheFingerAndTheList() {
+        XCTAssertEqual(ScrollChrome.scrubThumbY(fraction: 0, top: 96, bottom: 496, thumbHeight: 36), 96)
+        XCTAssertEqual(ScrollChrome.scrubThumbY(fraction: 1, top: 96, bottom: 496, thumbHeight: 36), 496 - 36)
+        XCTAssertEqual(ScrollChrome.scrubFractionFromTouch(y: 96 + 18, trackTop: 96, trackBottom: 496, thumbHeight: 36), 0)
+        XCTAssertEqual(ScrollChrome.scrubFractionFromTouch(y: 496 - 18, trackTop: 96, trackBottom: 496, thumbHeight: 36), 1)
+        XCTAssertEqual(ScrollChrome.scrubFractionForItems(index: 0, offset: 0, itemHeight: 40, itemCount: 1), 0)
+        XCTAssertEqual(ScrollChrome.scrubFractionForItems(index: 1, offset: 20, itemHeight: 40, itemCount: 5), 0.375, accuracy: 0.001)
     }
 
     func testStuckSortedMatchesLinear() {
@@ -88,13 +91,21 @@ final class ScrollChromeTests: XCTestCase {
         }
     }
 
-    func testScrubIndexBinarySearchEdgeCases() {
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 100, pinY: 96, anchors: []), 0)
-        let anchors: [CGFloat] = [120, 300, 300, 640, 1200]
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 0, pinY: 96, anchors: anchors), 0)
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 23, pinY: 96, anchors: anchors), 0) // 120 - 23 == 97 <= 97
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 202, pinY: 96, anchors: anchors), 0) // 300 - 202 = 98 > 97
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 203, pinY: 96, anchors: anchors), 2) // duplicate 300 -> last index 2
-        XCTAssertEqual(ScrollChrome.scrubIndex(scrollY: 2000, pinY: 96, anchors: anchors), 4)
+    func testFirstVisibleItemWalksRows() {
+        let slices = [
+            PhotosGridGeometry.LayoutSlice(yStart: 96, height: 32, itemCount: 1, kind: .year),
+            PhotosGridGeometry.LayoutSlice(yStart: 128, height: 50, itemCount: 1, kind: .dayHeader(id: "d")),
+            PhotosGridGeometry.LayoutSlice(yStart: 178, height: 200, itemCount: 8, kind: .tiles(count: 8, dayId: "d")),
+        ]
+        let top = PhotosGridGeometry.firstVisibleItem(scrollY: 0, slices: slices, columns: 4, rowPitch: 50)
+        XCTAssertEqual(top.index, 0)
+        XCTAssertEqual(top.count, 10)
+        let inTiles = PhotosGridGeometry.firstVisibleItem(scrollY: 178 + 50, slices: slices, columns: 4, rowPitch: 50)
+        XCTAssertEqual(inTiles.index, 2 + 4)
+        XCTAssertEqual(inTiles.offset, 0, accuracy: 0.001)
+        let fraction = ScrollChrome.scrubFractionForItems(
+            index: inTiles.index, offset: inTiles.offset, itemHeight: inTiles.itemHeight, itemCount: inTiles.count
+        )
+        XCTAssertEqual(fraction, CGFloat(6) / 9, accuracy: 0.001)
     }
 }

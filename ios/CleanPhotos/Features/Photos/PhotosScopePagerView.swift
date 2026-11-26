@@ -56,7 +56,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         var menuOpen: Bool
         var showLanguageSheet: Bool
         var photosVisible: Bool
-        var scrubActive: Bool
+        var safeViewportHeight: CGFloat
         var reduceMotion: Bool
         var chinese: Bool
         var locale: Locale
@@ -67,7 +67,6 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
 
     struct Callbacks {
         var onScopeChanged: ((LibraryScope) -> Void)?
-        var onCanScrollChanged: ((Bool) -> Void)?
         var onTapPhoto: ((PhotoItem) -> Void)?
         var onOpenDay: ((PhotoDaySection) -> Void)?
         var onCollapseDay: ((String) -> Void)?
@@ -78,6 +77,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         var onSelectAllScope: (() -> Void)?
         var onOpenTrash: (() -> Void)?
         var onOpenSimilarPhoto: ((_ groupKey: String, _ photoId: String) -> Void)?
+        var onScrubbingChanged: ((Bool) -> Void)?
     }
 
     private enum SnapMode {
@@ -124,6 +124,9 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         return v
     }()
 
+    private let listFadeView = ListFadeGradientView()
+    let scrubberView = PhotosDateScrubberView()
+
     weak var dialView: ScopeDialUIView?
     var callbacks = Callbacks()
 
@@ -155,6 +158,9 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         pagerScrollView.delegate = self
         containerView.addSubview(pagerScrollView)
         containerView.addSubview(stickyHeaderView)
+        containerView.addSubview(listFadeView)
+        containerView.addSubview(scrubberView)
+        wireScrubber()
         registerSharedTransitionProvider()
     }
 
@@ -167,12 +173,59 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         stopSnap()
         scrubHideTask?.cancel()
         scrubHideTask = nil
+        scrubberView.cancelActiveScrub(hideImmediately: true)
         PhotoOpenTransition.shared.unregisterProvider(key: "photos")
         for slot in slots.values {
             slot.teardown()
             slot.removeFromSuperview()
         }
         slots.removeAll()
+    }
+
+    private func wireScrubber() {
+        scrubberView.onScrubStateChanged = { [weak self] active in
+            guard let self else { return }
+            if active {
+                self.scrubHideTask?.cancel()
+                self.scrubHideTask = nil
+                self.slots[.all]?.gridView?.stopDecelerationIfNeeded()
+            } else if let grid = self.slots[.all]?.gridView {
+                grid.resolveVisibleRawIfIdle()
+                self.scrubberView.setScrollFraction(self.scrubFraction(of: grid))
+                self.scheduleScrubHide()
+            }
+            self.updateInteractionLocks()
+            self.callbacks.onScrubbingChanged?(active)
+        }
+        scrubberView.onScrubToDay = { [weak self] index, dayId in
+            self?.scrubTo(allDayIndex: index, dayId: dayId)
+        }
+        scrubberView.onReveal = { [weak self] in
+            self?.scrubHideTask?.cancel()
+            self?.scrubHideTask = nil
+            self?.scheduleScrubHide()
+        }
+    }
+
+    private func updateInteractionLocks() {
+        guard let props else { return }
+        let allowed = !props.selecting && !props.menuOpen && !props.showLanguageSheet && !dragSelectActive && !scrubberView.isScrubbing
+        pagerScrollView.scopeDragEnabled = allowed
+    }
+
+    private func scrubFraction(of grid: PhotosGridView) -> CGFloat {
+        let item = PhotosGridGeometry.firstVisibleItem(
+            scrollY: grid.currentOffsetY(),
+            slices: grid.built.slices,
+            columns: DarkroomDimens.gridColumns,
+            rowPitch: grid.built.rowPitch
+        )
+        return ScrollChrome.scrubFractionForItems(
+            index: item.index,
+            offset: item.offset,
+            itemHeight: item.itemHeight,
+            itemCount: item.count
+        )
     }
 
     func attachDial(_ dial: ScopeDialUIView) {
@@ -202,6 +255,9 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
 
         guard next.photosVisible else {
             needsSyncWhenVisible = true
+            scrubHideTask?.cancel()
+            scrubHideTask = nil
+            scrubberView.cancelActiveScrub(hideImmediately: true)
             for slot in slots.values {
                 slot.setInactive()
             }
@@ -213,8 +269,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         lastVisibleScope = next.currentScope
 
         pagerScrollView.pageCount = next.scopes.count
-        let dragAllowed = !next.selecting && !next.menuOpen && !next.showLanguageSheet && !dragSelectActive && !next.scrubActive
-        pagerScrollView.scopeDragEnabled = dragAllowed
+        updateInteractionLocks()
 
         let scopesChanged = next.scopes != lastScopes
         lastScopes = next.scopes
@@ -282,7 +337,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
     }
 
     func dialDrag(dx: CGFloat, stride: CGFloat, ended: Bool, velocityX: CGFloat) {
-        guard let props, !props.scopes.isEmpty else { return }
+        guard let props, !props.scopes.isEmpty, !scrubberView.isScrubbing else { return }
         let width = pagerScrollView.bounds.width > 1 ? pagerScrollView.bounds.width : UIScreen.main.bounds.width
         let maxOffsetX = CGFloat(max(0, props.scopes.count - 1)) * width
 
@@ -321,8 +376,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         finishInteractiveDrag(to: dest, initialVelocity: offsetVelocity)
     }
 
-    func scrubTo(allDayIndex: Int, dayId: String, pinTop: CGFloat) {
-        guard let props, let slot = slots[.all], let grid = slot.gridView else { return }
+    func scrubTo(allDayIndex: Int, dayId: String) {
+        guard let props, props.currentScope == .all, let grid = slots[.all]?.gridView else { return }
         let anchors = grid.built.dayAnchors
         let anchorY: CGFloat
         if anchors.indices.contains(allDayIndex) {
@@ -330,23 +385,17 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         } else if let found = grid.contentTop(forDayId: dayId) {
             anchorY = found
         } else {
-            anchorY = props.chromeHeight
+            return
         }
-        let targetY = max(0, anchorY - pinTop)
-        grid.setScrollOffset(targetY, programmatic: true)
+        let targetY = max(0, anchorY - props.overlay.pinY)
+        grid.setScrollOffset(targetY, programmatic: true, resolveRaw: false)
         scrollMemory[.all] = grid.currentOffsetY()
-        props.overlay.ingest(y: grid.currentOffsetY(), moving: false, programmatic: true, forceOpen: props.selecting || props.menuOpen || props.showLanguageSheet)
-    }
-
-    func setScrubActive(_ active: Bool) {
-        guard let props else { return }
-        if active {
-            scrubHideTask?.cancel()
-            scrubHideTask = nil
-            props.overlay.setScrubVisible(true)
-        } else {
-            scheduleScrubHide()
-        }
+        props.overlay.ingest(
+            y: grid.currentOffsetY(),
+            moving: false,
+            programmatic: true,
+            forceOpen: props.selecting || props.menuOpen || props.showLanguageSheet
+        )
     }
 
     /// 「日期分组 ↔ 沉浸」无缝锚点对齐。
@@ -425,6 +474,12 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         if pagerScrollView.frame != b {
             pagerScrollView.frame = b
         }
+        scrubberView.frame = b
+        let fadeH = DarkroomDimens.listFade
+        listFadeView.frame = CGRect(x: 0, y: b.height - fadeH, width: b.width, height: fadeH)
+        containerView.bringSubviewToFront(stickyHeaderView)
+        containerView.bringSubviewToFront(listFadeView)
+        containerView.bringSubviewToFront(scrubberView)
 
         let stickyFrame = CGRect(x: 0, y: 0, width: b.width, height: DarkroomDimens.dayHeight)
         if stickyHeaderView.bounds.size != stickyFrame.size {
@@ -735,29 +790,21 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         slot.onGridDragSelectActive = { [weak self] active in
             guard let self else { return }
             self.dragSelectActive = active
-            if let props = self.props {
-                let allowed = !props.selecting && !props.menuOpen && !props.showLanguageSheet && !active && !props.scrubActive
-                self.pagerScrollView.scopeDragEnabled = allowed
-            }
+            self.updateInteractionLocks()
         }
         slot.onOpenSimilarPhoto = { [weak self] key, id in self?.callbacks.onOpenSimilarPhoto?(key, id) }
         slot.onShowAllSeen = { [weak self] in self?.callbacks.onShowAllSeen?() }
         slot.onSelectAllScope = { [weak self] in self?.callbacks.onSelectAllScope?() }
         slot.onOpenTrash = { [weak self] in self?.callbacks.onOpenTrash?() }
 
-        slot.onScrollState = { [weak self] y, moving, programmatic, canScroll in
+        slot.onScrollState = { [weak self] y, moving, programmatic, _ in
             guard let self, let props = self.props, props.currentScope == scope, props.photosVisible else { return }
             self.scrollMemory[scope] = y
             let forceOpen = props.selecting || props.menuOpen || props.showLanguageSheet
             props.overlay.ingest(y: y, moving: moving, programmatic: programmatic, forceOpen: forceOpen)
-            self.callbacks.onCanScrollChanged?(canScroll)
-            if moving {
-                self.scrubHideTask?.cancel()
-                self.scrubHideTask = nil
-                props.overlay.setScrubVisible(true)
-            } else if !programmatic {
-                self.scheduleScrubHide()
-            }
+            guard scope == .all else { return }
+            self.scrubberView.setTrackTop(props.overlay.pinY)
+            self.noteScrubScroll(moving: moving, programmatic: programmatic)
         }
 
         slot.onScrollSettled = { [weak self] in
@@ -843,45 +890,87 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         let canScroll = slot?.canScrollNow() ?? false
 
         overlay.chromeHeight = props.chromeHeight
-        overlay.scrubBottomReserve = DarkroomDimens.navBottom + DarkroomDimens.navHeight
-        overlay.thumbHeight = DarkroomDimens.scrubberThumbHeight
         overlay.reduceMotion = props.reduceMotion
         overlay.sticks = (scope == .onThisDay) || (scope == .all && !props.immersive)
-        overlay.scrubEnabled = (scope == .all && canScroll && isGrid)
+        listFadeView.isHidden = !isGrid
 
         if let grid = slot?.gridView {
-            overlay.replaceLayout(dayMarks: grid.built.dayMarks, anchors: grid.built.dayAnchors)
+            overlay.replaceLayout(dayMarks: grid.built.dayMarks)
             if resetOffset {
                 overlay.reset(scrollY: grid.currentOffsetY())
             }
         } else if let sim = slot?.similarView {
-            overlay.replaceLayout(dayMarks: [], anchors: [])
+            overlay.replaceLayout(dayMarks: [])
             if resetOffset {
                 overlay.reset(scrollY: sim.currentOffsetY())
             }
         } else {
-            overlay.replaceLayout(dayMarks: [], anchors: [])
+            overlay.replaceLayout(dayMarks: [])
             if resetOffset {
                 overlay.reset(scrollY: 0)
             }
         }
 
+        syncScrubberModel()
         if scope != .all || !canScroll || !isGrid {
             scrubHideTask?.cancel()
             scrubHideTask = nil
-            overlay.setScrubVisible(false)
+            if !scrubberView.isScrubbing {
+                scrubberView.setVisible(false, animated: false)
+            }
         }
-        callbacks.onCanScrollChanged?(canScroll)
+    }
+
+    private func allScrubDays(_ props: Props) -> [PhotoDaySection] {
+        let days = (props.pages[.all]?.groups ?? []).flatMap(\.days).filter { $0.header == .day }
+        if props.immersive { return days.filter { !$0.allItems.isEmpty } }
+        return days
+    }
+
+    private func syncScrubberModel() {
+        guard let props else { return }
+        let onAll = props.currentScope == .all && props.photosVisible
+        let days = onAll ? allScrubDays(props) : []
+        scrubberView.configure(
+            days: days,
+            locale: props.locale,
+            chromeHeight: props.overlay.pinY,
+            safeViewportHeight: props.safeViewportHeight,
+            reduceMotion: props.reduceMotion
+        )
+    }
+
+    private func noteScrubScroll(moving: Bool, programmatic: Bool) {
+        guard let props, props.currentScope == .all, props.photosVisible else { return }
+        guard let grid = slots[.all]?.gridView, grid.canScrollNow(), scrubberView.hasDays else {
+            if !scrubberView.isScrubbing {
+                scrubHideTask?.cancel()
+                scrubHideTask = nil
+                scrubberView.setVisible(false, animated: false)
+            }
+            return
+        }
+        if !scrubberView.isScrubbing {
+            scrubberView.setScrollFraction(scrubFraction(of: grid))
+        }
+        if moving || scrubberView.isScrubbing {
+            scrubHideTask?.cancel()
+            scrubHideTask = nil
+            scrubberView.setVisible(true, animated: !props.reduceMotion)
+        } else if !programmatic {
+            scheduleScrubHide()
+        }
     }
 
     private func scheduleScrubHide() {
         guard let props else { return }
-        guard props.currentScope == .all, !props.scrubActive, props.overlay.scrubEnabled else { return }
+        guard props.currentScope == .all, !scrubberView.isScrubbing else { return }
+        guard slots[.all]?.canScrollNow() == true else { return }
         guard scrubHideTask == nil else { return }
         scrubHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(DarkroomMotion.scrubberHold * 1_000_000_000))
-            guard !Task.isCancelled, let self, let p = self.props, !p.scrubActive else { return }
-            p.overlay.setScrubVisible(false)
+            guard !Task.isCancelled, let self, !self.scrubberView.isScrubbing else { return }
+            self.scrubberView.setVisible(false, animated: self.props?.reduceMotion != true)
             self.scrubHideTask = nil
         }
     }
@@ -1223,6 +1312,37 @@ private struct PhotosEmptyHostView: View {
                 .padding(.top, 4)
             }
         }
+    }
+}
+
+/// 列表底部渐隐，盖在格子上、滑块下。不吃触摸。
+private final class ListFadeGradientView: UIView {
+    private let gradient = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = .clear
+        gradient.colors = [
+            UIColor.clear.cgColor,
+            DarkroomUIColors.listFadeMid.cgColor,
+            DarkroomUIColors.room.cgColor,
+        ]
+        gradient.locations = [0, 0.7, 1]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(gradient)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradient.frame = bounds
     }
 }
 
