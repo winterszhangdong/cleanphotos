@@ -1,11 +1,20 @@
 import Foundation
 import SwiftUI
 
+struct RandomDayContext: Equatable, Hashable {
+    let dayKey: String
+    let relativeAge: String
+    let placeName: String?
+    let remainingUnseenDays: Int
+}
+
 struct ReviewLaunch: Identifiable, Hashable {
     let id = UUID()
     let scope: ReviewScope
     let startPhotoId: String?
     let dayId: String?
+    var customItems: [PhotoItem]? = nil
+    var randomDay: RandomDayContext? = nil
 }
 
 enum ReviewPage: Identifiable, Hashable {
@@ -56,7 +65,7 @@ final class ReviewSessionModel: ObservableObject {
     private var monthIndex: [String: [String: [String]]]?
     private var monthIndexTask: Task<Void, Never>?
 
-    init(scope: ReviewScope, items: [PhotoItem], startIndex: Int, library: PhotoLibraryService? = nil) {
+    init(scope: ReviewScope, items: [PhotoItem], startIndex: Int, library: PhotoLibraryService? = nil, minSummaryPhotos: Int = ReviewRules.daySummaryMinPhotos) {
         self.scope = scope
         self.library = library
         var byId: [String: PhotoItem] = [:]; byId.reserveCapacity(items.count)
@@ -64,7 +73,7 @@ final class ReviewSessionModel: ObservableObject {
         photosById = byId
         let ledgerPhotos = items.map { LedgerPhoto(id: $0.id, day: Self.dayKey($0.creationDate), size: 0) }
         let start = items.indices.contains(startIndex) ? items[startIndex].id : items.first?.id
-        core = ReviewSessionCore(photos: ledgerPhotos, startId: start)
+        core = ReviewSessionCore(photos: ledgerPhotos, startId: start, minSummaryPhotos: minSummaryPhotos)
         publish()
 
         if let library, !library.allById.isEmpty {

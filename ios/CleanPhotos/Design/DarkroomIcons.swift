@@ -26,6 +26,7 @@ enum DarkroomIcon: String, Hashable, CaseIterable {
     case motion
     case soundOn
     case soundOff
+    case dice
 }
 
 /// 内存缓存的模板图。UIKit 列表直接拿 `UIImage`；SwiftUI 用 `DarkroomIconView`。
@@ -180,6 +181,16 @@ enum DarkroomIcons {
         case .soundOff:
             strokePath(speakerPath(), width: 1.6, ctx)
             stroke([[p(16, 9.2), p(20.2, 14.8)], [p(20.2, 9.2), p(16, 14.8)]], width: 1.6, ctx)
+        case .dice:
+            let box = UIBezierPath(roundedRect: CGRect(x: 3.5, y: 3.5, width: 17, height: 17), cornerRadius: 4).cgPath
+            strokePath(box, width: 1.6, ctx)
+            fillCircles([
+                p(8.5, 8.5),
+                p(15.5, 8.5),
+                p(12, 12),
+                p(8.5, 15.5),
+                p(15.5, 15.5),
+            ], radius: 1.2, ctx)
         }
     }
 

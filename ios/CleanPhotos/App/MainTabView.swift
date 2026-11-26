@@ -7,6 +7,7 @@ enum AppTab: Hashable {
 struct MainTabView: View {
     @State private var tab: AppTab = .photos
     @State private var reviewLaunch: ReviewLaunch?
+    @State private var randomDayOpen = false
     @State private var hideTabBar = false
     @State private var dimTabBar = false
     @EnvironmentObject private var library: PhotoLibraryService
@@ -43,13 +44,14 @@ struct MainTabView: View {
                         reviewLaunch: launchBinding,
                         hideTabBar: $hideTabBar,
                         dimTabBar: $dimTabBar,
-                        photosVisible: tab == .photos && (reviewLaunch == nil || clock != nil || edgeBackVisibility.active),
-                        onOpenTrash: { tab = .trash }
+                        photosVisible: tab == .photos && ((reviewLaunch == nil && !randomDayOpen) || clock != nil || edgeBackVisibility.active),
+                        onOpenTrash: { tab = .trash },
+                        onOpenRandomDay: { openRandomDay() }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(tab == .photos ? 1 : 0)
                     .animation(nil, value: tab)
-                    .allowsHitTesting(tab == .photos && reviewLaunch == nil)
+                    .allowsHitTesting(tab == .photos && reviewLaunch == nil && !randomDayOpen)
                     .accessibilityHidden(tab != .photos)
                     .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil && tab == .photos))
 
@@ -108,6 +110,18 @@ struct MainTabView: View {
                 if let flight {
                     SharedFlightLayer(flight: flight)
                 }
+            }
+            .environmentObject(library)
+            .environmentObject(language)
+            .reduceMotionGate()
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .presentationBackground(.clear)
+        }
+        .fullScreenCover(isPresented: $randomDayOpen) {
+            RandomDayFlowView {
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) { randomDayOpen = false }
             }
             .environmentObject(library)
             .environmentObject(language)
@@ -188,7 +202,7 @@ struct MainTabView: View {
 
     private func open(_ launch: ReviewLaunch) {
         // 首屏 240 张还没补全时不建会话，否则账本会停在这批照片上。已打开的会话也不换队列。
-        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil) else { return }
+        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayOpen) else { return }
         transitionToken += 1
         let token = transitionToken
         let id = launch.startPhotoId
@@ -234,6 +248,13 @@ struct MainTabView: View {
             clock = nil
             shared.setFlying(nil)
         }
+    }
+
+    private func openRandomDay() {
+        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayOpen) else { return }
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) { randomDayOpen = true }
     }
 
     /// 不要系统 cover 的上滑 / 下滑动画。

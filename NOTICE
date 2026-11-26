@@ -62,6 +62,20 @@ Phosphor Icons 的 trash（Regular）
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
+离线地名索引
+------------
+
+ios/CleanPhotos/Resources/places_v1.bin（由 scripts/build-places-db.py 离线构建，供「随机一天」本地经纬度反查城市/县区名，不涉及任何网络请求）。构建输入使用了以下开放地理数据：
+
+Natural Earth（10m Populated Places）
+  许可：Public Domain（公共领域）。
+  https://www.naturalearthdata.com/
+
+GeoNames（China administrative & populated places：CN.zip、alternateNamesV2.zip）
+  许可：Creative Commons Attribution 4.0 International License（CC BY 4.0）。
+  版权归 GeoNames 及各贡献者所有；本索引按经纬度裁剪、归并直辖市/地级市市辖区后转为紧凑二进制表分发。
+  https://www.geonames.org/
+
 依赖
 ----
 

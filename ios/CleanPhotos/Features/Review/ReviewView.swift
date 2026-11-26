@@ -26,6 +26,8 @@ struct ReviewView: View {
     @State private var navChrome: NavChromeFade.State?
     private let seedImage: UIImage?
     private let startPhotoId: String?
+    private let randomDay: RandomDayContext?
+    private let onShuffleDay: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: ReviewSessionModel
@@ -52,6 +54,8 @@ struct ReviewView: View {
     @State private var showDetails = false
     /// 单击抬手后等 120ms 再改显隐。双击或拖动开始会取消；已经改过的，双击再无动画撤回去。
     @State private var detailsTask: Task<Void, Never>?
+    @State private var initialDatePeek = false
+    @State private var datePeekTask: Task<Void, Never>?
     @State private var tapUndo: (details: Bool, transport: Bool)?
     @State private var suppressDetailsUntil = Date.distantPast
     /// 双指缩放 / 双击放大（Android ReviewStageState zoom）：0.8–3×，静止范围 1–3×，松手低于 1× 弹跳回 1×。
@@ -81,11 +85,21 @@ struct ReviewView: View {
 
     enum DragAxis { case horizontal, vertical, pan }
 
-    init(launch: ReviewLaunch, library: PhotoLibraryService, seedImage: UIImage? = nil) {
+    init(launch: ReviewLaunch, library: PhotoLibraryService, seedImage: UIImage? = nil, onShuffleDay: (() -> Void)? = nil) {
         self.seedImage = seedImage
         self.startPhotoId = launch.startPhotoId
-        let (items, start) = library.reviewQueue(scope: launch.scope, startingAt: launch.startPhotoId, dayId: launch.dayId)
-        _session = StateObject(wrappedValue: ReviewSessionModel(scope: launch.scope, items: items, startIndex: start, library: library))
+        self.randomDay = launch.randomDay
+        self.onShuffleDay = onShuffleDay
+        let items: [PhotoItem]
+        let start: Int
+        if let custom = launch.customItems {
+            items = custom
+            start = 0
+        } else {
+            (items, start) = library.reviewQueue(scope: launch.scope, startingAt: launch.startPhotoId, dayId: launch.dayId)
+        }
+        let minSummary = launch.randomDay != nil ? 1 : ReviewRules.daySummaryMinPhotos
+        _session = StateObject(wrappedValue: ReviewSessionModel(scope: launch.scope, items: items, startIndex: start, library: library, minSummaryPhotos: minSummary))
         _undoPulse = ObservedObject(wrappedValue: library.undoPulse)
     }
 
@@ -150,6 +164,9 @@ struct ReviewView: View {
                 if let id = startPhotoId { images.seed(id, seedImage) }
                 prepare(size: size, insets: insets); markSeenCurrent()
                 loadCurrentPlayback()
+                if randomDay != nil && !tutorial {
+                    startInitialDatePeek()
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     ReviewHaptics.prepare()
                     PlayerHostPool.warm()
@@ -165,6 +182,7 @@ struct ReviewView: View {
             }
             .onDisappear {
                 detailsTask?.cancel()
+                datePeekTask?.cancel()
                 drag.stop()
                 compress.cancel()
                 playbackHoldToken += 1
@@ -471,7 +489,7 @@ struct ReviewView: View {
         let id: String; let rev: Int; let size: CGSize; let insets: EdgeInsets; let rim: RimKey?; let flying: Bool; let zoomed: Bool; let desaturate: CGFloat
     }
     private struct SummaryPageKey: Equatable {
-        let summary: DaySummary; let isCurrent: Bool; let size: CGSize; let insets: EdgeInsets; let locale: String
+        let summary: DaySummary; let isCurrent: Bool; let size: CGSize; let insets: EdgeInsets; let locale: String; let randomDay: RandomDayContext?
     }
 
     /// 页内容：照片按原比例 Fit 在安全区内居中；没铺满时环境光（放大 1.2、模糊 36、亮度 40%）铺满整页并随页移动缩放。
@@ -491,10 +509,12 @@ struct ReviewView: View {
             // 「下一天」= 往后翻一页（advance(-1)）；原来传 +1 实际是回到上一张。
             let isCurrent = self.page(at: session.index)?.id == page.id && axis == nil
             EquatableBox(key: SummaryPageKey(summary: s, isCurrent: isCurrent, size: size, insets: insets,
-                                             locale: language.effectiveLocale.identifier)) {
+                                             locale: language.effectiveLocale.identifier, randomDay: randomDay)) {
                 DaySummaryView(summary: s, locale: language.effectiveLocale, insets: insets,
                                isCurrent: isCurrent,
-                               landscape: size.width > size.height) {
+                               landscape: size.width > size.height,
+                               randomDay: randomDay,
+                               onDrawAnother: onShuffleDay == nil ? nil : { triggerShuffleDay() }) {
                     if s.isLastDay { close() } else { advance(-1, size: size) }
                 } onBack: {
                     close()
@@ -693,6 +713,7 @@ struct ReviewView: View {
     /// 横屏（mock 17）：顶部渐变 96、无底部渐变，进度条左 48 右 24，顶栏左 40 右 24，元信息左 48 底 20。
     private struct ChromeKey: Equatable {
         let photo: PhotoItem; let cells: [DayCellState]; let tutorial: Bool; let undoNil: Bool; let details: Bool
+        let datePeek: Bool; let randomDay: Bool
         let showCenter: Bool; let showPause: Bool; let showProgress: Bool; let showBack: Bool
         let motion: Bool; let muted: Bool
         let fileDuration: Bool
@@ -711,7 +732,8 @@ struct ReviewView: View {
             let showBack = decision.showBack
             let motion = isCurrentMotion(photo) && details && !tutorialVisible && !compress.keepsDetails
             EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
-                                        details: details, showCenter: showCenter,
+                                        details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
+                                        showCenter: showCenter,
                                         showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
                                         muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress && !compress.keepsDetails,
                                         compress: compress.phase,
@@ -733,24 +755,27 @@ struct ReviewView: View {
             let bottom = insets.bottom + (land ? 20 : 32)
             let fileDuration = photo.isVideo && details && !showProgress && photo.duration > 0
                 ? ScopeRules.formatDuration(seconds: photo.duration) : nil
-            let showDate = details || tutorialVisible
-            let barShown = showDate || showBack
+            let showDate = details || tutorialVisible || initialDatePeek
+            let barShown = details || tutorialVisible || showBack
+            let showShuffle = randomDay != nil && onShuffleDay != nil && details && !tutorialVisible && !compress.isRunning
             let metaShown = details && library.activeUndo == nil
-            let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: details ? DarkroomMotion.short : DarkroomMotion.micro)
+            let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: (details || initialDatePeek) ? DarkroomMotion.short : DarkroomMotion.micro)
             return ZStack {
                 // 渐变、返回、日期从进入起就在树上。单击抬手后再等 120ms 才改透明度。
                 // 文件信息仍按显隐插入，避免藏着的时候把视频进度行顶高；名字和大小在翻到这张时已经预取。
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Self.warmBlack.opacity(0.62), .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: land ? 96 : 160)
+                        .opacity(details ? 1 : (initialDatePeek ? 0.72 : 0))
+                        .animation(fade, value: details || initialDatePeek)
                     Spacer()
                     if !land {
                         LinearGradient(colors: [.clear, Self.warmBlack.opacity(0.70)], startPoint: .top, endPoint: .bottom)
                             .frame(height: 200)
+                            .opacity(details ? 1 : 0)
+                            .animation(fade, value: details)
                     }
                 }
-                .opacity(details ? 1 : 0)
-                .animation(fade, value: details)
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
@@ -760,7 +785,7 @@ struct ReviewView: View {
                         .padding(.top, insets.top + (land ? 12 : 8))
                         .opacity(tutorialVisible ? 0 : 1)
                         .allowsHitTesting(false)
-                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown)
+                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown, showShuffle: showShuffle)
                         .padding(.leading, land ? 40 - 12 + insets.leading : 0)
                         .padding(.trailing, land ? 24 - 12 + insets.trailing : 0)
                         .padding(.top, land ? 12 : 12)
@@ -929,8 +954,8 @@ struct ReviewView: View {
         if let immediate = reviewClose.immediate { immediate() } else { dismiss() }
     }
 
-    /// .rv-top：40pt 玻璃返回 + 日期 15/20 500 + mono 10.5「星期 · 时间」相纸白 66%。没有右上角菜单。
-    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool) -> some View {
+    /// .rv-top：40pt 玻璃返回 + 日期 15/20 500 + mono 10.5「星期 · 时间」相纸白 66%。
+    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool, showShuffle: Bool) -> some View {
         ZStack {
             HStack {
                 ReviewBackButton(shown: showBack) { close() }
@@ -938,7 +963,26 @@ struct ReviewView: View {
                     .accessibilityLabel(Text(L10n.string("cd_back", locale: language.effectiveLocale)))
                     .accessibilityIdentifier("review-back")
                 Spacer()
-                if motion {
+                if showShuffle && motion {
+                    HStack(spacing: 8) {
+                        ToolIconButton(icon: .dice, glass: true, diameter: 40) {
+                            triggerShuffleDay()
+                        }
+                        .accessibilityLabel(Text(RandomDayCopy.anotherDay(zh: language.isChineseUI)))
+                        .accessibilityIdentifier("review-shuffle-day")
+                        PlaybackMotionPill(
+                            title: PlaybackCopy.motion(zh: language.isChineseUI),
+                            label: PlaybackCopy.replay(zh: language.isChineseUI)
+                        ) {
+                            playback.replayMotion()
+                            showDetails = false
+                        }
+                    }
+                } else if showShuffle {
+                    ReviewShufflePill(title: RandomDayCopy.anotherDay(zh: language.isChineseUI)) {
+                        triggerShuffleDay()
+                    }
+                } else if motion {
                     PlaybackMotionPill(
                         title: PlaybackCopy.motion(zh: language.isChineseUI),
                         label: PlaybackCopy.replay(zh: language.isChineseUI)
@@ -1525,6 +1569,11 @@ struct ReviewView: View {
         }
         guard Date() >= suppressDetailsUntil else { return }
         guard axis == nil, tutorialVisible == false, let photo = session.currentPhoto else { return }
+        if initialDatePeek {
+            datePeekTask?.cancel()
+            datePeekTask = nil
+            initialDatePeek = false
+        }
         guard PlaybackRules.reviewPhotoTap(
             isVideo: pageIsVideo(photo),
             playing: playback.isPlaying,
@@ -1580,10 +1629,37 @@ struct ReviewView: View {
         detailsTask?.cancel()
         detailsTask = nil
         tapUndo = nil
+        if initialDatePeek {
+            datePeekTask?.cancel()
+            datePeekTask = nil
+            initialDatePeek = false
+        }
         guard showDetails else { return }
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) { showDetails = false }
+    }
+
+    private func startInitialDatePeek() {
+        datePeekTask?.cancel()
+        initialDatePeek = true
+        datePeekTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.0))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) {
+                initialDatePeek = false
+            }
+            datePeekTask = nil
+        }
+    }
+
+    private func triggerShuffleDay() {
+        guard !compress.isRunning, let onShuffleDay else { return }
+        cancelDetailsToggle()
+        datePeekTask?.cancel()
+        playback.clear()
+        library.flushDeferredSeen()
+        onShuffleDay()
     }
 
     // MARK: - Playback
@@ -1744,12 +1820,19 @@ struct ReviewView: View {
 
     private func dateTitle(_ date: Date) -> String {
         if DayKeyRule.isUnknown(date) { return L10n.string("date_unknown", locale: language.effectiveLocale) }
+        if randomDay != nil {
+            return DateFormatCache.string(date, format: language.isChineseUI ? "yyyy年M月d日" : "MMM d, yyyy", locale: language.effectiveLocale)
+        }
         return DateFormatCache.string(date, format: language.isChineseUI ? "M月d日" : "MMM d", locale: language.effectiveLocale)
     }
 
     private func timeLine(_ date: Date) -> String {
         if DayKeyRule.isUnknown(date) { return "" } // Android reviewMeta：没有拍摄时间时为空
-        return DateFormatCache.string(date, format: "EEE · HH:mm", locale: language.effectiveLocale)
+        let base = DateFormatCache.string(date, format: "EEE · HH:mm", locale: language.effectiveLocale)
+        if let rd = randomDay {
+            return "\(rd.relativeAge) · \(base)"
+        }
+        return base
     }
 }
 
@@ -2076,5 +2159,31 @@ private struct EdgeHint: View {
             .padding(.horizontal, 16)
             .allowsHitTesting(false)
         }
+    }
+}
+
+private struct ReviewShufflePill: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DarkroomDimens.playbackPillGap) {
+                DarkroomIconView(icon: .dice, size: 16)
+                Text(title)
+                    .font(Font.custom("NotoSansSC-Medium", size: 13))
+            }
+            .foregroundStyle(DarkroomColors.paper)
+            .padding(.horizontal, DarkroomDimens.playbackPillPadH)
+            .frame(height: 40)
+            .background {
+                Capsule()
+                    .fill(DarkroomColors.glass)
+                    .background { DarkroomBlurBackdrop().clipShape(Capsule()) }
+                    .overlay(Capsule().strokeBorder(DarkroomColors.glassRim, lineWidth: 1))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("review-shuffle-day")
     }
 }

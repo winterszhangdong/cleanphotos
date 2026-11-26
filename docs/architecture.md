@@ -554,6 +554,7 @@ trash
 * `contact_sheet/{dayKey}` 是印样表。dayKey 含空格和逗号，跳转前 `Uri.encode`（`NavRoutes.contactSheetRoute`）。
 * `review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly}` 是清理页。查询参数默认 false，收藏页仍用四个路径参数调用，生成的地址带 `?unseenOnly=false`。scope 决定手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）。AllPhotos 会话再按 filterMode 和 unseenOnly 过滤。
 * `trash` 是垃圾桶页。
+* （iOS 已实现，Android 规划见 `docs/plan/random-day-android-handoff.md`）「随机一天」在 iOS 使用单层 `fullScreenCover` 宿主（`RandomDayFlowView`）管理封皮 ↔ 清理单日两阶段，避免双层返回手势冲突；离线城市/县区反查由领域层 `OfflinePlaceIndex`（读取内置 `places_v1.bin`，无网络请求）与数据层 `PlaceLookupService`（读 `PHAsset.location` 并按天众数抽样）提供，Android 端后续规划 `random_day` 路由及对应 DataSource / UseCase。
 
 ---
 

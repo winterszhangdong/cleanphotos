@@ -13,6 +13,7 @@ struct PhotosView: View {
     /// 底部切走收藏或垃圾桶时为 false。视图还在，只是不画出来。
     var photosVisible: Bool = true
     var onOpenTrash: () -> Void = {}
+    var onOpenRandomDay: () -> Void = {}
 
     @State private var scope: LibraryScope = .all
     @State private var unseenOnly = false
@@ -272,6 +273,8 @@ struct PhotosView: View {
                     locale: locale,
                     menuOpen: menuOpen,
                     pip: unseenOnly,
+                    randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
+                    onRandomDay: onOpenRandomDay,
                     onMore: toggleMenu,
                     onClose: exitSelection
                 )
@@ -286,6 +289,8 @@ struct PhotosView: View {
                     menuOpen: menuOpen,
                     pip: unseenOnly,
                     selecting: selecting,
+                    onRandomDay: onOpenRandomDay,
+                    randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
                     onMore: toggleMenu,
                     onClose: exitSelection
                 )
@@ -727,6 +732,8 @@ private struct SimilarPhotosHeaderBar: View {
     var locale: Locale
     var menuOpen: Bool
     var pip: Bool
+    var randomDayDisabled: Bool
+    var onRandomDay: () -> Void
     var onMore: () -> Void
     var onClose: () -> Void
 
@@ -769,6 +776,8 @@ private struct SimilarPhotosHeaderBar: View {
             menuOpen: menuOpen,
             pip: pip,
             selecting: false,
+            onRandomDay: onRandomDay,
+            randomDayDisabled: randomDayDisabled,
             onMore: onMore,
             onClose: onClose
         )

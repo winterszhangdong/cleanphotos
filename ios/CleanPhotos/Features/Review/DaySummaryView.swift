@@ -13,6 +13,8 @@ struct DaySummaryView: View {
     var insets: EdgeInsets = EdgeInsets()
     var isCurrent: Bool = true
     var landscape: Bool = false
+    var randomDay: RandomDayContext? = nil
+    var onDrawAnother: (() -> Void)? = nil
     var onNext: () -> Void
     var onBack: () -> Void
     @EnvironmentObject private var library: PhotoLibraryService
@@ -93,7 +95,10 @@ struct DaySummaryView: View {
 
                 VStack(spacing: 0) {
                     Spacer()
-                    if !summary.isLastDay {
+                    if let randomDay, let onDrawAnother {
+                        drawAnotherCard(randomDay, action: onDrawAnother).padding(.horizontal, 16)
+                            .riseIn(rise(ms, Self.nextStart))
+                    } else if !summary.isLastDay {
                         nextCard.padding(.horizontal, 16)
                             .riseIn(rise(ms, Self.nextStart))
                     }
@@ -128,7 +133,14 @@ struct DaySummaryView: View {
     }
 
     private var eyebrow: String {
-        DateFormatCache.string(summary.date, format: isZh ? "M月d日 · EEE" : "MMM d · EEE", locale: locale)
+        if let randomDay {
+            let dateStr = DateFormatCache.string(summary.date, format: isZh ? "yyyy年M月d日" : "MMM d, yyyy", locale: locale)
+            if let place = randomDay.placeName, !place.isEmpty {
+                return "\(dateStr) · \(randomDay.relativeAge) · \(place)"
+            }
+            return "\(dateStr) · \(randomDay.relativeAge)"
+        }
+        return DateFormatCache.string(summary.date, format: isZh ? "M月d日 · EEE" : "MMM d · EEE", locale: locale)
     }
 
     private func ratioBar(ms: Double) -> some View {
@@ -238,6 +250,40 @@ struct DaySummaryView: View {
     private func isFuture(day: Int) -> Bool {
         let key = String(format: "%@-%02d", String(summary.dayId.prefix(7)), day)
         return key > ReviewSessionModel.dayKey(Date())
+    }
+
+    private func drawAnotherCard(_ rd: RandomDayContext, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(DarkroomColors.tray)
+                        .frame(width: 48, height: 48)
+                    DarkroomIconView(icon: .dice, size: 22)
+                        .foregroundStyle(DarkroomColors.paper)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(RandomDayCopy.drawAnother(zh: isZh))
+                        .font(Font.custom("NotoSansSC-SemiBold", size: 15))
+                        .foregroundStyle(DarkroomColors.room)
+                        .frame(height: 20)
+                    Text(RandomDayCopy.remainingDays(rd.remainingUnseenDays, zh: isZh))
+                        .font(Font.custom("NotoSansSC-Regular", size: 12))
+                        .foregroundStyle(Color(red: 0x6E/255, green: 0x67/255, blue: 0x5F/255))
+                        .frame(height: 16)
+                }
+                Spacer(minLength: 0)
+                DarkroomIconView(icon: .arrow, size: 20)
+                    .foregroundStyle(DarkroomColors.room)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+            .frame(height: 64)
+            .background(DarkroomColors.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.4), radius: 20, y: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("summary-draw-another")
     }
 
     private var nextCard: some View {

@@ -192,4 +192,20 @@ final class ReviewLedgerTests: XCTestCase {
         core.act("d3_5", .trashed); assertMatches("trash last d3_5 -> d3 summary")
         XCTAssertEqual(core.currentKey, "s-2026-09-19")
     }
+
+    func testRandomDaySingleDaySummaryTriggersEvenUnderSixPhotos() {
+        var single = ReviewSessionCore(photos: photos(1, 0, dayA: "2023-10-03"), startId: "a0", minSummaryPhotos: 1)
+        XCTAssertEqual(single.pages, [.photo("a0"), .summary("2023-10-03")])
+        XCTAssertEqual(single.act("a0", .favorited), "s-2023-10-03")
+        XCTAssertEqual(single.undo("a0"), "p-a0")
+
+        var small = ReviewSessionCore(photos: photos(3, 0, dayA: "2023-10-03"), startId: "a0", minSummaryPhotos: 1)
+        XCTAssertEqual(small.act("a0", .favorited), "p-a1")
+        next(&small) // skip a1 -> a2
+        XCTAssertEqual(small.act("a2", .trashed), "s-2023-10-03")
+        let tally = DayTally.of(small.ledger, day: "2023-10-03")
+        XCTAssertEqual(tally.favorited, 1)
+        XCTAssertEqual(tally.kept, 1)
+        XCTAssertEqual(tally.trashed, 1)
+    }
 }

@@ -1125,6 +1125,36 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         return (base, 0)
     }
 
+    /// 构建「随机一天」候选日列表（按日分组、时间正序、含视频/截图/聊天与实拍统计）。
+    func randomDayCandidates() -> [RandomDayCandidate] {
+        let seenSet = seen.seenIds
+        let shotsAlbum = screenshotAlbumIds
+        let shotsName = screenshotNameIds
+        let chatsAlbum = chatAlbumIds
+        let inputs = photosOrdered.map { item in
+            RandomDayPhotoInput(
+                id: item.id,
+                dayKey: ReviewSessionModel.dayKey(item.creationDate),
+                date: item.creationDate,
+                isUnseen: !seenSet.contains(item.id),
+                isVideo: item.isVideo,
+                isScreenshot: item.systemScreenshot || shotsAlbum.contains(item.id) || shotsName.contains(item.id),
+                isChat: chatsAlbum.contains(item.id)
+            )
+        }
+        return RandomDayRules.buildCandidates(from: inputs)
+    }
+
+    /// 按候选给出的时间正序 id 映射出当前仍在相册（未收藏、未入垃圾桶）的照片列表。
+    func photosForRandomDay(orderedIds: [String]) -> [PhotoItem] {
+        orderedIds.compactMap { id in
+            guard let item = allById[id], !favorites.contains(id), !trash.contains(id) else {
+                return nil
+            }
+            return item
+        }
+    }
+
     private enum GroupLayout { case day, month, flat }
 
     /// 收藏页仍只露出每天前 8 张。照片页「全部」不截断；那年今天 cap 为 8，其余放进 overflow。

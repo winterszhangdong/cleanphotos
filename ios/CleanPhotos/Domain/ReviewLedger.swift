@@ -105,9 +105,9 @@ enum DaySummaryRule {
     /// 是否在离开 from 时插入它那一天的小结（决定 2）：
     /// 1. 往后走且跨天（to == nil 表示会话末尾，也算离开）；往回不触发；
     /// 2. 那一天会话内全部看过或处理过（跳过 = 保留）；
-    /// 3. 那一天至少 6 张；4. 同一天一个会话最多一次；5. 未知日期不生成。
+    /// 3. 那一天至少 `minPhotos` 张（普通会话 6，随机一天单日会话 1）；4. 同一天一个会话最多一次；5. 未知日期不生成。
     /// 调用方先把 from 记为看过 / 处理过。
-    static func shouldInsert(_ ledger: ReviewLedger, from: String, to: String?, assumingViewed: String? = nil) -> Bool {
+    static func shouldInsert(_ ledger: ReviewLedger, from: String, to: String?, assumingViewed: String? = nil, minPhotos: Int = ReviewRules.daySummaryMinPhotos) -> Bool {
         guard let f = ledger.photo(from), let fi = ledger.indexOf(from) else { return false }
         if let to {
             guard let t = ledger.photo(to), let ti = ledger.indexOf(to) else { return false }
@@ -118,7 +118,7 @@ enum DaySummaryRule {
         if day == ReviewRules.unknownDay { return false }
         if ledger.summarized.contains(day) { return false }
         let photos = ledger.photosOfDay(day)
-        if photos.count < ReviewRules.daySummaryMinPhotos { return false }
+        if photos.count < minPhotos { return false }
         return photos.allSatisfy { $0.id == assumingViewed || ledger.isTouched($0.id) }
     }
 }
@@ -139,7 +139,7 @@ enum ReviewPagesBuilder {
     /// 会话初始顺序里没被移走的照片 + 小结插页：
     /// - 正在看的小结（activeSummaryDay）放在那一天最后一张之后、下一组日期第一张之前；
     /// - 预判：当前是照片，且「离开它往后走」就满足小结条件 → 小结提前放在它后面（拖动时侧边就是小结）。
-    static func build(_ ledger: ReviewLedger, removed: Set<String>, current: String?, activeSummaryDay: String?) -> [LedgerPage] {
+    static func build(_ ledger: ReviewLedger, removed: Set<String>, current: String?, activeSummaryDay: String?, minSummaryPhotos: Int = ReviewRules.daySummaryMinPhotos) -> [LedgerPage] {
         let remaining = ledger.ordered.filter { !removed.contains($0.id) }
         var pages = remaining.map { LedgerPage.photo($0.id) }
         if let day = activeSummaryDay {
@@ -150,7 +150,7 @@ enum ReviewPagesBuilder {
         }
         if let current, !removed.contains(current), let at = remaining.firstIndex(where: { $0.id == current }) {
             let next = at + 1 < remaining.count ? remaining[at + 1].id : nil
-            if DaySummaryRule.shouldInsert(ledger, from: current, to: next, assumingViewed: current),
+            if DaySummaryRule.shouldInsert(ledger, from: current, to: next, assumingViewed: current, minPhotos: minSummaryPhotos),
                let day = ledger.photo(current)?.day {
                 pages.insert(.summary(day), at: at + 1)
             }
@@ -167,10 +167,12 @@ struct ReviewSessionCore {
     private(set) var activeSummaryDay: String?
     private(set) var pages: [LedgerPage] = []
     private(set) var pagesRevision: Int = 0
+    private let minSummaryPhotos: Int
     private var summaryIndex: Int?
     private var cachedCurrentIndex: Int?
 
-    init(photos: [LedgerPhoto], startId: String?) {
+    init(photos: [LedgerPhoto], startId: String?, minSummaryPhotos: Int = ReviewRules.daySummaryMinPhotos) {
+        self.minSummaryPhotos = minSummaryPhotos
         ledger = ReviewLedger(ordered: photos)
         let start = startId.flatMap { id in photos.contains { $0.id == id } ? id : nil } ?? photos.first?.id
         currentKey = start.map { LedgerPage.photo($0).key }
@@ -260,7 +262,7 @@ struct ReviewSessionCore {
         } else if let current = Self.photoId(of: currentKey), !removed.contains(current),
                   let at = locatePageIndex(.photo(current), near: cachedCurrentIndex) {
             let next = at + 1 < pages.count ? photoId(at: at + 1) : nil
-            if DaySummaryRule.shouldInsert(ledger, from: current, to: next, assumingViewed: current),
+            if DaySummaryRule.shouldInsert(ledger, from: current, to: next, assumingViewed: current, minPhotos: minSummaryPhotos),
                let day = ledger.photo(current)?.day {
                 desired = (at + 1, day)
             }

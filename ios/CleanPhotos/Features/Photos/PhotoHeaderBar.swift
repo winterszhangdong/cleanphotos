@@ -12,6 +12,8 @@ struct PhotoHeaderBar: View {
     var menuOpen: Bool
     var pip: Bool
     var selecting: Bool
+    var onRandomDay: (() -> Void)? = nil
+    var randomDayDisabled: Bool = false
     var onMore: () -> Void
     var onClose: () -> Void
 
@@ -69,8 +71,17 @@ struct PhotoHeaderBar: View {
                     .accessibilityLabel(Text(L10n.string("cd_exit_selection", locale: locale)))
                     .accessibilityIdentifier("select-exit")
             } else {
-                ToolIconButton(icon: .more, inverted: menuOpen, pip: pip, action: onMore)
-                    .accessibilityLabel(Text(L10n.string("cd_more", locale: locale)))
+                HStack(spacing: DarkroomDimens.headerActionGap) {
+                    if let onRandomDay {
+                        ToolIconButton(icon: .dice, action: onRandomDay)
+                            .opacity(menuOpen ? 0.5 : (randomDayDisabled ? 0.35 : 1))
+                            .disabled(menuOpen || randomDayDisabled)
+                            .accessibilityLabel(Text(RandomDayCopy.entryLabel(zh: locale.identifier.lowercased().hasPrefix("zh"))))
+                            .accessibilityIdentifier("photos-random-day")
+                    }
+                    ToolIconButton(icon: .more, inverted: menuOpen, pip: pip, action: onMore)
+                        .accessibilityLabel(Text(L10n.string("cd_more", locale: locale)))
+                }
             }
         }
         .padding(.horizontal, DarkroomDimens.screenSide)
