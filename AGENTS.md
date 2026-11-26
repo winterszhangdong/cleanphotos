@@ -61,6 +61,8 @@ make android-install         # 安装 debug APK 到设备
 make android-install-release # 安装 release APK 到设备
 make ios-install             # 编译 debug，装到已连接的 iPhone 并打开
 make ios-install-release     # 编译 release，装到已连接的 iPhone 并打开
+make ios-install-sim         # 编译 debug，装到模拟器并打开
+make ios-install-sim-release # 编译 release，装到模拟器并打开
 make test                    # 运行单元测试
 make lint                    # 运行 Lint 检查
 make logcat                  # 查看应用日志

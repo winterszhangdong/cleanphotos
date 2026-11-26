@@ -1,4 +1,4 @@
-.PHONY: build debug release clean test unit-test android-test lint install install-release uninstall deps logcat clear-data run-ios run-ios-release android-debug android-release android-install android-install-release ios-install ios-install-release ios-device verify-similar help
+.PHONY: build debug release clean test unit-test android-test lint install install-release uninstall deps logcat clear-data run-ios run-ios-release android-debug android-release android-install android-install-release ios-install ios-install-release ios-device ios-install-sim ios-install-sim-release ios-simulator verify-similar help
 
 # 真机 UDID。不设就用当前连上的那一台；连着多台时必须指定。
 IOS_DEVICE ?=
@@ -113,3 +113,42 @@ ios-device:
 	  ios/build/device/Build/Products/$(IOS_CONFIG)-iphoneos/CleanPhotos.app; \
 	xcrun devicectl device process launch --device "$$device" \
 	  --terminate-existing com.winters.cleanphotos
+
+# ============ iOS 模拟器 ============
+
+# 名字或 UDID。不设：已开机且只有一台就用它；都没开机就开机名为 iPhone 17 的那台。
+IOS_SIMULATOR ?=
+
+ios-install-sim: IOS_CONFIG = Debug
+ios-install-sim: ios-simulator ## 编译 debug，装到模拟器并打开（保留模拟器里的数据）
+
+ios-install-sim-release: IOS_CONFIG = Release
+ios-install-sim-release: ios-simulator ## 编译 release，装到模拟器并打开（保留模拟器里的数据）
+
+ios-simulator:
+	@set -euo pipefail; \
+	command -v xcodegen >/dev/null || { echo "缺少 xcodegen，先 brew install xcodegen"; exit 1; }; \
+	( cd ios && xcodegen generate ); \
+	list=$$(mktemp); \
+	xcrun simctl list devices available -j > "$$list"; \
+	pick=$$(python3 ios/scripts/pick-simulator.py "$$list" "$(IOS_SIMULATOR)") || { rm -f "$$list"; exit 1; }; \
+	rm -f "$$list"; \
+	udid=$${pick%%$$'\t'*}; \
+	rest=$${pick#*$$'\t'}; \
+	name=$${rest%%$$'\t'*}; \
+	state=$${rest#*$$'\t'}; \
+	echo "装到 $${name}（$(IOS_CONFIG)）"; \
+	if [ "$$state" != "Booted" ]; then \
+	  xcrun simctl boot "$$udid"; \
+	  xcrun simctl bootstatus "$$udid" -b >/dev/null; \
+	fi; \
+	( cd ios && xcodebuild -project CleanPhotos.xcodeproj -scheme CleanPhotos \
+	  -configuration $(IOS_CONFIG) \
+	  -destination "platform=iOS Simulator,id=$$udid" \
+	  -derivedDataPath build/simulator \
+	  build ); \
+	xcrun simctl install "$$udid" \
+	  ios/build/simulator/Build/Products/$(IOS_CONFIG)-iphonesimulator/CleanPhotos.app; \
+	open -a Simulator; \
+	xcrun simctl terminate "$$udid" com.winters.cleanphotos >/dev/null 2>&1 || true; \
+	xcrun simctl launch "$$udid" com.winters.cleanphotos
