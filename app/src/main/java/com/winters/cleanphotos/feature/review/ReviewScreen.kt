@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,9 +27,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -64,10 +70,12 @@ import com.winters.cleanphotos.core.navigation.DockMode
 import com.winters.cleanphotos.core.navigation.LocalAppDock
 import com.winters.cleanphotos.core.design.BottomTab
 import com.winters.cleanphotos.core.design.DarkroomColors
+import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.GestureTokens
 import com.winters.cleanphotos.core.design.GlassBackdropHost
+import com.winters.cleanphotos.core.design.GlassIconButton
 import com.winters.cleanphotos.core.navigation.BackdropSnapshot
 import com.winters.cleanphotos.core.navigation.isNavEntering
 import com.winters.cleanphotos.core.navigation.predictiveBackdrop
@@ -121,6 +129,8 @@ fun ReviewScreen(
     onPlaybackMuted: (Boolean) -> Unit,
     onCompress: (Long) -> Unit = {},
     onCancelCompress: () -> Unit = {},
+    /** 随机一天清理模式下的「换一天 / 再抽一天」回调；普通清理为 null。 */
+    onShuffleDay: (() -> Unit)? = null,
     /** 入口照片：会话还在加载时先用它的网格缩略图铺满，避免进入那几帧空屏。 */
     entryPhotoId: Long? = null,
     modifier: Modifier = Modifier,
@@ -230,6 +240,26 @@ fun ReviewScreen(
     val compressHere = uiState.compress.running && currentPhoto != null && uiState.compress.sourceId == currentPhoto.id
     stage.reviewGesturesEnabled = { !compressHere }
     val tutorial = uiState.showTutorial && !onSummary
+    val randomDay = uiState.randomDay
+    var initialDatePeek by remember { mutableStateOf(false) }
+    var peekedDayKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(randomDay?.dayKey, uiState.isLoading, tutorial) {
+        if (randomDay == null || uiState.isLoading) {
+            initialDatePeek = false
+            return@LaunchedEffect
+        }
+        if (tutorial) {
+            initialDatePeek = false
+            peekedDayKey = randomDay.dayKey
+            return@LaunchedEffect
+        }
+        if (peekedDayKey != randomDay.dayKey) {
+            peekedDayKey = randomDay.dayKey
+            initialDatePeek = true
+            delay(MotionDurations.RANDOM_DAY_DATE_PEEK.toLong())
+            initialDatePeek = false
+        }
+    }
     val pageIsVideo = playback is PlaybackTarget.Video && currentPhoto?.uri == playback.uri
     val pageIsMotion = playback is PlaybackTarget.MotionPhoto && currentPhoto?.uri == playback.uri
     // 拖动在 onDragEnd 里先清掉，playbackSettled 要等弹簧结束才回来，中心键盖住整段回弹。
@@ -265,13 +295,17 @@ fun ReviewScreen(
     }
     val playbackProgressVisible = !tutorial && pageIsVideo && stage.playbackPinnedKey == null && chrome.showProgress
     stage.onPhotoTap = {
-        if (!tutorial) when (val tap = reviewPhotoTap(pageIsVideo, engine.playing, transportShown, manualDetails)) {
-            is ReviewPhotoTap.ToggleTransport -> transportShown = tap.show
-            is ReviewPhotoTap.ToggleDetails -> manualDetails = tap.showDetails
-            null -> Unit
+        if (!tutorial) {
+            initialDatePeek = false
+            when (val tap = reviewPhotoTap(pageIsVideo, engine.playing, transportShown, manualDetails)) {
+                is ReviewPhotoTap.ToggleTransport -> transportShown = tap.show
+                is ReviewPhotoTap.ToggleDetails -> manualDetails = tap.showDetails
+                null -> Unit
+            }
         }
     }
     stage.onDetailsDismiss = {
+        initialDatePeek = false
         manualDetails = false
         transportShown = false
     }
@@ -333,6 +367,13 @@ fun ReviewScreen(
                         landscape = landscape,
                         onNext = { stage.goNext() },
                         onBackToPhotos = onNavigateBack,
+                        randomDay = randomDay,
+                        onDrawAnother = onShuffleDay?.let { shuffle ->
+                            {
+                                engine.ensureLoaded(null)
+                                shuffle()
+                            }
+                        },
                     )
                 },
                 modifier = Modifier.glassBackdropSource(),
@@ -391,11 +432,33 @@ fun ReviewScreen(
                 }
             }
 
-            // 上下暖黑渐变：详情垫上下两头；只唤出进度行时只垫底部，字才看得清
-            if (currentPhoto != null && !tutorial && showDetails) {
+            val animationsEnabled = LocalAnimationsEnabled.current
+            val showBackButton = showDetails || tutorial || chrome.showBack
+            val showTopDate = showDetails || tutorial || initialDatePeek
+            val topBarVisible = currentPhoto != null && (showBackButton || showTopDate)
+            val peekOnly = initialDatePeek && !showDetails && !tutorial && !chrome.showBack
+            var lastTopWasPeekOnly by remember { mutableStateOf(false) }
+            if (topBarVisible) lastTopWasPeekOnly = peekOnly
+            val topExitMs = if (lastTopWasPeekOnly) MotionDurations.SHORT else MotionDurations.MICRO
+            val topEnter = if (animationsEnabled) fadeIn(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)) else EnterTransition.None
+            val topExit = if (animationsEnabled) fadeOut(tween(topExitMs, easing = MotionEasings.Standard)) else ExitTransition.None
+
+            // 上下暖黑渐变：详情或随机一天 2s 轻露垫顶部；只唤出进度行时只垫底部，字才看得清
+            AnimatedVisibility(
+                visible = currentPhoto != null && !tutorial && (showDetails || initialDatePeek),
+                enter = topEnter,
+                exit = topExit,
+                modifier = Modifier
+                    .zIndex(5f)
+                    .align(Alignment.TopCenter)
+                    .navChrome(),
+            ) {
+                val scrimAlpha = if (showDetails) 1f else GestureTokens.REVIEW_DATE_PEEK_ALPHA
                 Box(
-                    Modifier.zIndex(5f).align(Alignment.TopCenter).fillMaxWidth().height(if (landscape) 96.dp else 160.dp).navChrome()
-                        .graphicsLayer { alpha = stage.chromeAlpha.value }
+                    Modifier
+                        .fillMaxWidth()
+                        .height(if (landscape) 96.dp else 160.dp)
+                        .graphicsLayer { alpha = stage.chromeAlpha.value * scrimAlpha }
                         .background(Brush.verticalGradient(listOf(DarkroomColors.ScrimTop, Color.Transparent))),
                 )
             }
@@ -424,12 +487,17 @@ fun ReviewScreen(
                 )
             }
 
-            // 进入时不显示。点一次照片才淡入返回和日期；再点一次收回。教学期间仍给出返回。
+            // 进入时不显示（随机一天前 2s 轻露居中日期）。点一次照片才淡入返回和日期；再点一次收回。教学期间仍给出返回。
             // 视频的返回跟暂停键、播放键、进度行一起出现，日期仍只在详情打开时画。
+            val showShuffle = randomDay != null && onShuffleDay != null && showDetails && !tutorial && !compressHere && !uiState.compress.running
+            val triggerShuffle: () -> Unit = {
+                engine.ensureLoaded(null)
+                onShuffleDay?.invoke()
+            }
             AnimatedVisibility(
-                visible = currentPhoto != null && (showDetails || tutorial || chrome.showBack),
-                enter = fadeIn(tween(MotionDurations.SHORT)),
-                exit = fadeOut(tween(MotionDurations.MICRO)),
+                visible = topBarVisible,
+                enter = topEnter,
+                exit = topExit,
                 modifier = Modifier
                     .zIndex(6f)
                     .align(Alignment.TopCenter)
@@ -448,16 +516,44 @@ fun ReviewScreen(
                 ReviewTopBar(
                     photo = currentPhoto,
                     onBack = onNavigateBack,
-                    showDate = showDetails || tutorial,
-                    end = if (pageIsMotion && showDetails && !tutorial) {
-                        {
-                            MotionReplayPill(onClick = {
-                                engine.replayMotion()
-                                manualDetails = false
-                            })
+                    showBack = showBackButton,
+                    showDate = showTopDate,
+                    dateAlpha = if (showDetails || tutorial) 1f else GestureTokens.REVIEW_DATE_PEEK_ALPHA,
+                    randomDay = randomDay,
+                    end = when {
+                        showShuffle && pageIsMotion -> {
+                            {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.HeaderActionGap),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    GlassIconButton(onClick = triggerShuffle) {
+                                        Icon(
+                                            imageVector = DarkroomIcons.Dice,
+                                            contentDescription = stringResource(R.string.random_day_another),
+                                            tint = DarkroomColors.Paper,
+                                            modifier = Modifier.size(Dimens.ToolIcon),
+                                        )
+                                    }
+                                    MotionReplayPill(onClick = {
+                                        engine.replayMotion()
+                                        manualDetails = false
+                                    })
+                                }
+                            }
                         }
-                    } else {
-                        null
+                        showShuffle -> {
+                            { ReviewShufflePill(onClick = triggerShuffle) }
+                        }
+                        pageIsMotion && showDetails && !tutorial -> {
+                            {
+                                MotionReplayPill(onClick = {
+                                    engine.replayMotion()
+                                    manualDetails = false
+                                })
+                            }
+                        }
+                        else -> null
                     },
                 )
             }

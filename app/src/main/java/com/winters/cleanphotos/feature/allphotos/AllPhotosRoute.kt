@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.winters.cleanphotos.core.navigation.NavRoutes
 import com.winters.cleanphotos.core.permission.PermissionChecker
+import com.winters.cleanphotos.domain.model.PlaceName
 import com.winters.cleanphotos.feature.language.LanguageViewModel
 import com.winters.cleanphotos.feature.similar.SimilarViewModel
 
@@ -39,6 +39,7 @@ private class PhotosLeaveCapture {
 @Composable
 fun AllPhotosRoute(
     onNavigateToReview: (photoId: Long, sortOrder: String, filterMode: String, unseenOnly: Boolean) -> Unit,
+    onNavigateToRandomDay: (seedDayKey: String?, seedPlace: PlaceName?) -> Unit,
     onNavigateToTrash: () -> Unit,
     onNavigateToSimilar: (groupKey: String, photoId: Long) -> Unit,
     navController: NavHostController,
@@ -51,13 +52,14 @@ fun AllPhotosRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val similarState by similarViewModel.uiState.collectAsStateWithLifecycle()
+    val inviteBanner by viewModel.randomDayInvite.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // 拒绝且系统不再弹窗：主按钮改为「去系统设置开启」（interaction.md）
     var permanentlyDenied by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
+    ) { _ ->
         val granted = PermissionChecker.hasPhotoPermission(context)
         if (!granted) {
             val activity = context as? Activity
@@ -65,15 +67,6 @@ fun AllPhotosRoute(
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, PermissionChecker.getRequiredPermission())
         }
         viewModel.onPermissionResult(granted)
-        // 拒绝视频不影响照片；同意后要重新查询，视频才会进列表
-        if (result[Manifest.permission.READ_MEDIA_VIDEO] == true) {
-            viewModel.onVideoPermissionGranted()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        val missing = viewModel.consumeMissingVideoPermissionRequest() ?: return@LaunchedEffect
-        permissionLauncher.launch(missing)
     }
 
     LaunchedEffect(uiState.scope) {
@@ -153,6 +146,16 @@ fun AllPhotosRoute(
         },
         onDismissLanguageSheet = { showLanguageSheet = false },
         registerLeaveCapture = { leaveCapture.fn = it },
+        inviteBanner = inviteBanner,
+        onRandomDayClick = {
+            viewModel.onDismissRandomDayInvite()
+            onNavigateToRandomDay(null, null)
+        },
+        onInviteOpen = { banner ->
+            viewModel.onDismissRandomDayInvite()
+            onNavigateToRandomDay(banner.candidate.dayKey, banner.place)
+        },
+        onInviteDismiss = viewModel::onDismissRandomDayInvite,
         selectionActions = remember(viewModel) {
             PhotoSelectionActions(
                 onLongPress = viewModel::onLongPressPhoto,

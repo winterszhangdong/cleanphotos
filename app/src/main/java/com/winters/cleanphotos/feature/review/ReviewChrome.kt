@@ -20,6 +20,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,18 +65,21 @@ import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.GlassIconButton
+import com.winters.cleanphotos.core.design.GlassSpecs
 import com.winters.cleanphotos.core.design.LocalAnimationsEnabled
 import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.OdometerText
 import com.winters.cleanphotos.core.design.UndoBar
 import com.winters.cleanphotos.core.design.UndoCapsuleContent
+import com.winters.cleanphotos.core.design.glassBlur
 import com.winters.cleanphotos.core.util.DayDisplay
 import com.winters.cleanphotos.core.util.DurationFormatter
 import com.winters.cleanphotos.core.util.FileSizeFormatter
 import com.winters.cleanphotos.domain.model.DayCellState
 import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoItem
+import com.winters.cleanphotos.domain.model.RandomDayContext
 import com.winters.cleanphotos.domain.model.ReviewScope
 import com.winters.cleanphotos.domain.model.SessionDayProgress
 import kotlinx.coroutines.launch
@@ -221,35 +229,89 @@ private fun DrawScope.drawContinuous(cells: List<DayCellState>, radius: CornerRa
 
 // ---------------------------------------------------------------- 顶栏
 
-/** .rv-top：40dp 玻璃返回 + 日期（里程表）+ mono 星期·时间。右上角只在动态照片详情打开时放重播胶囊。 */
+/** .rv-top：40dp 玻璃返回 + 日期（里程表）+ mono 星期·时间。右上角放重播 / 换一天胶囊。 */
 @Composable
 internal fun ReviewTopBar(
     photo: PhotoItem?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showBack: Boolean = true,
     showDate: Boolean = true,
+    dateAlpha: Float = 1f,
+    randomDay: RandomDayContext? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
     Box(modifier.fillMaxWidth().height(Dimens.GlassButton)) {
-        GlassIconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
-            Icon(DarkroomIcons.Back, contentDescription = stringResource(R.string.cd_back), tint = DarkroomColors.Paper, modifier = Modifier.size(20.dp))
+        if (showBack) {
+            GlassIconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                Icon(DarkroomIcons.Back, contentDescription = stringResource(R.string.cd_back), tint = DarkroomColors.Paper, modifier = Modifier.size(20.dp))
+            }
         }
         if (showDate && photo != null) {
             val locale = currentLocale()
             val unknownDate = stringResource(R.string.date_unknown)
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer { alpha = dateAlpha },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 val shadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.4f), Offset(0f, 2.6f), 21f))
                 OdometerText(
                     value = DayDisplay.reviewDayOrdinal(photo),
                     style = DarkroomText.RvDate.merge(shadow),
-                    format = { DayDisplay.cleanDateOfEpochDay(it, locale) ?: unknownDate },
+                    format = { epochDay ->
+                        if (randomDay != null) {
+                            DayDisplay.cleanDateWithYearOfEpochDay(epochDay, locale) ?: unknownDate
+                        } else {
+                            DayDisplay.cleanDateOfEpochDay(epochDay, locale) ?: unknownDate
+                        }
+                    },
                 )
-                Text(DayDisplay.reviewMeta(photo, locale), style = DarkroomText.RvDateMeta.merge(shadow))
+                Text(
+                    DayDisplay.reviewMeta(photo, locale, relativeAge = randomDay?.relativeAge),
+                    style = DarkroomText.RvDateMeta.merge(shadow),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
         if (end != null) {
             Box(Modifier.align(Alignment.CenterEnd)) { end() }
         }
+    }
+}
+
+/** 40dp 玻璃胶囊「🎲 换一天」（随机一天清理页详情模式右上角）。 */
+@Composable
+internal fun ReviewShufflePill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier
+            .height(Dimens.GlassButton)
+            .clip(shape)
+            .glassBlur(GlassSpecs.Button)
+            .then(if (pressed) Modifier.background(DarkroomColors.Tray2) else Modifier)
+            .border(Dimens.Hairline, DarkroomColors.GlassRim, shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = Dimens.PlaybackPillPadH),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Dimens.PlaybackPillGap),
+    ) {
+        Icon(
+            imageVector = DarkroomIcons.Dice,
+            contentDescription = null,
+            tint = DarkroomColors.Paper,
+            modifier = Modifier.size(Dimens.ReviewShuffleDice),
+        )
+        Text(
+            text = stringResource(R.string.random_day_another),
+            style = DarkroomText.Button13.copy(color = DarkroomColors.Paper, fontSize = Dimens.PlaybackPillText),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

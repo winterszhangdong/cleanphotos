@@ -553,8 +553,8 @@ trash
 * `favorites` 是收藏页。
 * `contact_sheet/{dayKey}` 是印样表。dayKey 含空格和逗号，跳转前 `Uri.encode`（`NavRoutes.contactSheetRoute`）。
 * `review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly}` 是清理页。查询参数默认 false，收藏页仍用四个路径参数调用，生成的地址带 `?unseenOnly=false`。scope 决定手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）。AllPhotos 会话再按 filterMode 和 unseenOnly 过滤。
+* `random_day?dayKey={dayKey}&placeZh={placeZh}&placeEn={placeEn}` 是「随机一天（暗房抽片）」单宿主双阶段路由（`RandomDayRoute` / `RandomDayViewModel`），内部在 `Cover`（`RandomDayCover` 35mm 底片灯箱）与 `Review`（复用 `ReviewScreen` + `ReviewViewModel.initializeRandomDay`）及 `Empty` 之间切换，避免双层预测性返回手势冲突。可选城市/县区反查由领域层 `OfflinePlaceIndex`（读取随包打包的 `app/src/main/assets/places_v1.bin`，无任何网络请求）与数据层 `OfflinePlaceDataSource` / `ExifLocationDataSource` / `PlaceLookupRepositoryImpl` 提供。
 * `trash` 是垃圾桶页。
-* （iOS 已实现，Android 规划见 `docs/plan/random-day-android-handoff.md`）「随机一天」在 iOS 使用单层 `fullScreenCover` 宿主（`RandomDayFlowView`）管理封皮 ↔ 清理单日两阶段，避免双层返回手势冲突；离线城市/县区反查由领域层 `OfflinePlaceIndex`（读取内置 `places_v1.bin`，无网络请求）与数据层 `PlaceLookupService`（读 `PHAsset.location` 并按天众数抽样）提供，Android 端后续规划 `random_day` 路由及对应 DataSource / UseCase。
 
 ---
 
@@ -565,9 +565,10 @@ Android 13 及以上：
 ```xml
 <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+<uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 ```
 
-图片和视频在同一次请求里申请（系统只弹一次「照片和视频」）。已授权图片、缺视频权限时，每次冷启动进入照片页补请求一次。「完整访问」= 图片和视频都已授权，否则跳过失效清理。
+图片和视频在同一次请求里申请（系统只弹一次「照片和视频」）。Android 10+ 同时请求可选的 `ACCESS_MEDIA_LOCATION`（与常规媒体权限合并发起），用于「随机一天」在本地读取 EXIF/ISO-6709 经纬度查内置地名表；用户拒绝定位权限时静默省略地名，不阻塞功能、不二次弹框，且清单**绝不声明 `INTERNET`**。若用户从系统设置补开权限后切回 App，会在恢复前台时自动重检并刷新状态。「完整访问」= 图片和视频都已授权，否则跳过失效清理。
 
 Android 12 及以下：
 

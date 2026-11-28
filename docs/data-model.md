@@ -588,7 +588,8 @@ data class ReviewUiState(
     val errorMessage: String? = null,
     val isCompleted: Boolean = false,
     val imageLoadFailed: Boolean = false,
-    val scope: ReviewScope = ReviewScope.AllPhotos
+    val scope: ReviewScope = ReviewScope.AllPhotos,
+    val randomDay: RandomDayContext? = null,
 )
 ```
 
@@ -775,6 +776,8 @@ deletePhotosPermanently 通过 MediaStore 操作，可能返回 NeedSystemApprov
 interface UserPreferencesRepository {
     fun observeHasSeenReviewTutorial(): Flow<Boolean>
     suspend fun setHasSeenReviewTutorial(seen: Boolean)
+    fun observeHasSeenRandomDayInvite(): Flow<Boolean>
+    suspend fun setHasSeenRandomDayInvite(seen: Boolean)
     fun observeTotalFreedBytes(): Flow<Long>
     suspend fun addFreedBytes(bytes: Long) // bytes 必须 > 0，只增不减
 }
@@ -786,6 +789,7 @@ interface UserPreferencesRepository {
 
 ```text
 has_seen_review_tutorial
+has_seen_random_day_invite
 app_trash_entries
 app_favorite_entries
 app_seen_entries
@@ -799,6 +803,7 @@ app_filing_log
 
 ```text
 has_seen_review_tutorial：是否已经完成清理页首次清理滑动教学
+has_seen_random_day_invite：是否已看过/关闭首页「全部 · 日期分组」顶部随机一天一次性引导卡
 app_trash_entries：App 内垃圾桶条目集合（Set<String>，格式 "photoId,movedToTrashAt,wasFavorited,favoritedAt"）
 app_favorite_entries：App 内收藏条目集合（Set<String>，格式 "photoId,favoritedAt"）
 app_seen_entries：已看过的照片 ID 集合（Set<String>，每条为 photoId 字符串）
@@ -814,6 +819,7 @@ app_filing_log：印样表装袋记录（Set<String>，格式 "photoId|filedAt|d
 
 ```text
 has_seen_review_tutorial = false
+has_seen_random_day_invite = false
 app_trash_entries = emptySet()
 app_favorite_entries = emptySet()
 app_seen_entries = emptySet()
@@ -1361,4 +1367,13 @@ RequestSystemFavoriteUseCase：Android 10 及以下返回 null
     *   `writeRequest(photos)`：11+ 只为还没有写授权的 uri 建这一批 `createWriteRequest`（最多 2000），全有了返回 null，其余在 remaining。
     *   `favoriteRequest(photos)`：11+ 这一批 `createFavoriteRequest(..., true)`（最多 2000），其余在 remaining。拒绝后续批次不撤销前批。
     *   `move(photo, targetPath)`：已经在目标（忽略大小写）直接 true。10+ 改 `RELATIVE_PATH` 后读回确认；8–9 `File.renameTo` 后写回 `DATA` + `DISPLAY_NAME`，写媒体库失败或抛错时把文件改回原处。目标有同名文件时另起「名字 (1).jpg」（10+ 媒体库自己起名，8–9 用 `freeFileName`）。任何异常记日志返回 false，不影响同批其它照片。
+
+---
+
+## 随机一天（暗房抽片）
+
+*   模型：`PlaceName(zh, en)`、`RandomDayPhotoInput`、`RandomDayCandidate`、`RandomDayInviteBanner`、`RandomDayContext(dayKey, relativeAge, placeName, remainingUnseenDays)`；`ReviewLedger.minSummaryPhotos: Int = ReviewRules.DAY_SUMMARY_MIN_PHOTOS`（随机一天单日会话设为 `1`）。
+*   纯规则：`RandomDayRules`（候选构建、3 格封面抽帧、`pickNext` 四档加权抽签、浏览历史栈 `RandomDayBrowseStack`、`shouldShowInvite`、`relativeAge`）与 `OfflinePlaceIndex`（读取小端 `places_v1.bin`、100 km Haversine 最近点、40 点等距抽样 `dominantPlace`、ISO-6709 解析）。
+*   接口与数据源：`PlaceLookupRepository` / `PlaceLookupRepositoryImpl`（采样最多 40 张非截图/聊天项），协调 `OfflinePlaceDataSource`（读 `assets/places_v1.bin`）与 `ExifLocationDataSource`（Android 10+ 带 `ACCESS_MEDIA_LOCATION` 时通过 `MediaStore.setRequireOriginal` 读图片 EXIF 与视频 `METADATA_KEY_LOCATION`，无权限静默返回 null）。
+*   UseCase：`PickRandomDayUseCase`、`ResolveDayPlaceUseCase`、`ObserveRandomDayInviteSeenUseCase`、`SetRandomDayInviteSeenUseCase`。
 

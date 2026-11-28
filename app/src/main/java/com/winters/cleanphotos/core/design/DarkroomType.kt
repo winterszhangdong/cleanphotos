@@ -279,4 +279,27 @@ object DarkroomText {
     /** 新袋子标签输入 22/30 600、路径 mono 10.5（标签墨 60%）。 */
     val NewAlbumInput = Sans.copy(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.LabelInk).cssLines()
     val NewAlbumPath = MonoBase.copy(fontSize = 10.5.sp, lineHeight = 14.sp, color = DarkroomColors.LabelInk.copy(alpha = 0.6f)).cssLines()
+
+    // —— 随机一天（封皮 · 引导卡）——
+    val CoverTag = MonoBase.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 1.6.sp, color = DarkroomColors.Paper.copy(alpha = 0.56f)).cssLines()
+    val CoverEyebrow = MonoBase.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.4.sp, color = DarkroomColors.Paper.copy(alpha = 0.68f)).cssLines()
+    val CoverDate = Sans.copy(
+        fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.4).sp, fontFeatureSettings = DarkroomFonts.TABULAR, color = DarkroomColors.Paper,
+    ).cssLines()
+    val CoverMeta = MonoBase.copy(fontSize = 11.5.sp, lineHeight = 16.sp, color = DarkroomColors.Paper.copy(alpha = 0.62f)).cssLines()
+    val CoverHint = Sans.copy(fontSize = 11.5.sp, lineHeight = 16.sp, color = DarkroomColors.Paper.copy(alpha = 0.48f)).cssLines()
+    val CoverFilmEdge = MonoBase.copy(fontSize = 8.5.sp, lineHeight = 11.sp, letterSpacing = 1.1.sp, color = DarkroomColors.FilmEdgeText).cssLines()
+    val CoverFrameTime = MonoBase.copy(
+        fontSize = 9.sp, lineHeight = 12.sp, color = DarkroomColors.Paper.copy(alpha = 0.88f),
+        shadow = androidx.compose.ui.graphics.Shadow(
+            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.85f),
+            offset = androidx.compose.ui.geometry.Offset(0f, 1f), blurRadius = 3f,
+        ),
+    ).cssLines()
+    val CoverFrameDuration = MonoBase.copy(fontSize = 8.5.sp, lineHeight = 11.sp, color = DarkroomColors.Paper.copy(alpha = 0.92f)).cssLines()
+    val CoverSecondaryAction = Sans.copy(fontSize = 13.sp, lineHeight = 18.sp, color = DarkroomColors.Paper.copy(alpha = 0.68f)).cssLines()
+    val InviteEyebrow = MonoBase.copy(fontSize = 11.sp, lineHeight = 16.sp, color = DarkroomColors.Paper.copy(alpha = 0.62f)).cssLines()
+    val InviteDate = Sans.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.Paper).cssLines()
+    val InviteSubtitle = Sans.copy(fontSize = 12.5.sp, lineHeight = 18.sp, color = DarkroomColors.Dim).cssLines()
 }

@@ -8,15 +8,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * Fake UserPreferencesRepository 用于测试。
  */
 class FakeUserPreferencesRepository(
-    initialSeen: Boolean = false
+    initialSeen: Boolean = false,
+    initialInviteSeen: Boolean = false,
 ) : UserPreferencesRepository {
 
     private val hasSeenTutorialFlow = MutableStateFlow(initialSeen)
+    private val hasSeenRandomDayInviteFlow = MutableStateFlow(initialInviteSeen)
 
     override fun observeHasSeenReviewTutorial(): Flow<Boolean> = hasSeenTutorialFlow
 
     override suspend fun setHasSeenReviewTutorial(seen: Boolean) {
         hasSeenTutorialFlow.value = seen
+    }
+
+    override fun observeHasSeenRandomDayInvite(): Flow<Boolean> = hasSeenRandomDayInviteFlow
+
+    override suspend fun setHasSeenRandomDayInvite(seen: Boolean) {
+        hasSeenRandomDayInviteFlow.value = seen
     }
 
     val totalFreedBytesFlow = MutableStateFlow(0L)

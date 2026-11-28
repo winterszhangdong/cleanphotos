@@ -211,4 +211,53 @@ object Dimens {
     val CapsuleShadowY = 16.dp
     /** 提醒胶囊右侧 ✕ 的点击区域。 */
     val ReminderDismiss = 32.dp
+
+    // —— 随机一天（封皮 · 引导卡 · 日结）——
+    val CoverTopBarPadTop = 12.dp
+    val CoverStageHeight = 194.dp
+    val CoverStageHeightCompact = 156.dp
+    val CoverStripOverhang = 32.dp
+    val CoverStripSidePad = 18.dp
+    val CoverStripFrameGap = 7.dp
+    val CoverSprocketWidth = 9.dp
+    val CoverSprocketHeight = 5.5.dp
+    val CoverSprocketCorner = 1.5.dp
+    val CoverSprocketPadH = 16.dp
+    val CoverSprocketPadV = 7.dp
+    val CoverFrameCorner = 2.5.dp
+    val CoverDurationCorner = 4.dp
+    val CoverEyebrowMinHeight = 18.dp
+    val CoverBottomSide = 20.dp
+    val CoverPrimaryButtonCompact = 46.dp
+    val CoverSecondaryButtonHeight = 44.dp
+    val CoverSecondaryButtonCompact = 38.dp
+    val CoverBacklightHeight = 138.dp
+    val CoverBacklightHeightCompact = 108.dp
+    val CoverBacklightBlur = 32.dp
+    val ReviewShuffleDice = 16.dp
+    val SummaryCardHeight = 64.dp
+    val SummaryCardCorner = 20.dp
+    val SummaryCardThumb = 48.dp
+    val SummaryCardThumbCorner = 12.dp
+    val SummaryDrawDice = 22.dp
+    val InviteSliceHeight = 178.dp
+    val InviteTopMargin = 10.dp
+    val InviteBottomMargin = 6.dp
+    val InviteCardHeight = 162.dp
+    val InviteCardCorner = 16.dp
+    val InviteCardPadH = 14.dp
+    val InviteDismissSize = 44.dp
+    val InviteDiceSize = 13.dp
+    val InviteCloseSize = 14.dp
+    val InviteArrowSize = 15.dp
+    val InviteFilmHeight = 60.dp
+    val InviteFilmCorner = 6.dp
+    val InviteSprocketWidth = 5.dp
+    val InviteSprocketHeight = 2.5.dp
+    val InviteSprocketCorner = 1.dp
+    val InviteSprocketMarginH = 10.dp
+    val InviteSlotPadH = 8.dp
+    val InviteSlotGap = 5.dp
+    val InviteSlotHeight = 42.dp
+    val InviteSlotCorner = 2.5.dp
 }

@@ -122,4 +122,14 @@ class DateScrubberTest {
         assertEquals(3, indexOfAnchor(sections, true, 4L))
         assertEquals(0, indexOfAnchor(sections, false, 99L))
     }
+
+    @Test
+    fun headerOffset_shifts_scrubber_and_anchor_indices_for_date_grouped_only() {
+        val sections = sections()
+        val withoutOffset = scrubItemIndices(sections, immersive = false, headerOffset = 0)
+        val withOffset = scrubItemIndices(sections, immersive = false, headerOffset = 1)
+        assertEquals(withoutOffset.map { it + 1 }, withOffset.toList())
+        assertEquals(2, indexOfAnchor(sections, false, "2024-05-20", headerOffset = 1))
+        assertEquals(4, indexOfAnchor(sections, false, 2L, headerOffset = 1))
+    }
 }

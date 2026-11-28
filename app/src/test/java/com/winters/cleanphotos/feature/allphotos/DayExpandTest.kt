@@ -182,6 +182,19 @@ class DayExpandTest {
         assertTrue(inFlowDateHidden(199, 200))
     }
 
+    @Test
+    fun leaving_with_headerOffset_shifts_returned_grid_index() {
+        val sections = listOf(day("a", 1..4, year = 2024), day("b", 5..8, year = 2023))
+        val immersive = 4
+        val grouped = DayExpand.gridKeys(sections, null).indexOf(5L)
+        assertEquals(
+            grouped + 1,
+            DayExpand.indexAfterLeave(sections, immersive = true, expandedDayKey = null, firstIndex = immersive, headerOffset = 1),
+        )
+        assertEquals(grouped + 1, DayExpand.indexInCollapsedGrid(sections, 5L, headerOffset = 1))
+        assertNull(DayExpand.indexInCollapsedGrid(sections, 999L, headerOffset = 1))
+    }
+
     private fun day(
         key: String,
         photos: IntRange,

@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import com.winters.cleanphotos.core.design.MotionEasings
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -127,6 +129,7 @@ import com.winters.cleanphotos.core.util.FileSizeFormatter
 import com.winters.cleanphotos.core.util.NumberFormatter
 import com.winters.cleanphotos.domain.model.PhotoDaySection
 import com.winters.cleanphotos.domain.model.PhotoSortOrder
+import com.winters.cleanphotos.domain.model.RandomDayInviteBanner
 import com.winters.cleanphotos.domain.model.ScopeLayout
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -180,6 +183,10 @@ fun AllPhotosScreen(
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onDismissLanguageSheet: () -> Unit = {},
     registerLeaveCapture: ((() -> Unit) -> Unit)? = null,
+    inviteBanner: RandomDayInviteBanner? = null,
+    onRandomDayClick: () -> Unit = {},
+    onInviteOpen: (RandomDayInviteBanner) -> Unit = {},
+    onInviteDismiss: () -> Unit = {},
 ) {
     SystemBarIcons(lightBackground = false)
 
@@ -250,15 +257,28 @@ fun AllPhotosScreen(
     val clearLeave = remember { LeaveClear() }
     clearLeave.all = false
     clearLeave.today = false
+    val activeInviteBanner = inviteBanner?.takeIf { it.coverItems.any { item -> item != null } }
+    val inviteVisibleInAllDateGrouped = uiState.viewMode == AllPhotosViewMode.DateGrouped &&
+        !selecting &&
+        !uiState.unseenOnly &&
+        !uiState.isLoading &&
+        activeInviteBanner != null
+    val allDateHeaderOffset = if (inviteVisibleInAllDateGrouped) 1 else 0
     if (!capturedThisEntry && (pendingAllId != NoLeaveId || pendingAllIndex != NoLeaveIndex)) {
         val sections = sectionsFor(LibraryScope.All)
         if (sections != null && uiState.viewMode == AllPhotosViewMode.DateGrouped &&
             !(sections.isEmpty() && uiState.isLoading)
         ) {
             val index = if (pendingAllId != NoLeaveId) {
-                DayExpand.indexInCollapsedGrid(sections, pendingAllId)
+                DayExpand.indexInCollapsedGrid(sections, pendingAllId, headerOffset = allDateHeaderOffset)
             } else {
-                DayExpand.indexAfterLeave(sections, immersive = true, expandedDayKey = null, firstIndex = pendingAllIndex)
+                DayExpand.indexAfterLeave(
+                    sections,
+                    immersive = true,
+                    expandedDayKey = null,
+                    firstIndex = pendingAllIndex,
+                    headerOffset = allDateHeaderOffset,
+                )
             }
             if (index != null) gridAll.requestScrollToItem(index)
             clearLeave.all = true
@@ -445,6 +465,7 @@ fun AllPhotosScreen(
             uiState.sections,
             uiState.viewMode == AllPhotosViewMode.Immersive,
             id,
+            headerOffset = if (uiState.viewMode == AllPhotosViewMode.DateGrouped) allDateHeaderOffset else 0,
         )
         gridAll.scrollToItem(index)
     }
@@ -504,6 +525,9 @@ fun AllPhotosScreen(
                     selection = selection,
                     selectionActions = selectionActions,
                     dateScrubActive = if (pageScope == LibraryScope.All) dateScrubActive else null,
+                    inviteBanner = if (pageScope == LibraryScope.All && inviteVisibleInAllDateGrouped) activeInviteBanner else null,
+                    onInviteOpen = onInviteOpen,
+                    onInviteDismiss = onInviteDismiss,
                 )
             }
             Box(
@@ -544,12 +568,35 @@ fun AllPhotosScreen(
                                 Icon(DarkroomIcons.Close, contentDescription = stringResource(R.string.cd_exit_selection), tint = tint, modifier = Modifier.size(Dimens.ToolIcon))
                             }
                         } else {
-                            ToolIconButton(
-                                onClick = { menuOpen = !menuOpen },
-                                active = menuOpen,
-                                showPip = uiState.unseenOnly,
-                            ) { tint ->
-                                Icon(DarkroomIcons.More, contentDescription = stringResource(R.string.cd_more), tint = tint, modifier = Modifier.size(Dimens.ToolIcon))
+                            val diceEnabled = !uiState.isLoading && uiState.totalCount > 0 && !menuOpen
+                            val diceAlpha = when {
+                                menuOpen -> 0.5f
+                                uiState.isLoading || uiState.totalCount == 0 -> 0.35f
+                                else -> 1f
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Dimens.HeaderActionGap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ToolIconButton(
+                                    onClick = onRandomDayClick,
+                                    enabled = diceEnabled,
+                                    modifier = Modifier.alpha(diceAlpha),
+                                ) { tint ->
+                                    Icon(
+                                        DarkroomIcons.Dice,
+                                        contentDescription = stringResource(R.string.cd_random_day),
+                                        tint = tint,
+                                        modifier = Modifier.size(Dimens.ToolIcon),
+                                    )
+                                }
+                                ToolIconButton(
+                                    onClick = { menuOpen = !menuOpen },
+                                    active = menuOpen,
+                                    showPip = uiState.unseenOnly,
+                                ) { tint ->
+                                    Icon(DarkroomIcons.More, contentDescription = stringResource(R.string.cd_more), tint = tint, modifier = Modifier.size(Dimens.ToolIcon))
+                                }
                             }
                         }
                     },
@@ -618,10 +665,16 @@ fun AllPhotosScreen(
                     val id = gridAll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { it.key as? Long }
                     viewAnchor = id
                     if (id != null) {
+                        val targetHasBanner = mode == AllPhotosViewMode.DateGrouped &&
+                            !selecting &&
+                            !uiState.unseenOnly &&
+                            !uiState.isLoading &&
+                            activeInviteBanner != null
                         val index = indexOfAnchor(
                             uiState.sections,
                             mode == AllPhotosViewMode.Immersive,
                             id,
+                            headerOffset = if (targetHasBanner) 1 else 0,
                         )
                         // 预取窗记的是行号。日期行占满一行，沉浸去掉这些行后，同一个下标的行号会小一截。
                         // 必须在换内容之前跳到新下标：下标变了 requestScrollToItem 会把预取窗清掉。
@@ -808,6 +861,9 @@ private fun ScopePageBody(
     selection: PhotoSelectionState,
     selectionActions: PhotoSelectionActions,
     dateScrubActive: DateScrubActive?,
+    inviteBanner: RandomDayInviteBanner?,
+    onInviteOpen: (RandomDayInviteBanner) -> Unit,
+    onInviteDismiss: () -> Unit,
 ) {
     val page = uiState.pages[pageScope]
     val content = uiState.pageContent(pageScope)
@@ -863,6 +919,9 @@ private fun ScopePageBody(
                     collapseOffsetPx = collapseOffsetPx,
                     onToggleDayExpanded = onToggleDayExpanded,
                     dateScrubActive = dateScrubActive,
+                    inviteBanner = inviteBanner,
+                    onInviteOpen = onInviteOpen,
+                    onInviteDismiss = onInviteDismiss,
                 )
             }
             if (showFade) ListFade()
@@ -892,6 +951,9 @@ private fun PhotoList(
     collapseOffsetPx: () -> Float,
     onToggleDayExpanded: (LibraryScope, String) -> Unit,
     dateScrubActive: DateScrubActive?,
+    inviteBanner: RandomDayInviteBanner?,
+    onInviteOpen: (RandomDayInviteBanner) -> Unit,
+    onInviteDismiss: () -> Unit,
 ) {
     val view = LocalView.current
     val selecting = selection.isSelecting
@@ -899,12 +961,14 @@ private fun PhotoList(
     val firstScreen = rememberGridFirstScreen(gridState, sessionKey = "photos")
     val expandedKey = uiState.expandedDays[pageScope]
     val immersive = pageScope == LibraryScope.All && uiState.viewMode == AllPhotosViewMode.Immersive
+    val showInvite = pageScope == LibraryScope.All && !immersive && inviteBanner != null
+    val headerOffset = if (showInvite) 1 else 0
     val canExpand = pageScope == LibraryScope.OnThisDay
     // 展开、切换视图都算成员变化：新格子直接出现，不走排序那套位移动画。
     val reorder = rememberPhotoReorder(
         gridState,
         reviewSort,
-        Triple(pageScope, uiState.unseenOnly, expandedKey to immersive),
+        listOf(pageScope, uiState.unseenOnly, expandedKey, immersive, showInvite),
         sections,
     )
     var pendingScroll by remember { mutableStateOf<ScrollAfterExpand?>(null) }
@@ -970,6 +1034,20 @@ private fun PhotoList(
             horizontalArrangement = Arrangement.spacedBy(Dimens.GridGap),
             contentPadding = PaddingValues(top = topPadding, bottom = dockListBottomPadding()),
         ) {
+            if (showInvite) {
+                val banner = checkNotNull(inviteBanner)
+                item(
+                    key = RANDOM_DAY_INVITE_KEY,
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "random_day_invite",
+                ) {
+                    RandomDayInviteCard(
+                        banner = banner,
+                        onOpen = { onInviteOpen(banner) },
+                        onDismiss = onInviteDismiss,
+                    )
+                }
+            }
             photoDaySections(
                 sections = sections,
                 right = { section -> DaySectionCount(section) },
@@ -997,6 +1075,7 @@ private fun PhotoList(
                 stickGridState = if (stickPinY != null) gridState else null,
                 stickPinY = stickPinY,
                 dateScrub = dateScrubActive,
+                headerOffset = headerOffset,
             )
         }
         if (pageScope == LibraryScope.All && !immersive) {
@@ -1022,6 +1101,7 @@ private fun PhotoList(
                 bottomPadding = dockListBottomPadding(),
                 collapseOffsetPx = collapseOffsetPx,
                 scrubActive = dateScrubActive ?: error("全部照片缺少日期滑块状态"),
+                headerOffset = headerOffset,
             )
         }
         if (stuck != null) {

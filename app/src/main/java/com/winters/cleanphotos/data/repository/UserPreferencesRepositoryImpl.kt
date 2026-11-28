@@ -25,4 +25,11 @@ class UserPreferencesRepositoryImpl @Inject constructor(
         require(bytes > 0L) { "bytes 必须 > 0：$bytes" }
         userPreferencesDataSource.addFreedBytes(bytes)
     }
+
+    override fun observeHasSeenRandomDayInvite(): Flow<Boolean> =
+        userPreferencesDataSource.observeHasSeenRandomDayInvite()
+
+    override suspend fun setHasSeenRandomDayInvite(seen: Boolean) {
+        userPreferencesDataSource.setHasSeenRandomDayInvite(seen)
+    }
 }

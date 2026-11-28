@@ -64,6 +64,7 @@ import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.DevelopMatrix
+import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.LocalAnimationsEnabled
 import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionSprings
@@ -74,6 +75,7 @@ import com.winters.cleanphotos.core.util.FileSizeFormatter
 import com.winters.cleanphotos.domain.model.DaySummary
 import com.winters.cleanphotos.domain.model.MonthDayState
 import com.winters.cleanphotos.domain.model.PhotoItem
+import com.winters.cleanphotos.domain.model.RandomDayContext
 import com.winters.cleanphotos.domain.model.ReviewOutcome
 import kotlin.math.roundToInt
 
@@ -89,6 +91,8 @@ internal fun ReviewSummaryPage(
     landscape: Boolean,
     onNext: () -> Unit,
     onBackToPhotos: () -> Unit,
+    randomDay: RandomDayContext? = null,
+    onDrawAnother: (() -> Unit)? = null,
 ) {
     val animations = LocalAnimationsEnabled.current
     val clock = remember(summary.dayKey) { Animatable(if (animations) 0f else TOTAL_MS) }
@@ -104,6 +108,17 @@ internal fun ReviewSummaryPage(
 
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val locale = currentLocale()
+    val eyebrow = if (randomDay != null) {
+        val dateStr = DayDisplay.cleanDateWithYear(summary.date, locale)
+        if (!randomDay.placeName.isNullOrEmpty()) {
+            "$dateStr · ${randomDay.relativeAge} · ${randomDay.placeName}"
+        } else {
+            "$dateStr · ${randomDay.relativeAge}"
+        }
+    } else {
+        DayDisplay.summaryEyebrow(summary.date, locale)
+    }
     // 背景放大 1.2 倍，不裁切会在翻页时盖到相邻照片边缘（lessons 2026-10-12）
     Box(Modifier.fillMaxSize().clipToBounds().background(DarkroomColors.Room)) {
         SummaryBackdrop(summary.previews.firstOrNull()?.photo)
@@ -113,7 +128,7 @@ internal fun ReviewSummaryPage(
                 .padding(top = status + if (landscape) 40.dp else 64.dp, start = 24.dp, end = 24.dp),
         ) {
             Column(Modifier.graphicsLayer { riseIn(rise(0f)) }) {
-                Text(DayDisplay.summaryEyebrow(summary.date, currentLocale()), style = DarkroomText.SumEyebrow)
+                Text(eyebrow, style = DarkroomText.SumEyebrow)
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.summary_title), style = DarkroomText.SumTitle)
             }
@@ -128,14 +143,21 @@ internal fun ReviewSummaryPage(
                 Month(summary) { i -> MotionSprings.Settle.valueAt(clock.value - TICK_START - i * 22f) }
             }
         }
-        if (showNext && summary.nextDay != null) {
+        val bottomCardModifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(start = 16.dp, end = 16.dp, bottom = nav + if (landscape) 56.dp else 88.dp)
+            .graphicsLayer { riseIn(rise(NEXT_START)) }
+        if (randomDay != null && onDrawAnother != null) {
+            DrawAnotherDayCard(
+                randomDay = randomDay,
+                onDrawAnother = onDrawAnother,
+                modifier = bottomCardModifier,
+            )
+        } else if (showNext && summary.nextDay != null) {
             NextDayCard(
                 summary,
                 onNext,
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = nav + if (landscape) 56.dp else 88.dp)
-                    .graphicsLayer { riseIn(rise(NEXT_START)) },
+                bottomCardModifier,
             )
         }
         Text(
@@ -357,6 +379,53 @@ private fun NextDayCard(summary: DaySummary, onNext: () -> Unit, modifier: Modif
             val date = com.winters.cleanphotos.domain.model.DayKey.parse(next.dayKey)
             Text(stringResource(R.string.next_day, date?.let { DayDisplay.cleanDate(it, currentLocale()) } ?: stringResource(R.string.date_unknown)), style = DarkroomText.NextTitle)
             Text(if (next.unseenCount > 0) pluralStringResource(R.plurals.next_unseen, next.unseenCount, next.unseenCount) else stringResource(R.string.next_all_seen), style = DarkroomText.NextSub)
+        }
+        Icon(DarkroomIcons.Arrow, null, tint = DarkroomColors.Room, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** 随机一天日结底部主卡片：「再抽一天」+ 剩余未整理天数。 */
+@Composable
+private fun DrawAnotherDayCard(
+    randomDay: RandomDayContext,
+    onDrawAnother: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(Dimens.SummaryCardCorner)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(Dimens.SummaryCardHeight)
+            .dropShadow(shape, Shadow(radius = 40.dp, color = Color.Black.copy(alpha = 0.4f), offset = DpOffset(0.dp, 16.dp)))
+            .clip(shape)
+            .background(DarkroomColors.Paper)
+            .plainClickable(onClick = onDrawAnother)
+            .padding(start = 8.dp, end = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(Dimens.SummaryCardThumb)
+                .clip(RoundedCornerShape(Dimens.SummaryCardThumbCorner))
+                .background(DarkroomColors.Tray),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = DarkroomIcons.Dice,
+                contentDescription = null,
+                tint = DarkroomColors.Paper,
+                modifier = Modifier.size(Dimens.SummaryDrawDice),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.random_day_draw_another), style = DarkroomText.NextTitle)
+            val sub = if (randomDay.remainingUnseenDays > 0) {
+                pluralStringResource(R.plurals.random_day_remaining_days, randomDay.remainingUnseenDays, randomDay.remainingUnseenDays)
+            } else {
+                stringResource(R.string.random_day_all_reviewed)
+            }
+            Text(sub, style = DarkroomText.NextSub)
         }
         Icon(DarkroomIcons.Arrow, null, tint = DarkroomColors.Room, modifier = Modifier.size(20.dp))
     }

@@ -1,6 +1,7 @@
 package com.winters.cleanphotos.core.navigation
 
 import android.net.Uri
+import com.winters.cleanphotos.domain.model.PlaceName
 
 /**
  * 应用导航路由定义。
@@ -13,6 +14,7 @@ object NavRoutes {
     const val ALL_PHOTOS = "all_photos"
     const val FAVORITES = "favorites"
     const val REVIEW = "review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly}"
+    const val RANDOM_DAY = "random_day?dayKey={dayKey}&placeZh={placeZh}&placeEn={placeEn}"
     const val TRASH = "trash"
     /** groupKey 含逗号，导航前要编码。 */
     const val SIMILAR_COMPARE = "similar/{groupKey}/{photoId}"
@@ -30,6 +32,16 @@ object NavRoutes {
         unseenOnly: Boolean = false,
     ): String {
         return "review/$photoId/$sortOrder/$filterMode/$scope?unseenOnly=$unseenOnly"
+    }
+
+    fun randomDayRoute(seedDayKey: String? = null, seedPlace: PlaceName? = null): String {
+        if (seedDayKey == null) return "random_day"
+        val base = "random_day?dayKey=${Uri.encode(seedDayKey)}"
+        return if (seedPlace != null) {
+            "$base&placeZh=${Uri.encode(seedPlace.zh)}&placeEn=${Uri.encode(seedPlace.en)}"
+        } else {
+            base
+        }
     }
 
     fun similarCompareRoute(groupKey: String, photoId: Long): String =

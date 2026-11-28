@@ -81,4 +81,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindVideoTranscoder(impl: VideoTranscoderImpl): VideoTranscoder
+
+    @Binds
+    @Singleton
+    abstract fun bindPlaceLookupRepository(
+        impl: com.winters.cleanphotos.data.repository.PlaceLookupRepositoryImpl,
+    ): com.winters.cleanphotos.domain.repository.PlaceLookupRepository
 }

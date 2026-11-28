@@ -1,6 +1,10 @@
 package com.winters.cleanphotos.core.util
 
+import android.net.Uri
+import com.winters.cleanphotos.domain.model.PhotoItem
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
@@ -52,5 +56,35 @@ class DayDisplayTest {
     fun cleanDateOfEpochDay_unknownIsNull() {
         assertEquals(null, DayDisplay.cleanDateOfEpochDay(Long.MIN_VALUE, en))
         assertEquals("Sep 2", DayDisplay.cleanDateOfEpochDay(LocalDate.of(2026, 9, 2).toEpochDay(), en))
+    }
+
+    @Test
+    fun randomDayDateHelpers_formatYearCoverFilmEdgeAndMeta() {
+        val date = LocalDate.of(2024, 9, 21)
+        assertEquals("2024年9月21日", DayDisplay.cleanDateWithYear(date, zh))
+        assertEquals("Sep 21, 2024", DayDisplay.cleanDateWithYear(date, en))
+        assertNull(DayDisplay.cleanDateWithYearOfEpochDay(Long.MIN_VALUE, zh))
+        assertEquals("2024年9月21日", DayDisplay.cleanDateWithYearOfEpochDay(date.toEpochDay(), zh))
+        assertEquals("2024年 9月 21日", DayDisplay.coverFullDate(date, zh))
+        assertEquals("Sep 21, 2024", DayDisplay.coverFullDate(date, en))
+        assertEquals("9", DayDisplay.coverMonthSegment(date, zh))
+        assertEquals("Sep", DayDisplay.coverMonthSegment(date, en))
+        assertEquals("2024.09.21", DayDisplay.filmEdgeDate(date))
+
+        val taken = date.atTime(9, 5).atZone(shanghai).toInstant().toEpochMilli()
+        val photo = PhotoItem(
+            id = 1L,
+            uri = mockk<Uri>(relaxed = true),
+            displayName = "IMG_1",
+            dateTaken = taken,
+            dateGroup = "September 21, 2024",
+            size = 100L,
+            width = 100,
+            height = 100,
+        )
+        assertEquals("09:05", DayDisplay.photoTimeHHmm(photo, shanghai))
+        assertEquals("2 年前 · 周六 · 09:05", DayDisplay.reviewMeta(photo, zh, shanghai, relativeAge = "2 年前"))
+        assertEquals("2 yrs ago · Sat · 09:05", DayDisplay.reviewMeta(photo, en, shanghai, relativeAge = "2 yrs ago"))
+        assertEquals("周六 · 09:05", DayDisplay.reviewMeta(photo, zh, shanghai))
     }
 }

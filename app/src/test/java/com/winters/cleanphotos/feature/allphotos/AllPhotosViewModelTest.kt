@@ -12,20 +12,27 @@ import app.cash.turbine.test
 import com.winters.cleanphotos.TestPhotoData
 import com.winters.cleanphotos.fake.FakeSeenStateRepository
 import com.winters.cleanphotos.domain.model.MediaType
+import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoSortOrder
+import com.winters.cleanphotos.domain.model.PlaceName
 import com.winters.cleanphotos.domain.model.ReviewScope
 import com.winters.cleanphotos.domain.model.SectionHeader
 import com.winters.cleanphotos.domain.model.SmartFilterRules
+import com.winters.cleanphotos.domain.repository.PlaceLookupRepository
 import com.winters.cleanphotos.domain.usecase.BuildPhotoSectionsUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveAllSeenStatsUseCase
+import com.winters.cleanphotos.domain.usecase.ObserveRandomDayInviteSeenUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveSeenIdsUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveTrashSummaryUseCase
 import com.winters.cleanphotos.domain.usecase.FilterPhotosUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveAllPhotosUseCase
+import com.winters.cleanphotos.domain.usecase.ResolveDayPlaceUseCase
+import com.winters.cleanphotos.domain.usecase.SetRandomDayInviteSeenUseCase
 import com.winters.cleanphotos.domain.usecase.SortPhotosUseCase
 import com.winters.cleanphotos.domain.usecase.StartReviewSessionUseCase
 import com.winters.cleanphotos.fake.FakePhotoRepository
 import com.winters.cleanphotos.fake.FakeReviewRepository
+import com.winters.cleanphotos.fake.FakeUserPreferencesRepository
 import com.winters.cleanphotos.domain.usecase.BatchFavoritePhotosUseCase
 import com.winters.cleanphotos.domain.usecase.BatchMovePhotosToTrashUseCase
 import com.winters.cleanphotos.domain.usecase.ResolveBatchFavoriteUseCase
@@ -36,6 +43,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
@@ -78,9 +86,14 @@ class AllPhotosViewModelTest {
     /** 模拟的 Application 上下文 */
     private lateinit var mockApplication: Application
 
+    private lateinit var fakeUserPreferences: FakeUserPreferencesRepository
+    private var resolvedInvitePlace: PlaceName? = PlaceName("杭州", "Hangzhou")
+
     @Before
     fun setUp() {
         fakePhotoRepository = FakePhotoRepository()
+        fakeUserPreferences = FakeUserPreferencesRepository()
+        resolvedInvitePlace = PlaceName("杭州", "Hangzhou")
         mockApplication = mockk<Application>(relaxed = true)
 
         // AppSeenStateDataSource 使用 relaxed mock，默认返回空集合
@@ -114,6 +127,9 @@ class AllPhotosViewModelTest {
      * FilterPhotosUseCase 需要传入 mockSeenDataSource。
      */
     private fun createViewModel(): AllPhotosViewModel {
+        val fakePlaceRepo = object : PlaceLookupRepository {
+            override suspend fun resolveDayPlace(photos: List<PhotoItem>): PlaceName? = resolvedInvitePlace
+        }
         return AllPhotosViewModel(
             application = mockApplication,
             photoRepository = fakePhotoRepository,
@@ -128,6 +144,9 @@ class AllPhotosViewModelTest {
             batchFavoritePhotosUseCase = BatchFavoritePhotosUseCase(ResolveBatchFavoriteUseCase(), fakeReviewRepository, mockSeenDataSource),
             batchMovePhotosToTrashUseCase = BatchMovePhotosToTrashUseCase(fakeReviewRepository, mockSeenDataSource),
             undoBatchActionUseCase = UndoBatchActionUseCase(fakeReviewRepository),
+            observeRandomDayInviteSeenUseCase = ObserveRandomDayInviteSeenUseCase(fakeUserPreferences),
+            setRandomDayInviteSeenUseCase = SetRandomDayInviteSeenUseCase(fakeUserPreferences),
+            resolveDayPlaceUseCase = ResolveDayPlaceUseCase(fakePlaceRepo),
             uptimeClock = UptimeClock { now },
             computeDispatcher = testDispatcher,
         )
@@ -773,6 +792,64 @@ class AllPhotosViewModelTest {
             unseenOnly = state.unseenOnly,
         )
         assertEquals(gridOrder, session.photos.map { it.id })
+    }
+
+    @Test
+    fun `随机一天引导卡_满足条件预抽并异步补齐地名_关闭后持久化不再显示`() = runTest(testDispatcher) {
+        val photos = listOf(
+            TestPhotoData.createTestPhoto(1L, "2024-05-20").copy(dateTaken = 1_716_163_200_000L),
+            TestPhotoData.createTestPhoto(2L, "2024-05-20").copy(dateTaken = 1_716_166_800_000L),
+            TestPhotoData.createTestPhoto(3L, "2024-05-20").copy(dateTaken = 1_716_170_400_000L),
+            TestPhotoData.createTestPhoto(4L, "2024-05-19").copy(dateTaken = 1_716_076_800_000L),
+            TestPhotoData.createTestPhoto(5L, "2024-05-19").copy(dateTaken = 1_716_080_400_000L),
+            TestPhotoData.createTestPhoto(6L, "2024-05-19").copy(dateTaken = 1_716_084_000_000L),
+        )
+        fakePhotoRepository.setPhotos(photos)
+
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        val banner = vm.randomDayInvite.value
+        assertEquals(PlaceName("杭州", "Hangzhou"), banner?.place)
+        assertTrue((banner?.coverItems?.size ?: 0) == 3)
+
+        vm.onDismissRandomDayInvite()
+        advanceUntilIdle()
+
+        assertNull(vm.randomDayInvite.value)
+        assertTrue(fakeUserPreferences.observeHasSeenRandomDayInvite().first())
+    }
+
+    @Test
+    fun `随机一天引导卡_不足两天或不足六张时不展示`() = runTest(testDispatcher) {
+        fakePhotoRepository.setPhotos((1L..5L).map { TestPhotoData.createTestPhoto(it, "2024-05-20") })
+        val vm = createViewModel()
+        advanceUntilIdle()
+        assertNull(vm.randomDayInvite.value)
+    }
+
+    @Test
+    fun `随机一天引导卡_初始地名为空时_补授媒体定位权限后重查并补齐`() = runTest(testDispatcher) {
+        val photos = listOf(
+            TestPhotoData.createTestPhoto(1L, "2024-05-20").copy(dateTaken = 1_716_163_200_000L),
+            TestPhotoData.createTestPhoto(2L, "2024-05-20").copy(dateTaken = 1_716_166_800_000L),
+            TestPhotoData.createTestPhoto(3L, "2024-05-20").copy(dateTaken = 1_716_170_400_000L),
+            TestPhotoData.createTestPhoto(4L, "2024-05-19").copy(dateTaken = 1_716_076_800_000L),
+            TestPhotoData.createTestPhoto(5L, "2024-05-19").copy(dateTaken = 1_716_080_400_000L),
+            TestPhotoData.createTestPhoto(6L, "2024-05-19").copy(dateTaken = 1_716_084_000_000L),
+        )
+        fakePhotoRepository.setPhotos(photos)
+        resolvedInvitePlace = null
+
+        val vm = createViewModel()
+        advanceUntilIdle()
+        assertNull(vm.randomDayInvite.value?.place)
+
+        resolvedInvitePlace = PlaceName("杭州", "Hangzhou")
+        vm.onMediaLocationPermissionGranted()
+        advanceUntilIdle()
+
+        assertEquals(PlaceName("杭州", "Hangzhou"), vm.randomDayInvite.value?.place)
     }
 }
 

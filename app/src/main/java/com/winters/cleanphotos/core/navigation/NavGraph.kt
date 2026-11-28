@@ -43,9 +43,11 @@ import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.GlassBackdropHost
 import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.design.MotionEasings
+import com.winters.cleanphotos.domain.model.PlaceName
 import com.winters.cleanphotos.feature.allphotos.AllPhotosRoute
 import com.winters.cleanphotos.feature.contactsheet.ContactSheetRoute
 import com.winters.cleanphotos.feature.favorites.FavoritesRoute
+import com.winters.cleanphotos.feature.randomday.RandomDayRoute
 import com.winters.cleanphotos.feature.review.ReviewRoute
 import com.winters.cleanphotos.feature.similar.SimilarCompareRoute
 import com.winters.cleanphotos.feature.trash.TrashRoute
@@ -105,14 +107,35 @@ fun NavGraph(
                     startDestination = NavRoutes.ALL_PHOTOS,
                     modifier = Modifier.fillMaxSize(),
                     enterTransition = {
-                        if (gridToReview()) {
-                            BackdropSnapshot.returningFromGesture = false
-                            photoEnter()
-                        } else EnterTransition.None
+                        when {
+                            gridToReview() -> {
+                                BackdropSnapshot.returningFromGesture = false
+                                photoEnter()
+                            }
+                            gridToRandomDay() -> {
+                                BackdropSnapshot.returningFromGesture = false
+                                fadeIn(tween(MotionDurations.MEDIUM, easing = MotionEasings.Standard))
+                            }
+                            else -> EnterTransition.None
+                        }
                     },
-                    exitTransition = { if (gridToReview()) gridRecede() else ExitTransition.None },
-                    popEnterTransition = { if (reviewToGrid()) gridReturn() else EnterTransition.None },
-                    popExitTransition = { if (reviewToGrid()) photoExit() else ExitTransition.None },
+                    exitTransition = {
+                        when {
+                            gridToReview() -> gridRecede()
+                            gridToRandomDay() -> gridRecede()
+                            else -> ExitTransition.None
+                        }
+                    },
+                    popEnterTransition = {
+                        if (reviewToGrid() || randomDayToGrid()) gridReturn() else EnterTransition.None
+                    },
+                    popExitTransition = {
+                        when {
+                            reviewToGrid() -> photoExit()
+                            randomDayToGrid() -> fadeOut(tween(MotionDurations.SHORT, easing = MotionEasings.Standard))
+                            else -> ExitTransition.None
+                        }
+                    },
                 ) {
                     composable(NavRoutes.ALL_PHOTOS) { e ->
                         DockEntry(e, this) { capture ->
@@ -123,6 +146,12 @@ fun NavGraph(
                                         navController.navigate(
                                             NavRoutes.reviewRoute(photoId, sortOrder, filterMode, "AllPhotos", unseenOnly),
                                         )
+                                    }
+                                },
+                                onNavigateToRandomDay = { seedDayKey, seedPlace ->
+                                    e.ifCurrent {
+                                        capture()
+                                        navController.navigate(NavRoutes.randomDayRoute(seedDayKey, seedPlace))
                                     }
                                 },
                                 onNavigateToTrash = { selectTab(BottomTab.Trash) },
@@ -166,6 +195,40 @@ fun NavGraph(
                                         }
                                     }
                                 },
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = NavRoutes.RANDOM_DAY,
+                        arguments = listOf(
+                            navArgument("dayKey") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                            navArgument("placeZh") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                            navArgument("placeEn") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                        ),
+                    ) { e ->
+                        val args = requireNotNull(e.arguments)
+                        val seedDayKey = args.getString("dayKey")
+                        val zh = args.getString("placeZh")
+                        val en = args.getString("placeEn")
+                        val seedPlace = if (zh != null && en != null) PlaceName(zh = zh, en = en) else null
+                        DockEntry(e, this) { _ ->
+                            RandomDayRoute(
+                                seedDayKey = seedDayKey,
+                                seedPlace = seedPlace,
+                                onNavigateBack = { e.ifCurrent { navController.popBackStack() } },
                             )
                         }
                     }
@@ -264,6 +327,12 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.gridToReview() =
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.reviewToGrid() =
     initialState.destination.route == NavRoutes.REVIEW && targetState.destination.route in GRID_ROUTES
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.gridToRandomDay() =
+    initialState.destination.route in GRID_ROUTES && targetState.destination.route == NavRoutes.RANDOM_DAY
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.randomDayToGrid() =
+    initialState.destination.route == NavRoutes.RANDOM_DAY && targetState.destination.route in GRID_ROUTES
 
 /* 大图层（暗房底）随缩略图长大淡入；照片页退后到 0.96、亮度 0.25（在暗房底上用透明度表达）。收回反过来。 */
 private fun photoEnter() = fadeIn(tween(MotionDurations.SHARED_EXPAND, MotionDurations.SHARED_PRESS, MotionEasings.Standard))

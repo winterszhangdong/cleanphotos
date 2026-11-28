@@ -77,13 +77,14 @@ internal object DayExpand {
         immersive: Boolean,
         expandedDayKey: String?,
         firstIndex: Int,
+        headerOffset: Int = 0,
     ): Int? {
         if (immersive) {
             val id = photoIdOnImmersiveGrid(sections, firstIndex) ?: return null
-            return indexInCollapsedGrid(sections, id)
+            return indexInCollapsedGrid(sections, id, headerOffset)
         }
         if (expandedDayKey == null) return null
-        return scrollAfterToggle(sections, expandedDayKey, null, firstIndex, 0)?.first
+        return scrollAfterToggle(sections, expandedDayKey, null, firstIndex, 0)?.let { it.first + headerOffset }
     }
 
     /** 沉浸网格只有照片。下标按 [PhotoDaySection.photos] 往下数，不含被 8 张挡住的溢出。 */
@@ -102,15 +103,15 @@ internal object DayExpand {
      * 收起后的网格（日期分组、没有展开）里这个锚点的下标。
      * 只在溢出里的照片不在格子上，落到这一天的日期行。找不到返回 null。
      */
-    fun indexInCollapsedGrid(sections: List<PhotoDaySection>, anchor: Any): Int? {
+    fun indexInCollapsedGrid(sections: List<PhotoDaySection>, anchor: Any, headerOffset: Int = 0): Int? {
         val keys = gridKeys(sections, null)
         val direct = keys.indexOf(anchor)
-        if (direct >= 0) return direct
+        if (direct >= 0) return direct + headerOffset
         if (anchor is Long) {
             val section = sections.firstOrNull { day -> day.overflow.any { it.id == anchor } } ?: return null
             if (section.header == SectionHeader.None) return null
             val header = keys.indexOf(section.dayKey)
-            if (header >= 0) return header
+            if (header >= 0) return header + headerOffset
         }
         return null
     }

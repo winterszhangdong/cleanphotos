@@ -97,8 +97,19 @@ object DayDisplay {
         return java.time.temporal.ChronoUnit.DAYS.between(a, b).coerceAtLeast(0).toInt()
     }
 
-    /** 日期下一行：「周一 · 07:42」；没有拍摄时间只写星期（分组键可解析时）。 */
-    fun reviewMeta(photo: PhotoItem, locale: Locale, zone: ZoneId = ZoneId.systemDefault()): String {
+    /** 日期下一行：「周一 · 07:42」；没有拍摄时间只写星期（分组键可解析时）。传入 [relativeAge] 时拼为「3 年前 · 周一 · 07:42」。 */
+    fun reviewMeta(
+        photo: PhotoItem,
+        locale: Locale,
+        zone: ZoneId = ZoneId.systemDefault(),
+        relativeAge: String? = null,
+    ): String {
+        val base = baseReviewMeta(photo, locale, zone)
+        if (base.isEmpty()) return ""
+        return if (relativeAge.isNullOrEmpty()) base else "$relativeAge · $base"
+    }
+
+    private fun baseReviewMeta(photo: PhotoItem, locale: Locale, zone: ZoneId): String {
         val ts = photo.dateTaken?.takeIf { it > 0L }
         if (ts != null) {
             val t = Instant.ofEpochMilli(ts).atZone(zone)
@@ -118,6 +129,34 @@ object DayDisplay {
     /** epochDay → 「9月21日」/「Sep 21」；无日期（Long.MIN_VALUE）返回 null，由界面写「未知日期」。 */
     fun cleanDateOfEpochDay(epochDay: Long, locale: Locale): String? =
         if (epochDay == Long.MIN_VALUE) null else cleanDateOf(LocalDate.ofEpochDay(epochDay), locale)
+
+    /** 带年份日期：「2024年9月21日」/「Sep 21, 2024」（随机一天清理页、日结眉标）。 */
+    fun cleanDateWithYear(date: LocalDate, locale: Locale): String =
+        if (isChinese(locale)) "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+        else "${monthOf(date, locale)} ${date.dayOfMonth}, ${date.year}"
+
+    fun cleanDateWithYearOfEpochDay(epochDay: Long, locale: Locale): String? =
+        if (epochDay == Long.MIN_VALUE) null else cleanDateWithYear(LocalDate.ofEpochDay(epochDay), locale)
+
+    /** 封皮与引导卡大号完整日期：「2024年 9月 21日」/「Sep 21, 2024」。 */
+    fun coverFullDate(date: LocalDate, locale: Locale): String =
+        if (isChinese(locale)) "${date.year}年 ${date.monthValue}月 ${date.dayOfMonth}日"
+        else "${monthOf(date, locale)} ${date.dayOfMonth}, ${date.year}"
+
+    /** 封皮里程表月份段：中文 `"9"`，英文 `"Sep"`。 */
+    fun coverMonthSegment(date: LocalDate, locale: Locale): String =
+        if (isChinese(locale)) date.monthValue.toString() else date.month.getDisplayName(TextStyle.SHORT, locale)
+
+    /** 35mm 胶片片边码日期：`yyyy.MM.dd`。 */
+    fun filmEdgeDate(date: LocalDate): String =
+        String.format(Locale.US, "%04d.%02d.%02d", date.year, date.monthValue, date.dayOfMonth)
+
+    /** 胶片相框左下拍摄时分：`HH:mm`；无拍摄时间返回 null。 */
+    fun photoTimeHHmm(photo: PhotoItem, zone: ZoneId = ZoneId.systemDefault()): String? {
+        val ts = photo.dateTaken?.takeIf { it > 0L } ?: return null
+        val t = Instant.ofEpochMilli(ts).atZone(zone)
+        return String.format(Locale.US, "%02d:%02d", t.hour, t.minute)
+    }
 
     /** 小结眉题：「9月21日 · 周一」/「Sep 21 · Mon」。 */
     fun summaryEyebrow(date: LocalDate, locale: Locale): String = cleanDateOf(date, locale) + " · " + weekdayOf(date, locale)

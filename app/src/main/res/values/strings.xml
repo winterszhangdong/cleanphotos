@@ -341,4 +341,43 @@
     <string name="compress_error_duration">The length doesn\'t match the original, so it was stopped</string>
     <string name="compress_error_small">Already small enough</string>
     <string name="compress_error_failed">Couldn\'t compress this video</string>
+    <!-- Random day -->
+    <string name="cd_random_day">Random day</string>
+    <string name="random_day_tag">RANDOM DAY</string>
+    <plurals name="random_day_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="random_day_videos">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <plurals name="random_day_screenshots">
+        <item quantity="one">%1$d screenshot</item>
+        <item quantity="other">%1$d screenshots</item>
+    </plurals>
+    <plurals name="random_day_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="random_day_meta_videos_screenshots">%1$s · %2$s, %3$s</string>
+    <string name="random_day_meta_single">%1$s · %2$s</string>
+    <string name="random_day_hint_shuffle">Relive the day in order · Swipe left to shuffle</string>
+    <string name="random_day_hint_browse">Relive the day in order · Swipe to browse</string>
+    <plurals name="random_day_invite_subtitle">
+        <item quantity="one">Not sure where to start? Open 1 photo from this day</item>
+        <item quantity="other">Not sure where to start? Open %1$d photos from this day</item>
+    </plurals>
+    <string name="cd_random_day_invite_dismiss">Dismiss random day invite</string>
+    <string name="cd_random_day_invite_open">Random day, open %1$s</string>
+    <string name="random_day_open">Open this day</string>
+    <string name="random_day_another">Another day</string>
+    <string name="random_day_draw_another">Draw another day</string>
+    <plurals name="random_day_remaining_days">
+        <item quantity="one">1 day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="random_day_all_reviewed">All days reviewed</string>
+    <string name="random_day_empty_title">No dated photos yet</string>
+    <string name="random_day_empty_body">Photos with capture dates will appear here.</string>
 </resources>

@@ -20,6 +20,7 @@ import com.winters.cleanphotos.domain.model.PhotoOperationFailureReason
 import com.winters.cleanphotos.domain.model.PlaybackTarget
 import com.winters.cleanphotos.domain.model.PhotoOperationResult
 import com.winters.cleanphotos.domain.model.PhotoSortOrder
+import com.winters.cleanphotos.domain.model.RandomDayContext
 import com.winters.cleanphotos.domain.model.ReviewEffect
 import com.winters.cleanphotos.domain.model.ReviewLedger
 import com.winters.cleanphotos.domain.model.ReviewOutcome
@@ -114,6 +115,8 @@ class ReviewViewModel @Inject constructor(
         val pendingOps: Int = 0,
         /** 只在这次写入失败、并且照片被还回有效页时递增。舞台靠它认出恢复，不靠旧的 currentKey。 */
         val restoreEpoch: Long = 0,
+        /** 「随机一天」单日会话上下文。 */
+        val randomDay: RandomDayContext? = null,
     )
 
     private val core = MutableStateFlow(Core())
@@ -128,6 +131,7 @@ class ReviewViewModel @Inject constructor(
     private val settledAct = HashMap<Long, Boolean>()
     private var alive = true
     private var initialized = false
+    private var randomDaySessionId = -1L
 
     /** 上一次发出的界面状态，只在下面的 combine 里读写（单协程顺序执行）。 */
     private var lastUi: ReviewUiState? = null
@@ -283,6 +287,36 @@ class ReviewViewModel @Inject constructor(
                 core.update { it.copy(loading = false, loadFailed = true, error = UiText.Res(R.string.error_load_photos)) }
             }
         }
+    }
+
+    /**
+     * 以「随机一天」单日正序全量队列初始化（或换天重置）清理会话。
+     * 同一 [sessionId] 旋转屏幕不重复重置；换天时传入新 [sessionId]。
+     */
+    fun initializeRandomDay(sessionId: Long, photos: List<PhotoItem>, context: RandomDayContext) {
+        if (randomDaySessionId == sessionId) return
+        randomDaySessionId = sessionId
+        initialized = true
+        require(photos.isNotEmpty()) { "随机一天队列不能为空：${context.dayKey}" }
+        playbackJob?.cancel()
+        prefetchJob?.cancel()
+        playbackTarget.value = null
+        settledAct.clear()
+        lastUi = null
+        savedStateHandle.remove<Long>(KEY_CURRENT_PHOTO)
+        val start = photos.first()
+        core.value = Core(
+            loading = false,
+            scope = ReviewScope.AllPhotos,
+            ledger = ReviewLedger(
+                orderedPhotos = photos,
+                sortOrder = PhotoSortOrder.OldestFirst,
+                minSummaryPhotos = 1,
+            ),
+            currentKey = ReviewPage.keyOf(start.id),
+            randomDay = context,
+        )
+        viewModelScope.launch { runCatchingNonCancel { markPhotoSeenUseCase(start.id) } }
     }
 
     /** 上滑：AllPhotos 收藏 / Favorites 取消收藏。返回切到的页 key（null 表示会话结束）。 */
@@ -572,6 +606,7 @@ class ReviewViewModel @Inject constructor(
             loadFailed = c.loadFailed,
             isCompleted = !c.loading && ledger != null && c.currentKey == null && c.pendingOps == 0,
             restoreEpoch = c.restoreEpoch,
+            randomDay = c.randomDay,
         )
     }
 

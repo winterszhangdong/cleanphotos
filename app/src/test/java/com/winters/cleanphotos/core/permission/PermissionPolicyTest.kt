@@ -4,7 +4,6 @@ import android.Manifest
 import android.os.Build
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,10 +36,21 @@ class PermissionPolicyTest {
     fun requestPermissionsIncludeVideoFrom13() {
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+            permissionsToRequest(Build.VERSION_CODES.P).toList(),
+        )
+        assertEquals(
+            listOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.ACCESS_MEDIA_LOCATION,
+            ),
             permissionsToRequest(32).toList(),
         )
         assertEquals(
-            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO),
+            listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.ACCESS_MEDIA_LOCATION,
+            ),
             permissionsToRequest(Build.VERSION_CODES.TIRAMISU).toList(),
         )
         assertEquals(
@@ -48,20 +58,17 @@ class PermissionPolicyTest {
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                Manifest.permission.ACCESS_MEDIA_LOCATION,
             ),
             permissionsToRequest(Build.VERSION_CODES.UPSIDE_DOWN_CAKE).toList(),
         )
     }
 
     @Test
-    fun missingVideoOnlyWhenImagesGranted() {
-        val images = Manifest.permission.READ_MEDIA_IMAGES
-        val video = Manifest.permission.READ_MEDIA_VIDEO
-        assertEquals(listOf(video), missingVideoPermissions(33) { it == images }?.toList())
-        assertEquals(listOf(video), missingVideoPermissions(34) { it == images }?.toList())
-        assertNull(missingVideoPermissions(33) { it == images || it == video })
-        assertNull(missingVideoPermissions(33) { false })
-        assertNull(missingVideoPermissions(32) { it == Manifest.permission.READ_EXTERNAL_STORAGE })
+    fun mediaLocationRequiredOnlyFromAndroid10() {
+        assertTrue(isMediaLocationGranted(Build.VERSION_CODES.P) { false })
+        assertFalse(isMediaLocationGranted(Build.VERSION_CODES.Q) { false })
+        assertTrue(isMediaLocationGranted(Build.VERSION_CODES.Q) { it == Manifest.permission.ACCESS_MEDIA_LOCATION })
     }
 
     @Test

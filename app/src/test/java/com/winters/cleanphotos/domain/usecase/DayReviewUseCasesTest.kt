@@ -107,6 +107,19 @@ class DayReviewUseCasesTest {
         assertFalse(should(l, fromPhotoId = 8, toPhotoId = 9))
     }
 
+    @Test fun summary_inserted_for_small_day_when_minSummaryPhotos_is_1() {
+        val singleDay = ReviewLedger(listOf(photo(1, sep21)), sortOrder = PhotoSortOrder.OldestFirst, minSummaryPhotos = 1)
+            .markViewed(1)
+        assertTrue(should(singleDay, fromPhotoId = 1, toPhotoId = null))
+
+        val threePhotos = ReviewLedger((1L..3L).map { photo(it, sep21) }, sortOrder = PhotoSortOrder.OldestFirst, minSummaryPhotos = 1)
+            .recordOutcome(1, ReviewOutcome.Favorited)
+            .markViewed(2)
+            .markViewed(3)
+        assertTrue(should(threePhotos, fromPhotoId = 3, toPhotoId = null))
+        assertFalse(should(threePhotos.copy(minSummaryPhotos = 6), fromPhotoId = 3, toPhotoId = null))
+    }
+
     @Test fun summary_at_most_once_per_day_per_session() {
         val l = ledgerAllTouchedDay21().markSummarized(DayKey.of(sep21))
         assertFalse(should(l, fromPhotoId = 6, toPhotoId = 7))

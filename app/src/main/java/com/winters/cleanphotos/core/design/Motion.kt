@@ -83,6 +83,8 @@ object MotionDurations {
     const val SORT_TOAST_IN = 224
     const val SORT_TOAST_HOLD = 1064
     const val SORT_TOAST_OUT = 224
+    /** 「随机一天」进入清理页时顶栏日期轻露时长（ms）。 */
+    const val RANDOM_DAY_DATE_PEEK = 2000
 }
 
 object MotionEasings {
@@ -254,6 +256,21 @@ object GestureTokens {
     const val ZOOM_REST_MIN = 1f
     const val ZOOM_MAX = 3f
     const val DOUBLE_TAP_SCALE = 2f
+
+    /** 「随机一天」封皮胶片舞台手势与动效参数。 */
+    val CoverTouchSlop = 10.dp
+    val CoverSwipeThreshold = 56.dp
+    const val COVER_SWIPE_FLING_VELOCITY_DP = 500f
+    const val COVER_DIRECTION_RATIO = 0.7f
+    const val COVER_EDGE_RESISTANCE_FRACTION = 0.18f
+    val CoverLeftEdgeGuard = 24.dp
+    const val COVER_STRIP_REST_TILT = -1.6f
+    const val COVER_STRIP_DRAG_TILT = 2.2f
+    const val COVER_STRIP_SHIFT_FRACTION = 0.52f
+    const val COVER_GLOW_SATURATION = 1.25f
+    const val COVER_GLOW_BRIGHTNESS = 0.36f
+    const val COVER_BACKLIGHT_ALPHA = 0.08f
+    const val REVIEW_DATE_PEEK_ALPHA = 0.72f
 
     /** 缩小到 1× 以下继续给阻尼，渐近到 ZOOM_MIN（0.8）；1× 处斜率为 1，不跳。 */
     fun pinchResistance(raw: Float): Float {

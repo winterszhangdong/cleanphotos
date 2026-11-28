@@ -252,8 +252,10 @@ internal fun LazyGridScope.photoDaySections(
      * 格子读 [DateScrubActive.generation]，只在松手时重组并挂回去。
      */
     dateScrub: DateScrubActive? = null,
+    /** 分组前顶部插槽数量（如「全部 · 日期分组」顶部一次性随机一天引导卡占 1 项）。 */
+    headerOffset: Int = 0,
 ) {
-    var itemIndex = 0
+    var itemIndex = headerOffset
     var rowOffset = 0
     sections.forEachIndexed { index, section ->
         val year = section.yearHeader

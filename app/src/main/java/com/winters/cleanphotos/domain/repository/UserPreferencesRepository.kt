@@ -9,4 +9,7 @@ interface UserPreferencesRepository {
     fun observeTotalFreedBytes(): Flow<Long>
     /** [bytes] 必须 > 0。 */
     suspend fun addFreedBytes(bytes: Long)
+    /** 是否看过照片页「随机一天」一次性引导卡。 */
+    fun observeHasSeenRandomDayInvite(): Flow<Boolean>
+    suspend fun setHasSeenRandomDayInvite(seen: Boolean)
 }

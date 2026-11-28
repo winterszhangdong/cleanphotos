@@ -30,7 +30,7 @@ class ShouldInsertDaySummaryUseCase @Inject constructor() {
         if (day == DayKey.UNKNOWN) return false
         if (day in ledger.summarizedDays) return false
         val photos = ledger.photosOfDay(day)
-        if (photos.size < ReviewRules.DAY_SUMMARY_MIN_PHOTOS) return false
+        if (photos.size < ledger.minSummaryPhotos) return false
         return photos.all { ledger.isTouched(it.id) }
     }
 }

@@ -57,6 +57,8 @@ object DarkroomIcons {
     val Motion = motionIcon()
     val SoundOn = icon("sound-on", "M4.5 9.5v5h3.2l3.8 3V6.5l-3.8 3zM14.6 9.2a3.2 3.2 0 010 5.6M17 7a6 6 0 010 10")
     val SoundOff = icon("sound-off", "M4.5 9.5v5h3.2l3.8 3V6.5l-3.8 3zM16 9.2l4.2 5.6M20.2 9.2L16 14.8")
+    /** 随机一天骰子：居中 16×16 圆角正方形（r=3.5、描边 1.6）+ 5 点梅花实心圆（r=1.15）。 */
+    val Dice = diceIcon()
 
     private fun icon(
         name: String,
@@ -110,6 +112,45 @@ object DarkroomIcons {
         add("M6.20 17.80A8.2 8.2 0 0 1 4.45 15.20")
         add("M3.80 12.00A8.2 8.2 0 0 1 4.40 8.93")
         add("M6.20 6.20A8.2 8.2 0 0 1 8.80 4.45")
+        return builder.build()
+    }
+
+    private fun diceIcon(): ImageVector {
+        val stroke = SolidColor(Color.Black)
+        val fill = SolidColor(Color.Black)
+        val builder = ImageVector.Builder(
+            name = "dice",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        )
+        builder.addPath(
+            pathData = PathParser()
+                .parsePathString("M7.5 4h9A3.5 3.5 0 0 1 20 7.5v9a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 16.5v-9A3.5 3.5 0 0 1 7.5 4z")
+                .toNodes(),
+            stroke = stroke,
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+        val r = 1.15f
+        val d = r * 2f
+        val pips = listOf(
+            8.5f to 8.5f,
+            15.5f to 8.5f,
+            12f to 12f,
+            8.5f to 15.5f,
+            15.5f to 15.5f,
+        )
+        for ((cx, cy) in pips) {
+            builder.addPath(
+                pathData = PathParser()
+                    .parsePathString("M${cx - r},${cy}a$r,$r 0 1,0 $d,0a$r,$r 0 1,0 ${-d},0z")
+                    .toNodes(),
+                fill = fill,
+            )
+        }
         return builder.build()
     }
 }

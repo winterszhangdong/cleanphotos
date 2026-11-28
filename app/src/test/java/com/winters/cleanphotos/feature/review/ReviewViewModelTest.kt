@@ -783,6 +783,38 @@ class ReviewViewModelTest {
         assertEquals("p1", stage.currentPage?.key)
         assertFalse(stage.sessionEndedLocally)
     }
+
+    @Test
+    fun `initializeRandomDay 强制正序与1张日结门槛并携带上下文`() = runTest(testDispatcher) {
+        val photos = listOf(
+            TestPhotoData.createTestPhoto(10L, "September 21, 2024").copy(dateTaken = 1_726_876_800_000L),
+            TestPhotoData.createTestPhoto(11L, "September 21, 2024").copy(dateTaken = 1_726_880_400_000L),
+        )
+        photoRepository.setPhotos(photos)
+        val ctx = com.winters.cleanphotos.domain.model.RandomDayContext(
+            dayKey = "September 21, 2024",
+            relativeAge = "2 年前",
+            placeName = "厦门",
+            remainingUnseenDays = 3,
+        )
+        val vm = createViewModel()
+        vm.initializeRandomDay(sessionId = 42L, photos = photos, context = ctx)
+        advanceUntilIdle()
+
+        val initial = vm.uiState.value
+        assertFalse(initial.isLoading)
+        assertEquals(ctx, initial.randomDay)
+        assertEquals("p10", initial.currentKey)
+        assertEquals(listOf(10L, 11L), photoKeys(initial))
+
+        // 两张全部处理完即使少于 6 张也能触发日结
+        val nextKey = vm.onSwipeUp(10L)
+        assertEquals("p11", nextKey)
+        val summaryKey = vm.onSwipeDown(11L)
+        assertEquals(ReviewPage.summaryKeyOf("September 21, 2024"), summaryKey)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.summaries.containsKey("September 21, 2024"))
+    }
 }
 
 /** 计算线程先按住。StateFlow 只交出最后一次 Core，空页那一帧不会建成界面状态。 */

@@ -17,6 +17,9 @@ import com.winters.cleanphotos.domain.model.ScopeLayout
 import com.winters.cleanphotos.domain.repository.PhotoRepository
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoOperationResult
+import com.winters.cleanphotos.domain.model.RandomDayCandidate
+import com.winters.cleanphotos.domain.model.RandomDayInviteBanner
+import com.winters.cleanphotos.domain.rules.RandomDayRules
 import com.winters.cleanphotos.domain.usecase.BatchFavoritePhotosUseCase
 import com.winters.cleanphotos.domain.usecase.BatchMovePhotosToTrashUseCase
 import com.winters.cleanphotos.domain.usecase.BuildPhotoSectionsUseCase
@@ -24,16 +27,22 @@ import com.winters.cleanphotos.domain.usecase.UndoBatchActionUseCase
 import com.winters.cleanphotos.domain.usecase.FilterPhotosUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveAllPhotosUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveAllSeenStatsUseCase
+import com.winters.cleanphotos.domain.usecase.ObserveRandomDayInviteSeenUseCase
 import com.winters.cleanphotos.domain.usecase.ObserveSeenIdsUseCase
+import com.winters.cleanphotos.domain.usecase.ResolveDayPlaceUseCase
+import com.winters.cleanphotos.domain.usecase.SetRandomDayInviteSeenUseCase
 import com.winters.cleanphotos.domain.usecase.SortPhotosUseCase
 import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import javax.inject.Inject
@@ -55,6 +64,9 @@ class AllPhotosViewModel @Inject constructor(
     private val batchFavoritePhotosUseCase: BatchFavoritePhotosUseCase,
     private val batchMovePhotosToTrashUseCase: BatchMovePhotosToTrashUseCase,
     private val undoBatchActionUseCase: UndoBatchActionUseCase,
+    private val observeRandomDayInviteSeenUseCase: ObserveRandomDayInviteSeenUseCase,
+    private val setRandomDayInviteSeenUseCase: SetRandomDayInviteSeenUseCase,
+    private val resolveDayPlaceUseCase: ResolveDayPlaceUseCase,
     private val uptimeClock: UptimeClock,
     @DefaultDispatcher private val computeDispatcher: CoroutineDispatcher,
 ) : AndroidViewModel(application) {
@@ -82,14 +94,23 @@ class AllPhotosViewModel @Inject constructor(
     private val _viewMode = MutableStateFlow(AllPhotosViewMode.DateGrouped)
 
     private val initialPermission = PermissionChecker.hasPhotoPermission(application)
-    private val enteredWithPhotoPermission = initialPermission
+    private var lastMediaLocationGranted = PermissionChecker.hasMediaLocationPermission(application)
     private val _uiState = MutableStateFlow(
         AllPhotosUiState(hasPermission = initialPermission, isLoading = initialPermission),
     )
     val uiState: StateFlow<AllPhotosUiState> = _uiState.asStateFlow()
 
+    private val _randomDayInvite = MutableStateFlow<RandomDayInviteBanner?>(null)
+    val randomDayInvite: StateFlow<RandomDayInviteBanner?> = _randomDayInvite.asStateFlow()
+
+    private var lockedInviteDayKey: String? = null
+    private var lockedInviteDayPhotos: List<PhotoItem> = emptyList()
+    private var invitePlaceDayKey: String? = null
+    private var invitePlaceJob: Job? = null
+
     init {
         observePhotos()
+        observeRandomDayInvite()
         if (initialPermission) refreshPhotos()
     }
 
@@ -175,23 +196,24 @@ class AllPhotosViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 冷启动进入本页时已经有照片权限，才补一次视频权限。
-     * 同一次进程里后来才授权照片的，不接着再弹（首次弹窗已经带了视频权限）。
-     */
-    fun consumeMissingVideoPermissionRequest(): Array<String>? {
-        if (!enteredWithPhotoPermission) return null
-        return PermissionChecker.consumeMissingVideoPermissionRequest(getApplication())
+    /** 从系统设置开启媒体定位权限后，重试首页随机一天引导卡地名解析。 */
+    fun onMediaLocationPermissionGranted() {
+        lastMediaLocationGranted = true
+        val banner = _randomDayInvite.value ?: return
+        if (banner.place != null || lockedInviteDayPhotos.isEmpty()) return
+        invitePlaceDayKey = null
+        launchInvitePlaceLookup(banner.candidate.dayKey, lockedInviteDayPhotos)
     }
 
-    /** 补授权视频后重新读图库，否则这次进程里视频不会出现。 */
-    fun onVideoPermissionGranted() {
-        if (_uiState.value.hasPermission) refreshPhotos()
-    }
-
-    /** 从系统设置回来时重新检查（拒绝且不再询问 → 去系统设置开启）。 */
+    /** 从系统设置回来时重新检查（拒绝且不再询问 → 去系统设置开启，或从设置补开了媒体定位）。 */
     fun recheckPermission() {
         onPermissionResult(PermissionChecker.hasPhotoPermission(getApplication()))
+        val locationGranted = PermissionChecker.hasMediaLocationPermission(getApplication())
+        if (!lastMediaLocationGranted && locationGranted) {
+            onMediaLocationPermissionGranted()
+        } else {
+            lastMediaLocationGranted = locationGranted
+        }
     }
 
     private fun buildScope(
@@ -417,6 +439,114 @@ class AllPhotosViewModel @Inject constructor(
         )
     }
 
+    private fun observeRandomDayInvite() {
+        val gateFlow = _uiState
+            .map { !it.hasPermission || it.isLoading }
+            .distinctUntilChanged()
+        viewModelScope.launch {
+            combine(
+                observeAllPhotosUseCase(),
+                observeSeenIdsUseCase(),
+                observeRandomDayInviteSeenUseCase(),
+                gateFlow,
+            ) { allPhotos, seenIds, seenInvite, blocked ->
+                if (seenInvite || blocked) {
+                    InviteSnapshot(blocked = true, totalCount = 0, photosById = emptyMap(), candidates = emptyList())
+                } else {
+                    val candidates = RandomDayRules.buildCandidates(allPhotos, seenIds)
+                    InviteSnapshot(
+                        blocked = false,
+                        totalCount = allPhotos.size,
+                        photosById = allPhotos.associateBy { it.id },
+                        candidates = candidates,
+                    )
+                }
+            }
+                .flowOn(computeDispatcher)
+                .collect { snap ->
+                    if (snap.blocked || !RandomDayRules.shouldShowInvite(false, snap.candidates.size, snap.totalCount)) {
+                        invitePlaceJob?.cancel()
+                        invitePlaceJob = null
+                        invitePlaceDayKey = null
+                        lockedInviteDayKey = null
+                        lockedInviteDayPhotos = emptyList()
+                        _randomDayInvite.value = null
+                        return@collect
+                    }
+
+                    val candidate = lockedInviteDayKey?.let { key -> snap.candidates.firstOrNull { it.dayKey == key } }
+                        ?: RandomDayRules.pickNext(
+                            candidates = snap.candidates,
+                            excluding = emptySet(),
+                            lastDayKey = null,
+                            today = LocalDate.now(),
+                        )
+                    if (candidate == null) {
+                        invitePlaceJob?.cancel()
+                        invitePlaceJob = null
+                        invitePlaceDayKey = null
+                        lockedInviteDayKey = null
+                        lockedInviteDayPhotos = emptyList()
+                        _randomDayInvite.value = null
+                        return@collect
+                    }
+
+                    lockedInviteDayKey = candidate.dayKey
+                    val dayPhotos = candidate.orderedPhotoIds.mapNotNull { snap.photosById[it] }
+                    lockedInviteDayPhotos = dayPhotos
+                    val coverItems = candidate.coverPhotoIds.map { snap.photosById[it] }
+                    val existing = _randomDayInvite.value?.takeIf { it.candidate.dayKey == candidate.dayKey }
+                    val preservedPlace = existing?.place
+                    _randomDayInvite.value = RandomDayInviteBanner(
+                        candidate = candidate,
+                        coverItems = coverItems,
+                        place = preservedPlace,
+                    )
+
+                    if (preservedPlace == null && (invitePlaceDayKey != candidate.dayKey || invitePlaceJob?.isActive != true)) {
+                        launchInvitePlaceLookup(candidate.dayKey, dayPhotos)
+                    }
+                }
+        }
+    }
+
+    private fun launchInvitePlaceLookup(targetDayKey: String, dayPhotos: List<PhotoItem>) {
+        invitePlaceJob?.cancel()
+        invitePlaceDayKey = targetDayKey
+        invitePlaceJob = viewModelScope.launch {
+            val place = try {
+                resolveDayPlaceUseCase(dayPhotos)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            val latest = _randomDayInvite.value ?: return@launch
+            if (latest.candidate.dayKey == targetDayKey) {
+                _randomDayInvite.value = latest.copy(place = place)
+            }
+        }
+    }
+
+    /** 永久关闭「全部 · 日期分组」顶部随机一天引导卡（点 ×、点卡片或点顶栏骰子）。 */
+    fun onDismissRandomDayInvite() {
+        invitePlaceJob?.cancel()
+        invitePlaceJob = null
+        invitePlaceDayKey = null
+        lockedInviteDayKey = null
+        lockedInviteDayPhotos = emptyList()
+        _randomDayInvite.value = null
+        viewModelScope.launch {
+            try {
+                setRandomDayInviteSeenUseCase()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "保存随机一天引导已读状态失败", e)
+            }
+        }
+    }
+
     private fun refreshPhotos() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, hasPermission = true, errorMessage = null)
@@ -460,4 +590,11 @@ private data class Listed(
     val state: AllPhotosUiState,
     val selectable: List<PhotoItem>,
     val selectableById: Map<Long, PhotoItem>,
+)
+
+private data class InviteSnapshot(
+    val blocked: Boolean,
+    val totalCount: Int,
+    val photosById: Map<Long, PhotoItem>,
+    val candidates: List<RandomDayCandidate>,
 )

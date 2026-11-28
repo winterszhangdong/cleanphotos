@@ -51,4 +51,15 @@ class UserPreferencesDataSource @Inject constructor(
             prefs[totalFreedBytesKey] = Math.addExact(prefs[totalFreedBytesKey] ?: 0L, bytes)
         }
     }
+
+    private val hasSeenRandomDayInviteKey = booleanPreferencesKey(DataStoreKeys.HAS_SEEN_RANDOM_DAY_INVITE)
+
+    fun observeHasSeenRandomDayInvite(): Flow<Boolean> =
+        dataStore.data.map { it[hasSeenRandomDayInviteKey] ?: false }
+
+    suspend fun setHasSeenRandomDayInvite(seen: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[hasSeenRandomDayInviteKey] = seen
+        }
+    }
 }

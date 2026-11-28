@@ -25,6 +25,7 @@ Swipe up to favorite, swipe down to trash, one photo at a time. CleanPhotos is a
 ## Features
 
 - Photos grouped by day, with unseen markers, sorting (newest / oldest first) and an "unseen only" filter
+- **Random day** (35mm film-strip cover, offline city/county lookup, chronological single-day review, and one-time invite card)
 - Full-screen review: swipe left/right to browse (across days), swipe up to favorite, swipe down to move to the in-app trash
 - Undo after every action
 - A day summary page between days once a day of 6+ photos has been fully reviewed
@@ -41,7 +42,7 @@ Requires Android 8.0 or later. Download the latest APK from [GitHub Releases](ht
 
 ## Permissions and privacy
 
-The app only asks to read photos and videos (`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` on Android 13+, plus `READ_MEDIA_VISUAL_USER_SELECTED` for partial access on Android 14+, and `READ_EXTERNAL_STORAGE` on Android 12L and below). On Android 8–10 it also asks for `WRITE_EXTERNAL_STORAGE` when you first empty the trash, because those versions need it to delete photos; Android 11+ uses the system delete confirmation instead. The manifest declares no `INTERNET` permission and the app contains no analytics. Favorites, trash and seen state are stored on the device in DataStore; photo files stay in the system gallery until you empty the trash. See [PRIVACY.md](PRIVACY.md).
+The app only asks to read photos and videos (`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` on Android 13+, plus `READ_MEDIA_VISUAL_USER_SELECTED` for partial access on Android 14+, and `READ_EXTERNAL_STORAGE` on Android 12L and below). On Android 10+ it optionally requests `ACCESS_MEDIA_LOCATION` strictly to look up offline city/county names in the bundled index (`places_v1.bin`) for "Random day" (denying it omits place names without blocking anything). On Android 8–10 it also asks for `WRITE_EXTERNAL_STORAGE` when you first empty the trash, because those versions need it to delete photos; Android 11+ uses the system delete confirmation instead. The manifest declares no `INTERNET` permission and the app contains no analytics. Favorites, trash and seen state are stored on the device in DataStore; photo files stay in the system gallery until you empty the trash. See [PRIVACY.md](PRIVACY.md).
 
 ## Build from source
 

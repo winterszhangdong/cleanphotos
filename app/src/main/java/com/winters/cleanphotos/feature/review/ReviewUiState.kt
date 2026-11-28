@@ -5,6 +5,7 @@ import com.winters.cleanphotos.domain.model.DaySummary
 import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PlaybackTarget
+import com.winters.cleanphotos.domain.model.RandomDayContext
 import com.winters.cleanphotos.domain.model.ReviewPage
 import com.winters.cleanphotos.domain.model.ReviewScope
 import com.winters.cleanphotos.domain.model.SessionDayProgress
@@ -53,4 +54,6 @@ data class ReviewUiState(
     /** 这次进入清理页的静音。默认静音，不写入 DataStore。 */
     val playbackMuted: Boolean = true,
     val compress: ReviewCompressUi = ReviewCompressUi(),
+    /** 「随机一天」单日清理上下文；普通清理会话为 null。 */
+    val randomDay: RandomDayContext? = null,
 )

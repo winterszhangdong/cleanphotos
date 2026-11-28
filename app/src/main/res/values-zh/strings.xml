@@ -306,4 +306,37 @@
     <string name="compress_error_duration">压完时长和原来对不上，已停止</string>
     <string name="compress_error_small">已经够小</string>
     <string name="compress_error_failed">没压成</string>
+    <!-- 随机一天 -->
+    <string name="cd_random_day">随机一天</string>
+    <string name="random_day_tag">随机一天</string>
+    <plurals name="random_day_items">
+        <item quantity="other">%1$d 张</item>
+    </plurals>
+    <plurals name="random_day_videos">
+        <item quantity="other">%1$d 段视频</item>
+    </plurals>
+    <plurals name="random_day_screenshots">
+        <item quantity="other">%1$d 张截图</item>
+    </plurals>
+    <plurals name="random_day_photos">
+        <item quantity="other">%1$d 张照片</item>
+    </plurals>
+    <string name="random_day_meta_videos_screenshots">%1$s · 含 %2$s、%3$s</string>
+    <string name="random_day_meta_single">%1$s · 含 %2$s</string>
+    <string name="random_day_hint_shuffle">从早到晚重走这一天 · 左滑换一天</string>
+    <string name="random_day_hint_browse">从早到晚重走这一天 · 左右滑切换</string>
+    <plurals name="random_day_invite_subtitle">
+        <item quantity="other">不知道从哪开始？翻开这一天的 %1$d 张照片</item>
+    </plurals>
+    <string name="cd_random_day_invite_dismiss">关闭随机一天推荐</string>
+    <string name="cd_random_day_invite_open">随机一天，翻开 %1$s</string>
+    <string name="random_day_open">翻开这一天</string>
+    <string name="random_day_another">换一天</string>
+    <string name="random_day_draw_another">再抽一天</string>
+    <plurals name="random_day_remaining_days">
+        <item quantity="other">还有 %1$d 天未整理</item>
+    </plurals>
+    <string name="random_day_all_reviewed">已全部整理过</string>
+    <string name="random_day_empty_title">没有可抽取的日子</string>
+    <string name="random_day_empty_body">相册里还没有带拍摄日期的照片。</string>
 </resources>

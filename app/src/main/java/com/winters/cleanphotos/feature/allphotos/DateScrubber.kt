@@ -156,7 +156,11 @@ internal fun scrubFractionForScroll(index: Int, offsetPx: Int, itemHeightPx: Int
  * 每个日期站在网格里的项下标，和 [scrubStops] 同一顺序。
  * 拖动时按天下标直接查，不再从第一天扫到目标天。
  */
-internal fun scrubItemIndices(sections: List<PhotoDaySection>, immersive: Boolean): IntArray {
+internal fun scrubItemIndices(
+    sections: List<PhotoDaySection>,
+    immersive: Boolean,
+    headerOffset: Int = 0,
+): IntArray {
     var count = 0
     for (section in sections) {
         if (section.header == SectionHeader.None) continue
@@ -164,7 +168,7 @@ internal fun scrubItemIndices(sections: List<PhotoDaySection>, immersive: Boolea
         count++
     }
     val indices = IntArray(count)
-    var cursor = 0
+    var cursor = headerOffset
     var stop = 0
     for (section in sections) {
         if (!immersive) {
@@ -182,8 +186,13 @@ internal fun scrubItemIndices(sections: List<PhotoDaySection>, immersive: Boolea
 }
 
 /** 和 [photoDaySections] 同一套项顺序。找不到时返回 0。 */
-internal fun indexOfAnchor(sections: List<PhotoDaySection>, immersive: Boolean, anchorKey: Any): Int {
-    var cursor = 0
+internal fun indexOfAnchor(
+    sections: List<PhotoDaySection>,
+    immersive: Boolean,
+    anchorKey: Any,
+    headerOffset: Int = 0,
+): Int {
+    var cursor = headerOffset
     for (section in sections) {
         if (!immersive) {
             if (section.yearHeader != null) {
@@ -219,9 +228,10 @@ internal fun DateScrubber(
     collapseOffsetPx: () -> Float,
     scrubActive: DateScrubActive,
     modifier: Modifier = Modifier,
+    headerOffset: Int = 0,
 ) {
     val stops = remember(sections, immersive) { scrubStops(sections, immersive) }
-    val itemIndices = remember(sections, immersive) { scrubItemIndices(sections, immersive) }
+    val itemIndices = remember(sections, immersive, headerOffset) { scrubItemIndices(sections, immersive, headerOffset) }
     val locale = currentLocale()
     val unknown = stringResource(R.string.date_unknown)
     val description = stringResource(R.string.cd_date_scrubber)
