@@ -137,7 +137,7 @@ const L = {
       ['i-lang', '中文 / English', '默认跟随系统语言，也可以在 App 里随时切换；日期、数字和文件大小按语言格式化。'],
     ],
     privK: '隐私', privH: '照片只留在你的手机里',
-    privWords: [['纯本地', '整理都在手机上完成'], ['不联网', '没有申请联网权限'], ['无广告', '也没有统计和崩溃上报'], ['无账号', '装上就能用'], ['开源', '代码全部公开，Apache 2.0']],
+    privWords: [['纯本地', '整理都在手机上完成'], ['不联网', '没有申请联网权限'], ['无广告', '也没有统计和崩溃上报'], ['无账号', '装上就能用'], ['开源', '代码全部公开，GPLv3']],
     privMore: '照片不会被复制或上传，收藏和垃圾桶记录只存在本机。', privLink: '阅读隐私政策',
     dlK: '下载', dlH: '装上它，<br>今晚就理一理',
     apkName: '理照 · Android', ver: v => `<b>v${v.version}</b> · ${day(v.date)} 发布 · ${mb(v.size)}`, dlBtn: '下载 APK', gh: '也可以从 <a href="%s">GitHub Releases</a> 下载',
@@ -154,7 +154,7 @@ const L = {
     ],
     finalH: '把光，留给<em>值得</em>的照片', 
     foot: ['更新日志', '隐私政策', 'GitHub', '问题反馈'],
-    credit: `理照 CleanPhotos 是开源软件，以 Apache License 2.0 发布。网站上的示例照片来自 Unsplash（<a href="/photos/CREDITS.md">致谢</a>），截图为 App 实拍；字体 Schibsted Grotesk、IBM Plex Mono 以 SIL Open Font License 授权。`,
+    credit: `理照 CleanPhotos 是开源软件，以 GNU General Public License v3.0（GPLv3）发布。网站上的示例照片来自 Unsplash（<a href="/photos/CREDITS.md">致谢</a>），截图为 App 实拍；字体 Schibsted Grotesk、IBM Plex Mono 以 SIL Open Font License 授权。`,
     clTitle: '更新日志', clDesc: '理照每个版本的新增、改动和修复。', clLead: '每个版本新增、改动和修复了什么。完整的提交记录见 <a href="%s">GitHub</a>。', clLatest: '最新', clDl: '下载这一版', clHead: { Added: '新增', Changed: '改动', Fixed: '修复', Removed: '移除', Security: '安全', Deprecated: '弃用' },
     pvTitle: '隐私政策', pvDesc: '理照不联网、不收集任何数据。这里说明 App 申请的权限和保存在本机的数据。', pvSite: '关于本网站', pvSiteP: '本网站托管在 Cloudflare 上，不使用 Cookie 追踪、统计脚本或第三方字体；只有你手动切换语言时，会在浏览器里存一个记住语言的 Cookie。Cloudflare 作为托管方可能按其政策记录访问日志。',
     nfTitle: '找不到这一页', nfP: '这张底片好像没冲出来。', nfBack: '回到首页',
@@ -194,7 +194,7 @@ const L = {
       ['i-lang', 'English / 中文', 'Follows your system language, or switch inside the app. Dates, numbers and file sizes are formatted to match.'],
     ],
     privK: 'Privacy', privH: 'Your photos stay on your phone',
-    privWords: [['Local only', 'Everything happens on your phone'], ['Offline', 'No network permission'], ['No ads', 'And no analytics or crash reporting'], ['No account', 'Install and go'], ['Open source', 'All code public, Apache 2.0']],
+    privWords: [['Local only', 'Everything happens on your phone'], ['Offline', 'No network permission'], ['No ads', 'And no analytics or crash reporting'], ['No account', 'Install and go'], ['Open source', 'All code public, GPL-3.0']],
     privMore: 'Photos are never copied or uploaded; favorites and trash records live only on your device.', privLink: 'Read the privacy policy',
     dlK: 'Download', dlH: 'Install it.<br>Sort tonight.',
     apkName: 'CleanPhotos · Android', ver: v => `<b>v${v.version}</b> · released ${day(v.date)} · ${mb(v.size)}`, dlBtn: 'Download APK', gh: 'Also on <a href="%s">GitHub Releases</a>',
@@ -211,7 +211,7 @@ const L = {
     ],
     finalH: 'Keep the light for the photos that <em>matter</em>',
     foot: ['Changelog', 'Privacy', 'GitHub', 'Report an issue'],
-    credit: `CleanPhotos is open-source software released under the Apache License 2.0. Sample photos on this site are from Unsplash (<a href="/photos/CREDITS.md">credits</a>); screenshots are from the app. Fonts: Schibsted Grotesk and IBM Plex Mono, under the SIL Open Font License.`,
+    credit: `CleanPhotos is open-source software released under the GNU General Public License v3.0 (GPL-3.0). Sample photos on this site are from Unsplash (<a href="/photos/CREDITS.md">credits</a>); screenshots are from the app. Fonts: Schibsted Grotesk and IBM Plex Mono, under the SIL Open Font License.`,
     clTitle: 'Changelog', clDesc: 'What was added, changed and fixed in each CleanPhotos release.', clLead: 'What was added, changed and fixed in each release. Full history on <a href="%s">GitHub</a>.', clLatest: 'Latest', clDl: 'Download this version', clHead: {},
     pvTitle: 'Privacy policy', pvDesc: 'CleanPhotos works offline and collects no data. The permissions it asks for and what it stores on your device.', pvSite: 'About this website', pvSiteP: 'This website is hosted on Cloudflare and uses no tracking cookies, analytics scripts or third-party fonts. If you switch languages manually, your browser stores one cookie to remember the choice. As the host, Cloudflare may keep access logs under its own policy.',
     nfTitle: 'Page not found', nfP: 'This negative didn’t develop.', nfBack: 'Back to home',
@@ -324,7 +324,7 @@ function homePage(lang) {
       </div>
     </article>`).join('');
   const faqHtml = t.faq.map(([q, as], i) => `<details class="reveal"${i === 0 ? ' open' : ''}><summary>${q}</summary><div class="a">${as.map(a => `<p>${a.replace('%c', base + '/changelog/').replace('%p', base + '/privacy/')}</p>`).join('')}</div></details>`).join('\n      ');
-  const ld = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: t.name, alternateName: lang === 'zh' ? 'CleanPhotos' : '理照', operatingSystem: 'Android 8.0+', applicationCategory: 'UtilitiesApplication', description: t.desc, url: ORIGIN + base + '/', downloadUrl: `${ORIGIN}/download/latest`, softwareVersion: v.version, fileSize: mb(v.size), license: 'https://www.apache.org/licenses/LICENSE-2.0', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, image: `${ORIGIN}/img/icon-512.png`, codeRepository: REPO };
+  const ld = { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: t.name, alternateName: lang === 'zh' ? 'CleanPhotos' : '理照', operatingSystem: 'Android 8.0+', applicationCategory: 'UtilitiesApplication', description: t.desc, url: ORIGIN + base + '/', downloadUrl: `${ORIGIN}/download/latest`, softwareVersion: v.version, fileSize: mb(v.size), license: 'https://www.gnu.org/licenses/gpl-3.0.html', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, image: `${ORIGIN}/img/icon-512.png`, codeRepository: REPO };
   const body = `
 <section class="hero" aria-labelledby="h1">
   <div class="light" aria-hidden="true"></div>

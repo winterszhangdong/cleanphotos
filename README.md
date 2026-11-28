@@ -87,7 +87,7 @@ Check it with `apksigner verify --print-certs cleanphotos.apk`.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). Third-party fonts, images and dependencies are listed in [NOTICE](NOTICE).
+GNU General Public License v3.0 (GPL-3.0), see [LICENSE](LICENSE). Third-party fonts, images and dependencies are listed in [NOTICE](NOTICE). Official app store builds are distributed by the copyright holder (Winters Zhang) under the respective store terms.
 
 ## Community
 

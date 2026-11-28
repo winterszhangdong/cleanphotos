@@ -80,7 +80,7 @@ make help                    # 列出全部命令
 
 ## 许可证
 
-Apache License 2.0，见 [LICENSE](LICENSE)。第三方字体、照片和依赖见 [NOTICE](NOTICE)。
+GNU General Public License v3.0（GPLv3），见 [LICENSE](LICENSE)。第三方字体、照片和依赖见 [NOTICE](NOTICE)。版权归项目作者 Winters Zhang 所有，官方应用商店发行版由版权方按对应商店条款发布。
 
 ## 社区
 

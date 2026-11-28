@@ -18,6 +18,6 @@
 - [ ] 没有使用 AI
 - [ ] 使用了 AI。工具和用在哪一步：
 
-我看懂了这些改动，并在设备上跑过。这些改动可以按 Apache License 2.0 提交。没有把模型写成 `Co-authored-by`。
+我看懂了这些改动，并在设备上跑过。我同意按 CONTRIBUTING.md 中的许可证与贡献授权条款（GPLv3 及官方商店发行授权）提交这些改动。没有把模型写成 `Co-authored-by`。
 
 规则见 CONTRIBUTING.md。
