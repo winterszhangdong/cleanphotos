@@ -197,11 +197,13 @@ final class ThumbnailPipeline {
         asset: PHAsset,
         side: CGFloat,
         style: ThumbnailStyle,
+        placeholderSide: CGFloat? = nil,
         completion: @escaping @MainActor (_ image: UIImage, _ degraded: Bool) -> Void
     ) -> ThumbnailToken {
         let px = ThumbnailCacheKey.pixelSide(points: side, scale: displayScale)
         let size = CGSize(width: px, height: px)
-        let key = ThumbnailCacheKey.make(assetId: asset.localIdentifier, pixelSide: px, style: style)
+        let id = asset.localIdentifier
+        let key = ThumbnailCacheKey.make(assetId: id, pixelSide: px, style: style)
         let token = ThumbnailToken()
         let scale = displayScale
         let mgr = imageManager
@@ -209,6 +211,36 @@ final class ThumbnailPipeline {
         let cache = self.cache
         let pkQueue = photoKitQueue
         let decQueue = decodeQueue
+        let sourceSides = ThumbnailCacheKey.normalFallbackSides(
+            pixelSide: px,
+            placeholderPixelSide: placeholderSide.map { ThumbnailCacheKey.pixelSide(points: $0, scale: scale) },
+            style: style
+        )
+
+        let prepareAndDeliver: @Sendable (UIImage, Bool) -> Void = { image, degraded in
+            let decodeOp = BlockOperation {
+                guard !token.isCancelled, !(degraded && token.hasDeliveredFinal) else { return }
+                let prepared = Self.prepare(image, targetPixelSide: px, style: style, displayScale: scale)
+                guard !token.isCancelled else { return }
+                if !degraded {
+                    token.markFinalDelivered()
+                    let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height }
+                        ?? Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4)
+                    cache.value.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
+                } else if token.hasDeliveredFinal {
+                    return
+                }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard !token.isCancelled else { return }
+                        completion(prepared, degraded)
+                    }
+                }
+            }
+            decodeOp.queuePriority = .high
+            token.attachOperation(decodeOp)
+            decQueue.addOperation(decodeOp)
+        }
 
         let fetchOp = BlockOperation {
             guard !token.isCancelled else { return }
@@ -223,6 +255,17 @@ final class ThumbnailPipeline {
                 return
             }
 
+            var hasPlaceholder = false
+            for sourceSide in sourceSides {
+                let sourceKey = ThumbnailCacheKey.make(assetId: id, pixelSide: sourceSide, style: .normal)
+                guard let source = cache.value.object(forKey: sourceKey as NSString) else { continue }
+                hasPlaceholder = sourceSide < px
+                prepareAndDeliver(source, hasPlaceholder)
+                if !hasPlaceholder { return }
+                break
+            }
+            // 已有首页小图时，跳过 PhotoKit 低清回调，避免先清楚再变糊。
+            let showingCachedPlaceholder = hasPlaceholder
             let reqID = mgr.requestImage(
                 for: asset,
                 targetSize: size,
@@ -232,39 +275,12 @@ final class ThumbnailPipeline {
                 guard !token.isCancelled, let image else { return }
                 if let phCancelled = info?[PHImageCancelledKey] as? Bool, phCancelled { return }
                 let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if degraded && token.hasDeliveredFinal { return }
+                if degraded && (showingCachedPlaceholder || token.hasDeliveredFinal) { return }
                 if ScrollProbe.enabled {
                     ScrollProbe.thumb(main: Thread.isMainThread, degraded: degraded)
                 }
 
-                let decodeOp = BlockOperation {
-                    guard !token.isCancelled else { return }
-                    if degraded && token.hasDeliveredFinal { return }
-                    let prepared = Self.prepare(
-                        image,
-                        targetPixelSide: px,
-                        style: style,
-                        displayScale: scale
-                    )
-                    guard !token.isCancelled else { return }
-                    if !degraded {
-                        token.markFinalDelivered()
-                        let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height }
-                            ?? Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4)
-                        cache.value.setObject(prepared, forKey: key as NSString, cost: max(1, cost))
-                    } else if token.hasDeliveredFinal {
-                        return
-                    }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard !token.isCancelled else { return }
-                            completion(prepared, degraded)
-                        }
-                    }
-                }
-                decodeOp.queuePriority = .high
-                token.attachOperation(decodeOp)
-                decQueue.addOperation(decodeOp)
+                prepareAndDeliver(image, degraded)
             }
             token.attachRequest(reqID, manager: mgr, cancelQueue: pkQueue)
         }
@@ -487,6 +503,10 @@ final class ThumbnailPrefetchWindow {
         var added: [PHAsset] = []
         added.reserveCapacity(assets.count)
         for asset in assets where tracked[asset.localIdentifier] == nil {
+            if style == .trashed,
+               pipeline.cached(id: asset.localIdentifier, side: side, style: .normal) != nil {
+                continue // 同尺寸原色图可以直接生成退影图。
+            }
             let tok = pipeline.prefetch(asset: asset, side: side, style: style)
             tracked[asset.localIdentifier] = (asset, tok)
             added.append(asset)

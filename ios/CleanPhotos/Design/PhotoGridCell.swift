@@ -5,6 +5,7 @@ struct PhotoGridCellConfig {
     let item: PhotoItem
     let side: CGFloat
     let style: ThumbnailStyle
+    var placeholderSide: CGFloat? = nil
     var bottomLeftText: String? = nil
     var bottomRightText: String? = nil
     var showUnseen: Bool = false
@@ -307,7 +308,12 @@ final class PhotoGridCell: UICollectionViewCell {
 
         let targetId = config.item.id
         let targetStyle = config.style
-        token = pipeline.request(asset: config.item.asset, side: config.side, style: config.style) { [weak self] img, degraded in
+        token = pipeline.request(
+            asset: config.item.asset,
+            side: config.side,
+            style: config.style,
+            placeholderSide: config.placeholderSide
+        ) { [weak self] img, degraded in
             guard let self,
                   self.representedAssetId == targetId,
                   self.currentStyle == targetStyle else { return }

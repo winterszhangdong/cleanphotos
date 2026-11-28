@@ -287,6 +287,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 item: item,
                 side: side,
                 style: isSel ? .normal : .trashed,
+                placeholderSide: tileSide(width: collectionView?.bounds.width ?? 0, columns: DarkroomDimens.gridColumns),
                 bottomLeftText: rawText,
                 bottomRightText: rightText,
                 showUnseen: false,
@@ -301,9 +302,9 @@ struct TrashGridCollectionView: UIViewRepresentable {
             )
         }
 
-        private func tileSide(width: CGFloat) -> CGFloat {
+        private func tileSide(width: CGFloat, columns: Int = 3) -> CGFloat {
             let effective = width > 1 ? width : UIScreen.main.bounds.width
-            return (effective - DarkroomDimens.gridGap * 2) / 3
+            return (effective - DarkroomDimens.gridGap * CGFloat(columns - 1)) / CGFloat(columns)
         }
 
         // MARK: - UICollectionViewDelegate

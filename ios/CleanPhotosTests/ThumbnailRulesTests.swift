@@ -36,6 +36,13 @@ final class ThumbnailRulesTests: XCTestCase {
         XCTAssertTrue(d3.stop.isEmpty)
     }
 
+    func testTrashPrefersSameSizeColorCacheBeforeSmallerPhotosCache() {
+        XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: 300, style: .trashed), [400, 300])
+        XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: 300, style: .normal), [300])
+        XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: 400, style: .trashed), [400])
+        XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: nil, style: .normal), [])
+    }
+
     func testDecodedGeometryPreservesNormalAspectsAndClampsLongScreenshots() {
         let landscape = ThumbnailSizeRule.decodedGeometry(sourceWidth: 4032, sourceHeight: 3024, targetPixelSide: 317)
         XCTAssertEqual(landscape.width, 423)

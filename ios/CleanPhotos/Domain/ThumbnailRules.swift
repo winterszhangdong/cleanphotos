@@ -15,6 +15,15 @@ enum ThumbnailCacheKey {
     static func make(assetId: String, pixelSide: Int, style: ThumbnailStyle) -> String {
         "\(assetId)|\(pixelSide)|\(style.rawValue)"
     }
+
+    static func normalFallbackSides(pixelSide: Int, placeholderPixelSide: Int?, style: ThumbnailStyle) -> [Int] {
+        // 同尺寸的原色图只需退影；首页的小图可以先填格，但不能当作这个尺寸的最终图。
+        var sides = style == .trashed ? [pixelSide] : []
+        if let placeholderPixelSide, placeholderPixelSide != pixelSide {
+            sides.append(placeholderPixelSide)
+        }
+        return sides
+    }
 }
 
 /// 滑动预取窗口的增量差集：只对新增资产开缓存，只对移出窗口资产停缓存。

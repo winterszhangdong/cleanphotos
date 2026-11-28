@@ -1,15 +1,20 @@
 package com.winters.cleanphotos.feature.trash
 
-import com.winters.cleanphotos.core.locale.currentLocale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.stringResource
-import com.winters.cleanphotos.R
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.core.graphics.drawable.toDrawable
+import coil.imageLoader
+import coil.memory.MemoryCache
+import coil.request.ImageRequest
+import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.ApiTier
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomText
@@ -17,8 +22,11 @@ import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.PhotoTile
 import com.winters.cleanphotos.core.design.SelectionCheck
 import com.winters.cleanphotos.core.design.animateSelectPick
-import com.winters.cleanphotos.core.design.selectedShrink
+import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.saturateBrightness
+import com.winters.cleanphotos.core.design.selectedShrink
+import com.winters.cleanphotos.core.image.GridThumb
+import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.core.util.FileSizeFormatter
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoItem
@@ -49,8 +57,23 @@ fun TrashPhotoItem(
     val saturation = TRASH_SATURATION + (1f - TRASH_SATURATION) * pick
     val brightness = TRASH_BRIGHTNESS + (1f - TRASH_BRIGHTNESS) * pick
     val showSize = photo.size != null && !isSelected && photo.durationMs == null
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val model = remember(context, resources, photo.id, photo.uri) {
+        val thumbKey = photoThumbKey(photo.id)
+        val cachedThumb = context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey))?.bitmap
+        ImageRequest.Builder(context)
+            .data(GridThumb(photo.uri))
+            // 三列格子更宽。首页小图先上屏，清晰图按垃圾桶的尺寸单独缓存。
+            .memoryCacheKey("trash-$thumbKey")
+            .placeholderMemoryCacheKey(thumbKey)
+            .error(cachedThumb?.toDrawable(resources))
+            .allowRgb565(true)
+            .crossfade(false)
+            .build()
+    }
     PhotoTile(
-        model = photo.uri,
+        model = model,
         contentDescription = photo.displayName,
         isVideo = photo.mediaType == MediaType.Video,
         durationMs = photo.durationMs,
