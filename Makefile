@@ -34,10 +34,9 @@ unit-test: ## 运行单元测试
 android-test: ## 运行 instrumentation 测试（需要连接设备/模拟器）
 	./gradlew connectedDebugAndroidTest
 
-verify-similar: ## 相似对比下滑：单测后在 emulator-5554 上走完（不碰 5564）
+verify-similar: ## 相似对比下滑：单测后在模拟器上走完（多台时用 ANDROID_SERIAL= 指定）
 	./gradlew :app:testDebugUnitTest --tests com.winters.cleanphotos.feature.similar.SimilarViewModelTest --tests com.winters.cleanphotos.feature.similar.SimilarCompareSessionTest :app:assembleDebug
-	adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
-	scripts/verify-similar-compare.sh
+	scripts/verify-similar-compare.sh app/build/outputs/apk/debug/app-debug.apk
 
 # ============ 代码质量 ============
 
@@ -85,6 +84,9 @@ ios-install: ios-device ## 编译 debug，装到已连接的 iPhone 并打开（
 ios-install-release: IOS_CONFIG = Release
 ios-install-release: ios-device ## 编译 release，装到已连接的 iPhone 并打开（保留本机数据；判断动效以它为准）
 
+# 配方写给 macOS 自带的 GNU Make 3.81 和 /bin/sh（bash 3.2）：
+# - 反斜杠续行里的 heredoc 正文不在同一次 shell 里，嵌 Python 会报 unexpected EOF。Python 放进 ios/scripts/ 下的单独脚本。
+# - 变量紧挨全角标点时写成 $${name}，否则全角字符会被吃进变量名，set -u 报 unbound variable。
 ios-device:
 	@set -euo pipefail; \
 	command -v xcodegen >/dev/null || { echo "缺少 xcodegen，先 brew install xcodegen"; exit 1; }; \

@@ -318,7 +318,7 @@ private fun PageLayer(
 
 /**
  * 照片本体。固定请求尺寸 + 固定内存缓存键：同一张图在「下一张 / 当前 / 离场」之间切换时同步命中内存缓存，
- * 不走 SubcomposeAsyncImage、不 crossfade（lessons 2026-05-09）。
+ * 不要用 SubcomposeAsyncImage + crossfade：子组合和过渡会让缩放、横滑时闪烁，侧页迟迟不出图。
  * 决定 7：只有第一次从磁盘解码、且这时它就是当前页时才显影（≤ 280ms、起始亮度 ≥ 0.6），其余一律直接显示。
  */
 @Composable

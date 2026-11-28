@@ -16,6 +16,7 @@
 - DataStore
 - Hilt
 - Navigation Compose
+- Haze 1.7.0：玻璃模糊，见下文 core/design
 
 ---
 
@@ -73,8 +74,8 @@ MediaStore / DataStore
 * 根据 ReviewScope 决定清理页手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）。
 * 暴露系统媒体授权的一次性事件，并处理授权结果。
 * 系统媒体授权仅用于永久删除（DeletePermanently），收藏、取消收藏、移动到 App 内垃圾桶和从 App 内垃圾桶恢复都不需要系统授权。
-* 不负责图片请求身份或缩放渲染细节；这些细节统一下沉到共享 `PhotoPager` / `PhotoPagerPhoto` 组件。
-* 清理页水平切换使用本地 `displayIndex` / `pendingSwitchIndex` / `settledOffsetXOverride` / `isHorizontalFlinging` 承接 fling 结束瞬间的无跳变切页，fling 动画完成后才同步 ViewModel。
+* 不负责图片请求身份或缩放渲染细节；清理页交给 `ReviewStage`，垃圾桶预览交给 `ui/photopager`。
+* 清理页左右翻页先在 `ReviewStageState` 本地切到目标页，ViewModel 的序列异步跟上（见 review 一节）。
 * 页面状态的计算（排序、分组、会话序列、小结、全库 combine）不在主线程：ViewModel 注入 `@DefaultDispatcher`（`core/coroutines/DispatchersModule.kt`），在 combine 后 `flowOn` 到它。数据流默认跑在收集方的 viewModelScope（主线程），一次滑动会连锁触发多轮全库计算（返回栈里的照片页、收藏页也会跟着重算），正好压在离场 / 翻页动画里。清理页上下滑仍由 `act()` 在主线程同步返回下一页 key，UI 不等界面状态。
 * 界面状态里内容没变的集合沿用上一份实例（如清理页的 `pages` / `progress` / `summaries`），避免无关字段变化引起整台重组。
 
@@ -257,10 +258,11 @@ com.example.photocleaner
 
 放置：
 
-* `PhotoPager`：共享三页横向预览容器，供 `ReviewScreen` 与 `TrashPreviewOverlay` 复用。负责页面过渡 — 水平偏移、pageScale、pageAlpha、parallax、zIndex。全局背景只在根 Box 绘制一次。每页由 wrapper Box 处理过渡参数，内容为 `PhotoPagerPhoto`。本组件是纯渲染组件，不包含手势检测。
+* 这一组只给垃圾桶预览（`TrashPreviewOverlay`）用。清理页不用它，自绘三页在 `feature/review/ReviewStage`。
+* `PhotoPager`：三页横向预览容器。负责页面过渡 — 水平偏移、pageScale、pageAlpha、parallax、zIndex。全局背景只在根 Box 绘制一次。每页由 wrapper Box 处理过渡参数，内容为 `PhotoPagerPhoto`。本组件是纯渲染组件，不包含手势检测。
 * `PhotoPagerPhoto`：纯图片内容组件，只负责 AsyncImage 渲染、zoom 平移与缩放、垂直手势偏移和加载失败 UI。默认 `ContentScale.Fit`。不再处理页面级水平偏移或单页背景。稳定 `ImageRequest` 身份，避免手势重组期间频繁重建请求。
 * `PhotoPagerLayout`：纯布局数据模型，输出 `PhotoPagerPage` 列表，每页携带 pageScale、pageAlpha、pageParallaxOffsetPx、zIndex 等过渡参数。`calculatePhotoPagerTransitionProgress` 从水平偏移计算过渡进度（0..1）。已移除 `contentOffsetXPx`、`calculatePhotoPagerFitHorizontalGutter`、`calculatePhotoPagerRevealProgress`。
-* `PhotoPagerZoom`：共享缩放参数与纯函数（`clampPhotoPagerZoom`、`adjustPinchZoomDelta`），避免清理页和垃圾桶预览参数漂移。
+* `PhotoPagerZoom`：缩放参数与纯函数（`clampPhotoPagerZoom`、`adjustPinchZoomDelta`）。
 * `PagerGestureDetector`：统一手势检测器（`detectPagerGestures`）和缩放状态（`PagerZoomState`），在单一 pointerInput 中处理 drag / pinch / zoomedPan / doubleTap，避免父子 pointerInput 冲突。
 * `HorizontalSwipeState`：纯水平方向滑动状态，用于只需左右翻页的场景（如垃圾桶预览），支持边界阻力、阈值判定、弹性回弹和飞出动画。
 
@@ -393,29 +395,45 @@ MotionPhotoRepository（locate(photo): MotionPhotoVideo?）
 
 ### usecase
 
-定义单一业务动作：
+定义单一业务动作。一个文件里可能放同一类的几个 UseCase（如 `SeenStateUseCases.kt`、`AlbumUseCases.kt`）。
 
 ```text
-ObserveAllPhotosUseCase
-ObserveTrashedPhotosUseCase
-SortPhotosUseCase
-FilterPhotosUseCase
-BuildPhotoDateGroupsUseCase
-StartReviewSessionUseCase（接受 sortOrder、filterMode、scope、unseenOnly）
-SwitchReviewPhotoUseCase
-FavoritePhotoUseCase
-RemoveFavoritePhotoUseCase
-MovePhotoToTrashUseCase
-RestorePhotoFromTrashUseCase
-RestorePhotosFromTrashUseCase
-DeletePhotosPermanentlyUseCase
-UndoPhotoActionUseCase
-ObserveTutorialStateUseCase
-SetTutorialSeenUseCase
-ObserveTotalFreedBytesUseCase（读 total_freed_bytes）
-AddFreedBytesUseCase（累加已确认删除的字节，bytes 必须 > 0）
-LocateMotionPhotoVideoUseCase（图片走 Repository；视频直接变成 PlaybackTarget.Video，不读文件）
-CompressVideoUseCase（一条普通视频：转码、收藏和看过迁到新文件、原片移入垃圾桶。失败、取消、时长不符时原片不动）
+照片与分组
+  ObserveAllPhotosUseCase / EnsurePhotosLoadedUseCase（本进程还没加载照片表时先加载）
+  SortPhotosUseCase / FilterPhotosUseCase
+  BuildPhotoSectionsUseCase（按天、按月或平铺；capVisible 决定按天时是否只露前 8 张）
+  ObserveSeenIdsUseCase / MarkPhotoSeenUseCase / ObserveUnseenCountUseCase / ObserveAllSeenStatsUseCase
+  ObserveLibraryDayStateUseCase
+
+清理会话
+  StartReviewSessionUseCase（接受 sortOrder、filterMode、scope、unseenOnly）
+  BuildReviewPagesUseCase（会话序列，含预判插入的小结页）
+  BuildSessionDayProgressUseCase / ShouldInsertDaySummaryUseCase / BuildDaySummaryUseCase / BuildMonthProgressUseCase
+  FavoritePhotoUseCase / RemoveFavoritePhotoUseCase / MovePhotoToTrashUseCase / UndoPhotoActionUseCase
+  BatchFavoritePhotosUseCase / BatchMovePhotosToTrashUseCase / ResolveBatchFavoriteUseCase / UndoBatchActionUseCase
+  ObserveTutorialStateUseCase / SetTutorialSeenUseCase
+
+随机一天
+  PickRandomDayUseCase / ResolveDayPlaceUseCase（离线地名）
+  ObserveRandomDayInviteSeenUseCase / SetRandomDayInviteSeenUseCase
+
+相似
+  ObserveSimilarGroupsUseCase（先哈希分组，再只给组内照片算清晰度，一次性出组）
+  GroupSimilarPhotosUseCase
+
+收藏整理（印样表 · 底片袋）
+  BuildAlbumsUseCase / PrepareAlbumMoveUseCase / FilePhotosToAlbumUseCase / UndoFilingUseCase
+  RequestSystemFavoriteUseCase / ObserveFilingLogUseCase / BuildFiledDaysUseCase
+
+垃圾桶
+  ObserveTrashedPhotosUseCase / ObserveTrashMovedAtUseCase / ObserveTrashSummaryUseCase / SumPhotoBytesUseCase
+  RestorePhotoFromTrashUseCase / RestorePhotosFromTrashUseCase / DeletePhotosPermanentlyUseCase
+  ObserveTotalFreedBytesUseCase（读 total_freed_bytes）/ AddFreedBytesUseCase（累加已确认删除的字节，bytes 必须 > 0）
+
+媒体与语言
+  LocateMotionPhotoVideoUseCase（图片走 Repository；视频直接变成 PlaybackTarget.Video，不读文件）
+  CompressVideoUseCase（一条普通视频：转码、收藏和看过迁到新文件、原片移入垃圾桶。失败、取消、时长不符时原片不动）
+  GetAppLanguageUseCase / SetAppLanguageUseCase
 ```
 
 iOS 不走 Media3。计划在 `VideoCompressPlan`，编排在 `VideoCompressJob`，导出在 `VideoCompressor`（AVAssetReader + AVAssetWriter，不用会放大的 1080p 预设）。新资产用 `PHAssetCreationRequest` 写入，原片走现有 `moveToTrash`。只申请一段后台时间，不加后台模式。
@@ -449,26 +467,28 @@ PhotoChromeCollapse
 
 ```text
 ReviewRoute
-ReviewScreen
-ReviewViewModel
+ReviewScreen          展示与系统交互（返回、横屏、压缩确认），不放业务
+ReviewViewModel       会话序列、记账、撤回、播放目标
 ReviewUiState
-ReviewPhoto
-SwipeTutorialLayer
-ActionUndoBar
-SwipeBand（上滑「收藏」、下滑「移到垃圾桶」，各 84dp）
-ReviewSwipeState
-ReviewSwipeController
-ReviewPhotoPager
-ReviewPagerLayout
+ReviewOperationQueue  已接纳的写入按入队顺序落盘，挂在进程作用域
+ReviewStage           自绘三页（上一张 / 当前 / 下一张）+ 离场层
+ReviewStageState      舞台即时状态：位移、缩放、离场与撤回飞行
+ReviewGestures        detectReviewGestures：上下滑、左右滑、缩放、双击同一个 pointerInput
+ReviewGestureMath     阈值、方向锁定、松手判定、阻尼等纯计算
+ReviewChrome          进度条、顶栏、撤回胶囊等详情层
+ReviewAmbient         环境光取样与模糊
+ReviewSummaryPage     小结插页
+ReviewTutorial        首次教学
 ```
 
 说明：
 
-* `ReviewScreen` 使用本地 `displayIndex`、`pendingSwitchIndex`、`settledOffsetXOverride`、`isHorizontalFlinging` 实现无缝 fling 切页缓冲：fling 动画先在本地完成视觉过渡，完成后再同步 ViewModel 索引，避免 fling 结束瞬间的跳变。
-* `ReviewPagerLayout` 是 deprecated shim，直接委托给共享 `buildPhotoPagerPages`。
+* 清理页不用 `HorizontalPager`，也不用 `ui/photopager`。三页放在同一个 Box 里，每页用 `key(page.key)` 保持同一个组合节点，角色变化（下一张 → 当前 → 离场）不重建图片请求。
+* 左右翻页松手决定翻页后，`ReviewStageState` 先在本地切到目标页，再用 `onPageSettled` 通知 ViewModel；ViewModel 的序列异步重建，本地用单调序号判断是否要采用 ViewModel 的页（见 `docs/interaction.md`「快速连续滑动」）。
 * `ReviewViewModel` 在当前页变化时算出 `PlaybackTarget?` 和本次进入的静音状态，放进 `ReviewUiState`。视频立刻给出地址；图片先清空再异步识别，识别完若已不是当前页则丢弃。读失败打日志并当成静态图。ExoPlayer 留在 `ReviewScreen`。离场飞行和左右翻页都用 `playbackPinnedKey` 把播放器留在离开的那一页（左右滑时这一页会变成 Previous / Next，弹簧落定前继续画定格帧）。离场主体结束或横向弹簧落定后再交给新的当前页。没钉住时，只有 `engine.media` 和 `uiState.playback` 是同一个目标、并且地址就是这一页，才把 TextureView 挂上去。
 * 压缩挂在进程级控制器和前台服务上，不跟清理页 ViewModel 一起取消。API 35+ 的前台服务类型是 `mediaProcessing`，API 34 是 `dataSync`，更低版本是普通前台服务。清单声明 `FOREGROUND_SERVICE` 以及 34/35 的类型权限。轨道信息在开压时用提取器读，不进网格的 `PhotoItem` 查询。成功后账本原位换成新视频。
 * iOS 清理页左右位移在 `ReviewDragModel`，不写在 `ReviewView` 的 `@State` 上。手指移动和落定弹簧只让 `HorizontalFollow` 改已经画好的图层（`visualEffect` 平移 + 邻页亮度），进度条和顶栏不跟着重算。翻页先换下标，再用 `ReviewPageShift` 把位移接上，弹簧收回 0。返回钮的模糊在进入清理页时建好并 `isHidden`，点开详情只改透明度；文件名和大小在翻到这张时预取。单击抬手后再等 120ms 才切换详情或播放控件。这 120ms 里若认成双击或开始拖动就取消。已经出现之后，双击仍把这一下无动画撤回去。安卓仍等系统双击超时。
+* iOS 图库还在分批读取时，照片页和收藏页先不进入清理，避免会话停在首屏那一批。
 
 ### favorites
 
@@ -529,7 +549,8 @@ TrashScreenMode
 
 说明：
 
-* `TrashPreviewOverlay` 使用与 `ReviewScreen` 一致的本地切页缓冲策略：`displayPhotoId`、`displayIndex`、`pendingPhotoId`、`isHorizontalFlinging`、`settledOffsetXOverride`，实现无缝 fling 切页。复用共享 `PhotoPager` 组件渲染全屏预览。横向飞出开始时若当前张正在播，用 `videoPinnedId` 把 TextureView 留在飞出的那张（侧页也画），飞出结束、索引换掉之后才 `ensureLoaded` 下一张。只在 `engine.media == playback` 且地址就是当前照片时才挂到新页。`MotionPhotoRepositoryImpl` 不再包一层 `Dispatchers.IO`，识别的 IO 只在 `MotionPhotoDataSource`。
+* `TrashPreviewOverlay` 用本地切页缓冲：`displayPhotoId`、`displayIndex`、`pendingPhotoId`、`isHorizontalFlinging`、`settledOffsetXOverride`，实现无缝 fling 切页。用 `ui/photopager` 的 `PhotoPager` 渲染全屏预览。横向飞出开始时若当前张正在播，用 `videoPinnedId` 把 TextureView 留在飞出的那张（侧页也画），飞出结束、索引换掉之后才 `ensureLoaded` 下一张。只在 `engine.media == playback` 且地址就是当前照片时才挂到新页。`MotionPhotoRepositoryImpl` 不再包一层 `Dispatchers.IO`，识别的 IO 只在 `MotionPhotoDataSource`。
+* iOS 垃圾桶预览在列表被系统相册缩短后，仍用夹紧后的下标画邻页。
 * `TrashViewModel` 用同一个 `LocateMotionPhotoVideoUseCase` 给当前预览算出 `PlaybackTarget?`。静音跟着这个 ViewModel，退出预览不重置。播放器复用 `core/media`，叠在 `PhotoPager` 当前页上。单击走 `detectPagerGestures` 的 `onSingleTap`（双击超时后）：视频播放中只显隐暂停键和进度行，点中心键才播放或暂停；动态照片不做事。中心键对准照片方框，进度行在 meta 上方、跟中心键一起出现，胶囊在顶栏右侧。
 
 ---
@@ -643,17 +664,17 @@ removeForever
 
 ```text
 Compose
-  ↓ 事件回调（排序方式、过滤条件）
+  ↓ 事件回调（范围、排序方式、只看没看过、视图）
 ViewModel
-  ↓ 调用排序 UseCase
-SortPhotosUseCase
-  ↓ 排序后的照片列表
-FilterPhotosUseCase
-  ↓ 过滤后的照片列表
-BuildPhotoDateGroupsUseCase
-  ↓ 按日期分组的列表
-ViewModel
-  ↓ 更新 UiState
+  ↓
+SortPhotosUseCase      排序后的照片列表
+  ↓
+FilterPhotosUseCase    过滤后的照片列表
+  ↓
+BuildPhotoSectionsUseCase  年份分隔 + 按天 / 按月 / 平铺
+  ↓
+ViewModel 更新 UiState
+  ↓
 Compose
 ```
 
@@ -661,8 +682,7 @@ Compose
 
 * `SortPhotosUseCase`：按日期、大小等维度排序照片列表。
 * `FilterPhotosUseCase`：先按范围过滤，再按 unseenOnly 去掉已看过的。suspend 版本读 seenIds；纯函数版本由调用方传入 seenIds。
-* `BuildPhotoDateGroupsUseCase`：将照片列表按日期分组为 `PhotoDateGroup` 列表。
-* 原 `ObservePhotoDateGroupsUseCase` 已删除，拆分为以上三个独立 UseCase。
+* `BuildPhotoSectionsUseCase`：按 `layout`（按天、按月或不分组平铺）生成分组。`dayPool` 是统计每组总数 / 未看数的照片池（照片页传当前范围、未叠「只看没看过」的照片）。`capVisible` 决定按天时是否只露前 8 张：照片页「全部」传 false，收藏和那年今天用默认值。
 
 ---
 
@@ -735,23 +755,23 @@ Android 8–9（26–28）：WRITE_EXTERNAL_STORAGE → File.renameTo → update
 
 ## 清理页手势设计
 
-清理页手势由 UI 层管理纯动画状态，由 ViewModel 管理当前照片索引和业务动作。手势语义由 `ReviewScope` 决定。
+清理页手势由 UI 层（`ReviewStageState`）管理即时动画状态，由 ViewModel 管理会话序列和业务动作。手势语义由 `ReviewScope` 决定。
 
 ```text
-Compose
-  ↓ 水平/垂直手势事件
+Compose（ReviewStage + detectReviewGestures）
+  ↓ 左右翻页落定：onPageSettled(key)
+  ↓ 上下滑过阈值：onSwipeUp / onSwipeDown，同步返回下一页 key
 ReviewViewModel
-  ↓ 水平切换调用 SwitchReviewPhotoUseCase
-  ↓ 垂直处理调用 Favorite / RemoveFavorite / MoveToTrash UseCase（由 scope 决定）
+  ↓ 写入排进 ReviewOperationQueue
+Favorite / RemoveFavorite / MoveToTrash / Undo UseCase（由 scope 决定）
 ```
 
 规则：
 
-* 水平滑动只修改 `currentIndex`，不访问 Repository。
-* 垂直滑动通过 UseCase 访问 Repository。
+* 左右翻页只改会话里的当前页，不访问 Repository。
+* 上下滑在调用的瞬间更新会话（照片移出序列、记账、切到下一页），写入按入队顺序在后台落盘；没有全局处理锁，UI 不等结果，立刻可以接着滑。
 * AllPhotos scope：向上 = 收藏，向下 = 移入垃圾桶。
 * Favorites scope：向上 = 取消收藏，向下 = 移入垃圾桶。
-* 方向判定、跟手偏移、回弹、飞出动画属于 Compose 的纯 UI 动画状态。
-* 是否允许切换上一张或下一张由 ViewModel 根据清理队列计算。
-* `isProcessingAction` 为 true 时，Compose 不触发新的水平切换或垂直清理动作。
-* 缩放中（`isZoomed`）时，禁用滑动手势。
+* 方向判定、跟手偏移、回弹、飞出动画属于 Compose 的即时状态，阈值和阻尼的纯计算在 `ReviewGestureMath`。
+* 放大超过 1.01 倍时单指改为平移，不翻页，也不触发上下滑动作。
+* 写入失败时照片按会话顺序插回原位并提示，只认这次操作的单调序号（见 `docs/interaction.md`「操作失败处理」）。

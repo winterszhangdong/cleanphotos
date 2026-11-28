@@ -142,6 +142,8 @@ private class DialMeasures {
  * [progress] 只在 graphicsLayer 里读。
  * [selectedIndex] 只给读屏报当前停稳的项。
  * 横滑通过 [onDrag] 交给外面的 pager：通道里是页进度增量，松手后用第二个参数读页/秒。一次拖动只开一轮滚动。
+ * 刻度在顶栏那一层，顶栏的 blockTouchesBelow 会吃掉触摸，内容区的 pager 收不到，所以横滑要在这里自己认。
+ * 不要每次移动各开一次 scroll：pager 会在两轮之间吸页，把刚拖过去的位置拉回来。
  */
 @Composable
 fun ScopeDial(

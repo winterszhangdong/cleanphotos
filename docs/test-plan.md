@@ -1,17 +1,30 @@
 #  测试用例设计说明
 
-## 0 暗房重构测试要求 —— 优先于下文旧用例
+## 0 暗房重构测试要求
 
-规格：`docs/ui-design.md`（第 1 节最终决定、第 2–4 节设计系统与画面规格）、`docs/interaction.md`。下文与之冲突的旧用例（平面轮播 pageScale 0.96 / pageAlpha 0.92、一天/队列边界回弹、`isProcessingAction` 期间忽略新滑动、清空确认旧文案、钴蓝未看标记）以本节为准，在对应阶段改写或删除。
+规格：`docs/ui-design.md`（第 1 节最终决定、第 2–4 节设计系统与画面规格）、`docs/interaction.md`。本节是每个阶段都要做的总体要求，下文按页面和模块列具体用例。
 
 ### 0.1 每阶段必做
 
 - `make android-debug`、`make test`、`make lint` 全部通过。
-- 安装到 `emulator-5554`，每个画面 `adb exec-out screencap -p` 截图，对照 `docs/ui-design.md` 第 3、4 节逐条核对尺寸、颜色和状态，列出差异。测试照片自备（无版权问题的图片），推进模拟器相册。
+- 安装到模拟器或真机，每个画面 `adb exec-out screencap -p` 截图，对照 `docs/ui-design.md` 第 3、4 节逐条核对尺寸、颜色和状态，列出差异。测试照片自备（无版权问题的图片），推进模拟器相册。
 - 动效：`adb shell screenrecord` 录屏，逐帧对照 `docs/ui-design.md` 2.4、2.7 核对时长、曲线、编排。
-- 性能：清理页连续滑动 50 张，`adb shell dumpsys gfxinfo com.winters.cleanphotos` 查掉帧；缩放、横滑、上下滑无闪烁 / 黑屏（逐条回归 lessons）。
+- 性能：清理页连续滑动 50 张，`adb shell dumpsys gfxinfo com.winters.cleanphotos` 查掉帧；缩放、横滑、上下滑无闪烁 / 黑屏，相邻页在拖动时已经出图。
 - 降级：API 26 或 30、33、34+ 三档模拟器。
 - 系统「移除动画」打开后全部流程可走通、直接显示终态、无限循环停止。
+
+### 0.1.1 验收环境
+
+- 判断流畅只看 release 包（安卓 `make android-install-release`，iOS `make ios-install-release`）。debug 包没有 R8、不装基线配置，同样的动画明显更卡。
+- 卡顿先抓 trace 再改代码：`dumpsys gfxinfo` 看长帧分布，perfetto 看主线程上的 binder 和 measureAndLayout。模拟器上长帧卡在 RenderThread 的 `dequeueBuffer` 是主机 GPU 回压，不是 App 在算。
+- 「丢操作」先打逐次松手日志（down / dragStart / up 位移 / release），分清是注入问题还是手势状态机问题，不要直接改阈值。
+- 能用一条脚本走完的验收就写成脚本（例：`make verify-similar`），中间只按界面文字断言，截图只留关键几张。不要每滑一次就截图、拉无障碍树、看完再决定下一步。
+- 撤回胶囊 4 秒就消失。提交和点撤回写在同一条 `adb shell "...; sleep 1.5; input tap ..."` 里。
+- API 30 模拟器用 `adb push` 推的图会停在 `is_pending=1`，App 查不到。推完跑 `adb shell content call --uri content://media --method scan_volume --arg external_primary`。
+- 接手别人用过的设备，先确认系统动画没被关掉：`adb shell settings get global animator_duration_scale`（以及 `transition_animation_scale`、`window_animation_scale`），是 0 就改回 1。
+- 真机装包前先让用户解锁；有些机型装 release 包还要在手机上点确认。
+- macOS 的 `date` 没有 `+%N`，设备侧取时间用 `/proc/uptime`。在临时后台 shell 里 nohup 起的模拟器会随会话结束被杀，要放在长期运行的后台进程里。
+- iOS 模拟器弹「PosterBoard 意外退出」不是 App 崩了，见 `ios/README.md` 的 `quiet-sim.sh`。
 
 ### 0.2 设计系统（P1）单元测试
 
@@ -32,7 +45,7 @@
 - 清理页进入时只有进度条。单击后出现返回、日期和文件信息，再单击收回。安卓等双击超时才出现。iOS 抬手后等 120ms 才出现；这期间认成双击或开始拖动则不出现。已经出现的双击再无动画撤回去，不留下详情。左右滑动或上下拖动一开始就收回，松手后不自动再出现；进度条仍在。不出现「去垃圾桶 / 回到照片」，也不出现「上滑收藏 / 下滑移走」。
 - 清理页和垃圾桶预览：当前页停稳 250ms 后静音自动播放一次，都不循环。这 250ms 里不闪中心播放键。视频播完回到第 0 帧并暂停，显示 64dp 中心播放键；拖动或点按进度，松手后从该位置直接开始播放。动态照片播一次后视频层 short 淡出。首帧前不露黑帧。上下或左右拖动定格并跟着页面走，中心键淡出；双指和双击不暂停。视频播放中单击只唤出暂停键、进度行和返回，再单击一起收回，不暂停，日期和文件信息仍收着；点暂停键才暂停并展开详情。未开始或播完时返回跟播放键和进度行一起在。暂停、未开始、播完时点中心播放键才继续。进度行可开关声音、拖动或点按跳转。动态照片单击只切换详情，右上胶囊从头再播且无声。垃圾桶里动态照片单击不做任何事。拖进度不翻页。系统移除动画时不自动播放，未开始直接显示中心键。网格不画播放图标，也不标动态照片。RAW 在照片、收藏、垃圾桶和相似缩略图左下；大文件与大小合成一行。清理页常驻 RAW，详情、教学、撤回时淡出。相似对比页当前大图左下写「动态」，胶片条不写。
 - 相似对比页：上滑留下，下滑过阈值只把当前张送进垃圾桶并飞走，没接住就弹回（`SimilarCompareMotionTest`）。方向提示只在按住时跟随。松手后文案停在松手前的方向，266ms 淡出，不跟着回弹换字。左右滑松手即切到目标张，这次手势不会再删；翻页没停就上下滑，停在目标张。连着滑合成一条撤回并重算 4 秒，过期另起一条；提交盖住它，且不再删已经滑走的（`SimilarViewModelTest`）。只剩一张时对比页留下，再删掉这一张才离开；扫描把组拿掉之后这一张还能下滑删掉。扫描换成新组 key 时标记跟着走（`SimilarCompareSessionTest`）。一组比胶片条长时，当前张滚到条的中间，开头和结尾贴边（`SimilarFilmstripTest`）。移走的缩略图保持原色，右上相纸白圆标、垃圾桶图标；留下不打勾。大图静止全彩，按住下滑亮度收到 0.82，饱和度不变，松手回到全亮。
-- 相似对比页的模拟器验收用 `make verify-similar`（只连 `emulator-5554`）。先跑 `SimilarViewModelTest` 和 `SimilarCompareSessionTest`，再在模拟器上用一条脚本走完下滑。脚本按界面文字断言，截图只留三张：按住时的「松手移到垃圾桶」、停住的「1 / 1」、回到列表后这组消失。飞出从同一次 `screenrecord` 抽一帧。不 `pm clear`。四张 `cpv1.jpg`–`cpv4.jpg` 已经在媒体库里就不再 `scan_volume`。相册里只留这四张，其余图片挪到模拟器的 `/data/local/tmp/cp-verify-stash`，不删除。滑进垃圾桶之后，下次运行从垃圾桶移出来再用。
+- 相似对比页的模拟器验收用 `make verify-similar`（只连一台设备时直接用它；连着多台时用 `ANDROID_SERIAL=<serial>` 指定）。先跑 `SimilarViewModelTest` 和 `SimilarCompareSessionTest`，再在模拟器上用一条脚本走完下滑。脚本按界面文字断言，截图只留三张：按住时的「松手移到垃圾桶」、停住的「1 / 1」、回到列表后这组消失。飞出从同一次 `screenrecord` 抽一帧。不 `pm clear`。四张 `cpv1.jpg`–`cpv4.jpg` 已经在媒体库里就不再 `scan_volume`。相册里只留这四张，其余图片挪到模拟器的 `/data/local/tmp/cp-verify-stash`，不删除。滑进垃圾桶之后，下次运行从垃圾桶移出来再用。
 ### 0.4 全项目审查回归（2026-10-30）
 
 以下场景用于防止本轮确认缺陷复发；实际执行结果单独记录，不能以测试设计存在代替测试通过。
@@ -60,15 +73,15 @@
 清理页可以左右滑动切换照片
 清理页照片保持原始宽高比
 清理页 pinch / 双击缩放过程中不能闪烁、重载或退回占位。不大的 PNG 一倍按屏幕解。大 PNG 和 RAW 停在当前张时换成屏幕大小，RAW 和大 PNG 放大再换成约 3 倍屏幕；等待中仍是先显示的那张，换上时位置不跳；失败不退成空白
-横滑轮转动画中当前页和进入页必须同时可见，任意图片比例下动画参数一致
+左右翻页拖动中当前页和进入页同时可见，进入页亮度 0.7→1，不缩放，任意图片比例下表现一致
 向上滑动可以写入 App 内收藏状态（DataStore，不触发系统授权）
 向下滑动可以移动到 App 内垃圾桶（DataStore 软删除，不触发系统授权）
 操作后可以撤回
 首次教学只显示一次
-垃圾桶页可以查看和恢复照片，且预览的缩放 / 横滑反馈与清理页一致
+垃圾桶页可以查看和恢复照片，预览可以缩放和左右切换
 权限、空状态、失败状态都有正确处理
-快速连续滑动不会导致重复操作
-操作失败不会错误切换照片
+快速连续滑动不丢操作，同一张照片不会被重复处理
+操作失败时照片回到会话原位置并提示
 ```
 
 测试优先级：
@@ -119,7 +132,8 @@ dHash（9×8 亮度 → 64 位、汉明距离）
 操作状态流转
 AppTrashStateDataSource 编码与解析（encodeEntry / parseEntry）
 AppTrashStateDataSource CRUD（upsert / remove / removeEntries / removeMissingEntries）
-PhotoPager 的轮播过渡参数（pageScale、pageAlpha、zIndex）、切页位置连续性、任意图片比例验证和稳定请求键
+清理页手势与舞台（ReviewGestureMathTest：阈值、方向锁定、松手判定、拖动缩放与去色、进入页亮度、越界阻尼只在会话首尾；ReviewStageStateTest：三页构成、跨天 CLOCK_TICK、离场与撤回位姿、小结页拖动、翻页钉住视频宿主）
+垃圾桶预览 PhotoPager 的轮播过渡参数（pageScale、pageAlpha、zIndex）、切页位置连续性、任意图片比例验证和稳定请求键（PhotoPagerLayoutTest，清理页不用 PhotoPager）
 视频时长格式（DurationFormatter：m:ss / h:mm:ss）
 RAW 扩展名与左下角一行（RawFileTest：dng / CR3 大小写、jpeg / heic / 无扩展名不是；RAW、动态、大小按有的用「 · 」连起来；`isHeavyStill` 把 RAW，以及不知道边长或长边超过 4096 的 PNG 当重图，长边不超过 4096 的 PNG 不是；`glanceKind` 区分原图、RAW 内嵌预览和系统缩略图；`stillFrame` 优先已经解好的更清楚图；`sharpStillSize` 是屏幕边长的 3 倍，至少 1）
 Android 8–9 DATA → relativePath（relativePathFromData / normalizeRelativePath）
@@ -154,11 +168,10 @@ SimilarViewModel（默认标记、改标记且扫描不覆盖、移走并记下�
 ObserveAllPhotosUseCase
 SortPhotosUseCase
 FilterPhotosUseCase
-BuildPhotoDateGroupsUseCase
+BuildPhotoSectionsUseCase
 StartReviewSessionUseCase
 FavoritePhotoUseCase
 RemoveFavoritePhotoUseCase
-SwitchReviewPhotoUseCase
 MovePhotoToTrashUseCase
 RestorePhotoFromTrashUseCase
 RestorePhotosFromTrashUseCase
@@ -177,11 +190,11 @@ Repository 测试中不直接访问真实系统相册。
 使用：
 
 ```text
-FakePhotoDataSource
-FakeTrashDataSource
-FakeUserPreferencesDataSource
-FakeAppTrashStateDataSource
+临时文件上的 DataStore（PreferenceDataStoreFactory），收藏 / 看过 / 垃圾桶 / 装袋数据源用真实实现
+mockk 的 MediaStorePhotoDataSource、MediaPresence
 ```
+
+ViewModel 和 UseCase 测试用 `fake/` 下的 FakePhotoRepository、FakeReviewRepository、FakeSeenStateRepository、FakeUserPreferencesRepository、FakeAlbumRepository、FakeSimilarResolvedRepository。
 
 ### Compose UI 测试
 
@@ -195,7 +208,7 @@ FakeAppTrashStateDataSource
 垃圾桶页
 教学层
 撤回提示
-缩放与横滑轮转动画回归
+缩放与左右翻页回归
 ```
 
 ### 集成测试
@@ -272,23 +285,21 @@ MediaStore 查询失败
 DataStore 写入失败
 ```
 
-## 3.1 本轮缩放与横滑轮转动画回归点
+## 3.1 缩放与左右翻页回归点
 
-本轮额外回归以下用户可见行为：
+额外回归以下用户可见行为：
 
 ```text
 清理页静止态保持原始比例居中（Fit），没铺满处为模糊环境光；垃圾桶预览静止态用 ContentScale.Fit，保持原始宽高比
 pinch 放大与双击缩放期间图片不闪烁、不重复回到占位态
 横滑拖动中当前页和进入页必须同时可见（任意图片比例）
-pageScale 和 pageAlpha 在过渡中段同步变化
-进入页 zIndex 高于当前页，保证视觉层级正确
-切页边界（offsetX = ±screenWidth）时目标页位置无缝衔接
-垃圾桶预览（TrashPreviewOverlay）与清理页（ReviewScreen）复用同一套缩放与横滑反馈
+清理页（ReviewStage 自绘三页）：相邻页 1:1 跟手，进入页亮度 0.7→1，不缩放、不改透明度；环境光跟照片一起滑入
+垃圾桶预览（TrashPreviewOverlay，PhotoPager）：pageScale 和 pageAlpha 在过渡中段同步变化，进入页 zIndex 高于当前页，切页边界（offsetX = ±screenWidth）时目标页位置无缝衔接
 ```
 
 ### PhotoPagerLayoutTest 已覆盖项
 
-以下测试点由 PhotoPagerLayoutTest 单元测试直接验证，无需手动回归：
+以下测试点由 PhotoPagerLayoutTest 单元测试直接验证，无需手动回归。PhotoPager 只用于垃圾桶预览：
 
 ```text
 边界页（首张右滑/末张左滑）不生成越界页
@@ -346,7 +357,7 @@ FakePhotoRepository 返回照片列表
 isLoading 最终为 false
 hasPermission 为 true
 totalCount 等于照片总数
-dateGroups 不为空
+sections 不为空
 errorMessage 为空
 ```
 
@@ -370,7 +381,7 @@ P0
 
 ```text
 1. 输入多日期照片列表
-2. 执行 BuildPhotoDateGroupsUseCase
+2. 执行 BuildPhotoSectionsUseCase（layout = Day），分别用 capVisible = false（照片页「全部」）和默认值（收藏、那年今天）
 3. 检查分组结果
 ```
 
@@ -380,7 +391,8 @@ P0
 照片按日期正确分组
 日期按倒序排列
 每组 totalCount 正确
-首页每组 photos 最多包含 8 张，其余在 overflow
+capVisible = false 时每组 photos 是当天全部照片，overflow 为空
+默认 capVisible 时每组 photos 最多包含 8 张，其余在 overflow
 ```
 
 ***
@@ -676,7 +688,7 @@ P1
 
 ```text
 totalCount 为 0
-dateGroups 为空
+sections 为空
 显示空状态
 页面不崩溃
 ```
@@ -707,8 +719,9 @@ P0
 预期结果：
 
 ```text
-发出导航到 review/{photoId} 的事件
+发出导航到 review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly} 的事件
 photoId 等于被点击照片的 id
+sortOrder 用 reviewSortOrder（大文件是 LargestFirst），filterMode、unseenOnly 与当前网格一致，scope 为 AllPhotos
 ```
 
 ***
@@ -846,21 +859,23 @@ P0
 
 ```text
 1. 创建 ReviewViewModel
-2. 调用 initReview(photo_2.id)
+2. 调用 initialize(photo_2.id, sortOrder, filterMode, scope)
 3. 收集 ReviewUiState
+4. 再调用一次 initialize
 ```
 
 预期结果：
 
 ```text
-currentPhoto 为 photo_2
-currentIndex 为 photo_2 所在索引
-totalCount 等于照片总数
+currentKey 为 photo_2 的页 key
+pages 按入口排序包含 photo_1、photo_2、photo_3
+photo_2 记为看过
+第二次 initialize 被跳过，旋转屏幕不重建会话
 ```
 
 ***
 
-### 用例：清理页显示进度
+### 用例：清理页当天进度条
 
 优先级：
 
@@ -871,21 +886,27 @@ P1
 前置条件：
 
 ```text
-当前照片为第 2 张
-总数为 10
+当前照片所在那一天有 10 张
+当前照片为这一天第 2 张，第 1 张已收藏
 ```
 
 操作步骤：
 
 ```text
 1. 渲染 ReviewScreen
-2. 检查进度文本
+2. 检查顶部进度条
+3. 换成一天超过 40 张的会话再检查
 ```
 
 预期结果：
 
 ```text
-显示 2 / 10
+一格一张，共 10 格，2dp 高、3dp 间隔，距屏左右 16dp
+第 1 格琥珀，第 2 格相纸白发光并呼吸，其余未处理格为虚线
+移走格为退影灰深实线，看过保留为相纸白 78%
+从收藏进入时，取消收藏的格子是空心琥珀格
+不写数字
+超过 40 张的一天改为连续细线比例条
 ```
 
 ***
@@ -908,19 +929,20 @@ P0
 操作步骤：
 
 ```text
-1. 调用 onSwipeLeft
-2. 收集 ReviewUiState
+1. 左滑过水平阈值，翻页落定
+2. 舞台调用 onPageSettled(photo_2 的页 key)
+3. 收集 ReviewUiState
 ```
 
 预期结果：
 
 ```text
-currentPhoto 为 photo_2
-currentIndex 为 1
-photo_1 未从清理队列移除
+currentKey 为 photo_2 的页 key
+photo_1 仍在 pages 里
+photo_1 记为看过
 FavoritePhotoUseCase 未调用
 MovePhotoToTrashUseCase 未调用
-不显示 ActionUndoBar
+不显示撤回胶囊
 ```
 
 ***
@@ -943,26 +965,25 @@ P0
 操作步骤：
 
 ```text
-1. 调用 onSwipeRight
-2. 收集 ReviewUiState
+1. 右滑过水平阈值，翻页落定
+2. 舞台调用 onPageSettled(photo_1 的页 key)
+3. 收集 ReviewUiState
 ```
 
 预期结果：
 
 ```text
-currentPhoto 为 photo_1
-currentIndex 为 0
-photo_2 未从清理队列移除
+currentKey 为 photo_1 的页 key
+photo_2 仍在 pages 里
+photo_2 记为看过
 FavoritePhotoUseCase 未调用
 MovePhotoToTrashUseCase 未调用
-不显示 ActionUndoBar
+不显示撤回胶囊
 ```
 
 ***
 
-### 用例：左右滑动到边界时回弹
-
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
+### 用例：左右翻页只在会话首尾回弹，跨天不阻塞
 
 优先级：
 
@@ -973,24 +994,27 @@ P1
 前置条件：
 
 ```text
-当前照片为第一张或最后一张
+会话按 NewestFirst 排序：2024-05-20 的 photo_1、photo_2，2024-05-19 的 photo_3
 ```
 
 操作步骤：
 
 ```text
-1. 第一张调用 onSwipeRight
-2. 最后一张调用 onSwipeLeft
+1. 停在 photo_1（会话第一张）继续右拉
+2. 停在 photo_2（当天最后一张）左滑过阈值
+3. 停在 photo_3（会话最后一张）继续左拉
 ```
 
 预期结果：
 
 ```text
-currentPhoto 不变
-currentIndex 不越界
-不触发业务用例
-不显示 ActionUndoBar
+1. 照片按阻尼 offset = L·(1 − 1/(d·0.55/L + 1)) 跟手（L = 屏宽 × 0.3），露出「第一张」提示，松手 settle 回位，currentKey 不变
+2. 当天最后一张不加阻尼，直接翻到 photo_3；顶部日期里程表滚到新日期，进度条以 150ms 交叉淡入换成新一天的分格，触发一次 CLOCK_TICK
+3. 同 1，提示为「最后一张」
+三步都不触发业务用例，不显示撤回胶囊
 ```
+
+单元测试：ReviewGestureMathTest「越界阻尼只在会话首尾」，ReviewStageStateTest「第一张_只有当前页和下一页」「最后一张_只有上一页和当前页」「跨天 CLOCK_TICK 每次跨天恰好一次_同一天不触发_初始不触发」。
 
 ***
 
@@ -1067,29 +1091,31 @@ P0
 前置条件：
 
 ```text
-当前照片为 photo_1
-系统收藏用例执行成功
+当前照片为 photo_1，scope = AllPhotos
+FavoritePhotoUseCase 执行成功
 ```
 
 操作步骤：
 
 ```text
-1. 调用 onSwipeUp
-2. 等待操作完成
+1. 调用 onSwipeUp(photo_1.id)
+2. 等待队列执行完
 3. 收集 ReviewUiState
 ```
 
 预期结果：
 
 ```text
+onSwipeUp 立即返回下一页的 key，不等写入
 FavoritePhotoUseCase 被调用
 AppFavoriteStateDataSource 写入 App 内收藏状态
 photo_1.isFavorite 最终与 App 内收藏状态一致
-photo_1 从清理队列移除
-currentPhoto 切换到下一张
-lastAction.actionType 为 Favorite
-actionMessage 为 已收藏
-显示 ActionUndoBar
+photo_1 从 pages 移除
+currentKey 切换到下一页
+undo.type 为 Favorite，主文案为「已收藏」
+显示撤回胶囊
+教学关闭
+scope = Favorites 时上滑走 RemoveFavoritePhotoUseCase，undo.type 为 Unfavorite，主文案为「已取消收藏」
 ```
 
 ***
@@ -1124,21 +1150,21 @@ P0
 操作步骤：
 
 ```text
-1. 调用 onSwipeDown
-2. 等待操作完成
+1. 调用 onSwipeDown(photo_1.id)
+2. 等待队列执行完
 3. 收集 ReviewUiState
 ```
 
 预期结果：
 
 ```text
+onSwipeDown 立即返回下一页的 key，不等写入
 MovePhotoToTrashUseCase 被调用
-FakeAppTrashStateDataSource 写入 photo_1 的垃圾桶条目
-photo_1 从清理队列移除
-currentPhoto 切换到下一张
-lastAction.actionType 为 MoveToTrash
-actionMessage 为 已移动到垃圾桶
-显示 ActionUndoBar
+App 内垃圾桶写入 photo_1 的条目
+photo_1 从 pages 移除
+currentKey 切换到下一页
+undo.type 为 MoveToTrash，主文案为「已移到垃圾桶」
+显示撤回胶囊
 无需系统授权，MovePhotoToTrashUseCase 直接返回 Success
 ```
 
@@ -1156,7 +1182,7 @@ actionMessage 为 已移动到垃圾桶
 
 ***
 
-### 用例：收藏失败不切换照片
+### 用例：收藏失败时照片插回原位
 
 优先级：
 
@@ -1174,24 +1200,25 @@ FavoritePhotoUseCase 返回失败，例如 DataStore 写入失败
 操作步骤：
 
 ```text
-1. 调用 onSwipeUp
-2. 等待操作完成
+1. 调用 onSwipeUp(photo_1.id)
+2. 等待队列执行完
 ```
 
 预期结果：
 
 ```text
-currentPhoto 仍然是 photo_1
+滑动当下已经切到下一页
+写入失败后 photo_1 回到 pages 原位置
 App 内收藏状态未改变
-photo_1 未从队列移除
-lastAction 不更新为成功操作
+这次操作的撤回胶囊消失
 显示错误提示
-isProcessingAction 最终为 false
+用户已经停在别的有效页时不被拉回；会话已经滑完、没有有效页时回到 photo_1，restoreEpoch 加一
+后面已入队的操作照常执行
 ```
 
 ***
 
-### 用例：移动到 App 内垃圾桶失败不切换照片
+### 用例：移动到 App 内垃圾桶失败时照片插回原位
 
 优先级：
 
@@ -1209,26 +1236,57 @@ MovePhotoToTrashUseCase 返回失败（例如 DataStore 写入失败）
 操作步骤：
 
 ```text
-1. 调用 onSwipeDown
-2. 等待操作完成
+1. 调用 onSwipeDown(photo_1.id)
+2. 等待队列执行完
 ```
 
 预期结果：
 
 ```text
-currentPhoto 仍然是 photo_1
-photo_1 未从队列移除
-FakeAppTrashStateDataSource 未新增 photo_1 条目
-lastAction 不更新为成功操作
+滑动当下已经切到下一页
+写入失败后 photo_1 回到 pages 原位置
+App 内垃圾桶未新增 photo_1 条目
+这次操作的撤回胶囊消失
 显示错误提示
-isProcessingAction 最终为 false
+用户已经停在别的有效页时不被拉回；会话已经滑完、没有有效页时回到 photo_1，restoreEpoch 加一
+后面已入队的操作照常执行
 ```
 
 ***
 
-### 用例：快速连续向上滑动不会重复收藏
+### 用例：快速连续滑动不丢操作
 
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
+优先级：
+
+```text
+P0
+```
+
+前置条件：
+
+```text
+会话包含 photo_1、photo_2、photo_3
+```
+
+操作步骤：
+
+```text
+1. 依次调用 onSwipeUp(photo_1.id)、onSwipeDown(photo_2.id)、onSwipeUp(photo_3.id)，不等写入完成
+2. 等待队列执行完
+3. 第 1 步之后立刻离开清理页，重复一次
+```
+
+预期结果：
+
+```text
+每次调用都立即返回下一页的 key，下一次滑动不等上一次写入或离场动画
+三个操作按调用顺序全部执行，一个都不丢
+离开清理页后，已入队的写入仍按顺序落盘
+```
+
+***
+
+### 用例：同一张照片不会被重复处理
 
 优先级：
 
@@ -1240,64 +1298,29 @@ P0
 
 ```text
 当前照片为 photo_1
-isProcessingAction 控制开启
 ```
 
 操作步骤：
 
 ```text
-1. 连续调用 onSwipeUp 两次
-2. 等待操作完成
+1. 连续调用 onSwipeUp(photo_1.id) 两次
+2. 调用 onSwipeUp(photo_1.id) 后立刻调用 onSwipeDown(photo_1.id)
+3. 等待队列执行完
 ```
 
 预期结果：
 
 ```text
+同一张照片的第二次调用返回 null，不产生操作
 FavoritePhotoUseCase 只调用一次
-photo_1 只被移除一次
-不会跳过两张照片
-isProcessingAction 最终为 false
-```
-
-***
-
-### 用例：快速连续上下滑动不会重复处理
-
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
-
-优先级：
-
-```text
-P0
-```
-
-前置条件：
-
-```text
-当前照片为 photo_1
-```
-
-操作步骤：
-
-```text
-1. 几乎同时调用 onSwipeUp 和 onSwipeDown
-2. 等待操作完成
-```
-
-预期结果：
-
-```text
-只有一个动作被执行
 不会同时收藏并移动到垃圾桶
-currentIndex 不会异常跳跃
+photo_1 只被移除一次，不会跳过两张照片
 队列状态一致
 ```
 
 ***
 
-### 用例：处理最后一张照片后显示完成状态
-
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
+### 用例：处理最后一张照片后会话结束
 
 优先级：
 
@@ -1308,24 +1331,25 @@ P1
 前置条件：
 
 ```text
-清理队列只有 photo_1
+清理队列只有 photo_1，这一天不满足小结条件
 ```
 
 操作步骤：
 
 ```text
 1. 调用 onSwipeUp 或 onSwipeDown
-2. 等待操作完成
+2. 写入完成前收集 ReviewUiState
+3. 等待写入完成
 ```
 
 预期结果：
 
 ```text
-photos 为空
-currentPhoto 为空
-页面显示完成状态
-显示返回全部照片入口
-显示查看垃圾桶入口
+pages 里不再有照片页，currentKey 为空
+写入完成前 isCompleted 为 false
+写入成功后 isCompleted 为 true，页面回到入口页
+写入失败时 photo_1 回到会话，isCompleted 保持 false
+最后一天满足小结条件时停在小结插页，「下一天」隐藏，只留「回到照片」
 ```
 
 ***
@@ -1355,12 +1379,12 @@ P1
 
 ```text
 进度文字（如 2 / 10）不显示
-页面仅保留照片内容和手势指示器
+进入时只显示顶部当天进度条
 ```
 
 ***
 
-### 用例：清理页 ActionUndoBar 位置
+### 用例：清理页撤回胶囊位置
 
 优先级：
 
@@ -1372,22 +1396,24 @@ P1
 
 ```text
 完成一次有效操作（收藏或移动到垃圾桶）
-ActionUndoBar 显示
+撤回胶囊显示
 ```
 
 操作步骤：
 
 ```text
 1. 向上或向下滑动完成操作
-2. 检查 ActionUndoBar 位置
+2. 检查撤回胶囊位置
+3. 在下一张上开始上下拖动，再松手
 ```
 
 预期结果：
 
 ```text
-ActionUndoBar 位于屏幕底部、Trash 指示器下方
-不遮挡 Favorite 指示器
-不遮挡照片内容
+撤回胶囊位于屏幕底部
+上下拖动期间让开，松手后回来，倒计时细线从剩余比例接着走
+出现时底部 RAW 角标淡出
+横屏时收窄到 320dp 靠右下
 ```
 
 ***
@@ -1454,7 +1480,7 @@ P0
 
 ***
 
-### 用例：横滑轮转动画 - 拖动中双页同时可见（P0 回归）
+### 用例：左右翻页 - 拖动中双页同时可见（P0 回归）
 
 优先级：
 
@@ -1480,18 +1506,18 @@ P0
 预期结果：
 
 ```text
-拖动过程中当前页和进入页同时可见
-进入页 zIndex 高于当前页，不被遮挡
-任意图片比例下动画参数（pageScale、pageAlpha）一致
-图片比例不影响轮转动画的正确性
-PhotoPagerLayoutTest 单元测试已覆盖此逻辑
+拖动过程中当前页和进入页同时可见，相邻页 1:1 跟手
+进入页亮度随位移 0.7→1；两页都不缩放、不改透明度、不显影
+进入页的模糊环境光已经画好，跟照片一起滑入，边上没有灰边
+松手用 snappy 弹簧（1.0 / 1500）落定
+图片比例不影响翻页表现
 ```
+
+单元测试：ReviewGestureMathTest「左右翻页进入页亮度 0_7 到 1」，ReviewStageStateTest「中间张_完整三页」。
 
 ***
 
-### 用例：横滑轮转动画 - 过渡参数 pageScale 和 pageAlpha（P0 回归）
-
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
+### 用例：左右翻页 - 落定时位置连续（P0 回归）
 
 优先级：
 
@@ -1503,93 +1529,25 @@ P0
 
 ```text
 清理页显示中间位置的照片
-PhotoPagerLayoutTest 已验证过渡参数精确值
 ```
 
 操作步骤：
 
 ```text
-1. 左滑到中段（约半屏位置），观察过渡参数
-2. 右滑到中段，观察过渡参数
-3. 静止态确认无过渡变换
-```
-
-预期结果：
-
-```text
-中段过渡时当前页和进入页的 pageScale 均为 0.98
-中段过渡时当前页和进入页的 pageAlpha 均为 0.96
-非进入页（反方向页）不参与过渡，pageScale=1、pageAlpha=1
-静止态所有页 pageScale=1、pageAlpha=1、pageParallaxOffsetPx=0
-PhotoPagerLayoutTest 已精确验证上述数值
-```
-
-***
-
-### 用例：横滑轮转动画 - 切页边界位置连续性（P0 回归）
-
-优先级：
-
-```text
-P0
-```
-
-前置条件：
-
-```text
-清理页显示中间位置的照片
-PhotoPagerLayoutTest 已验证位置连续性
-```
-
-操作步骤：
-
-```text
-1. 左滑到切页边界（offsetX = -screenWidth），观察目标照片位置
-2. 切页完成后确认目标照片位置无缝衔接
+1. 左滑过阈值松手，录屏观察翻页落定
+2. 弹簧还没落定时按下，接着再左滑一次
 3. 右滑重复上述步骤
 ```
 
 预期结果：
 
 ```text
-切页边界瞬间目标照片水平偏移无缝衔接
-切页前后目标照片保持同一屏幕位置
-连续帧位置差异不超过 1 像素
-PhotoPagerLayoutTest 已验证左滑和右滑的切页连续性
+落定瞬间目标照片不跳、不闪
+弹簧没落定时按下可以接着拖，本地已切到的页不被 ViewModel 的旧页盖掉
+逐帧看没有位置突变
 ```
 
-***
-
-### 用例：TrashPreviewOverlay 本地缓冲与 ReviewScreen 一致（P0 回归）
-
-优先级：
-
-```text
-P0
-```
-
-前置条件：
-
-```text
-垃圾桶页 Preview 模式显示多张照片
-TrashPreviewOverlay 和 ReviewScreen 共享横向预览组件
-```
-
-操作步骤：
-
-```text
-1. 在清理页横滑切换照片，观察图片加载行为
-2. 在垃圾桶预览页横滑切换照片，观察图片加载行为
-3. 对比两处行为是否一致
-```
-
-预期结果：
-
-```text
-TrashPreviewOverlay 的本地缓冲策略与 ReviewScreen 完全一致
-两处横滑动画、缩放反馈、切页行为无差异
-横滑拖动中当前页和进入页同时可见
-```
+单元测试：ReviewStageStateTest「快滑到的本地页在恢复序号未变时不被盖掉」「翻页目标在落定前从序列里消失_留在原页不停在空白」。
 
 ***
 
@@ -1624,9 +1582,7 @@ P0
 
 ***
 
-### 用例：第一张和最后一张反向滑动仅回弹（P0 回归）
-
-> 暗房重构：本用例按第 0 节改写（边界只在会话首尾 / 不缩放不淡出 / 操作入队不忽略 / 会话结束见小结插页），P4 落地时更新。
+### 用例：会话第一张和最后一张反向滑动仅回弹（P0 回归）
 
 优先级：
 
@@ -1637,23 +1593,23 @@ P0
 前置条件：
 
 ```text
-清理页显示第一张或最后一张照片
+清理页会话包含两天以上的照片
 ```
 
 操作步骤：
 
 ```text
-1. 第一张时向右滑过阈值
-2. 最后一张时向左滑过阈值
+1. 会话第一张时向右滑过阈值
+2. 会话最后一张时向左滑过阈值
+3. 停在某一天最后一张（不是会话最后一张）向左滑过阈值
 ```
 
 预期结果：
 
 ```text
-照片弹回原位，不越界
-不切换到不存在的照片
-不崩溃
-当前显示的照片不变
+1、2：照片按阻尼跟手，露出「第一张 / 最后一张」提示，松手弹回原位，不越界
+1、2：不切换到不存在的照片，不崩溃，当前显示的照片不变
+3：不加阻尼，直接翻到下一天
 ```
 
 ***
@@ -1672,27 +1628,29 @@ P0
 
 ```text
 photo_1 已通过向上滑动收藏
-lastAction.actionType = Favorite
-previousIndex = 0
+undo.type = Favorite，还没过 4 秒
 ```
 
 操作步骤：
 
 ```text
-1. 点击 ActionUndoBar 的撤回
-2. 调用 onUndo
-3. 等待撤回完成
+1. 点击撤回胶囊的「撤回」
+2. 调用 onUndo(undo.seq)
+3. 等待队列执行完
+4. 另做一次收藏，过了 4 秒截止时间再调用 onUndo
 ```
 
 预期结果：
 
 ```text
-RemoveFavoritePhotoUseCase 被调用
+onUndo 返回 photo_1 的页 key
+RemoveFavoritePhotoUseCase 被调用（经 UndoPhotoActionUseCase）
 App 内收藏状态被取消
-photo_1 插回 previousIndex
-currentPhoto 切回 photo_1
-lastAction 被清空
-ActionUndoBar 隐藏
+photo_1 插回会话原位置
+currentKey 切回 photo_1
+undo 被清空
+撤回胶囊收起
+过了截止时间的 onUndo 不执行
 ```
 
 ***
@@ -1709,27 +1667,27 @@ P0
 
 ```text
 photo_1 已通过向下滑动移动到 App 内垃圾桶
-lastAction.actionType = MoveToTrash
-previousIndex = 0
+undo.type = MoveToTrash，还没过 4 秒
 ```
 
 操作步骤：
 
 ```text
-1. 点击 ActionUndoBar 的撤回
-2. 调用 onUndo
-3. 等待撤回完成
+1. 点击撤回胶囊的「撤回」
+2. 调用 onUndo(undo.seq)
+3. 等待队列执行完
 ```
 
 预期结果：
 
 ```text
-RestorePhotoFromTrashUseCase 被调用
-FakeAppTrashStateDataSource 中 photo_1 条目被移除
-photo_1 插回 previousIndex
-currentPhoto 切回 photo_1
-lastAction 被清空
-ActionUndoBar 隐藏
+onUndo 返回 photo_1 的页 key
+RestorePhotoFromTrashUseCase 被调用（经 UndoPhotoActionUseCase）
+App 内垃圾桶中 photo_1 条目被移除
+photo_1 插回会话原位置
+currentKey 切回 photo_1
+undo 被清空
+撤回胶囊收起
 撤回直接返回 Success，不需要系统授权
 ```
 
@@ -1764,65 +1722,39 @@ P0
 前置条件：
 
 ```text
-lastAction 存在
+undo 存在
 撤回用例返回失败
 ```
 
 操作步骤：
 
 ```text
-1. 调用 onUndo
-2. 等待操作完成
+1. 调用 onUndo(undo.seq)
+2. 等待队列执行完
 ```
 
 预期结果：
 
 ```text
-当前 photos 不被错误修改
-currentPhoto 不被错误切换
+点撤回当下照片先回到原位
+写入失败后这张照片重新移出会话，保持撤回前的处理结果
+当前页停在这张时切到它后面的那一页
+其他照片和顺序不被错误修改
 显示撤回失败提示
-isProcessingAction 最终为 false
-```
-
-***
-
-### 用例：previousIndex 超出范围时安全插入
-
-优先级：
-
-```text
-P1
-```
-
-前置条件：
-
-```text
-lastAction.previousIndex 大于当前 photos.size
-```
-
-操作步骤：
-
-```text
-1. 调用 onUndo
-```
-
-预期结果：
-
-```text
-照片插入到队列末尾
-不发生数组越界
-页面不崩溃
 ```
 
 ***
 
 ## 7 手势与 UI 测试用例
 
-手势阈值：
+手势阈值（`core/design/Motion.kt` 的 `GestureTokens`）：
 
 ```text
-垂直阈值：屏幕高度 12%，最小 72dp，最大 120dp
+垂直阈值：120dp，横屏按屏幕短边计算
+垂直甩动：速度超过 1000dp/s，且位移至少 24dp
 水平阈值：屏幕宽度 12%，最小 48dp，最大 96dp
+水平甩动：速度超过 600dp/s
+方向锁定：越过 touch slop 后，主轴位移至少是另一轴的 1.2 倍
 ```
 
 ### 用例：未达到阈值时照片回弹
@@ -1851,7 +1783,7 @@ P1
 ```text
 不触发收藏
 照片回到中心
-不显示 ActionUndoBar
+不显示撤回胶囊
 ```
 
 ***
@@ -1943,11 +1875,11 @@ photo_2 存在
 预期结果：
 
 ```text
-触发 onSwipeLeft
+翻页落定后触发 onPageSettled(photo_2 的页 key)
 显示 photo_2
 不触发 onSwipeUp
 不触发 onSwipeDown
-不显示 ActionUndoBar
+不显示撤回胶囊
 ```
 
 ***
@@ -2003,12 +1935,12 @@ P1
 照片不被拉伸变形
 横图、竖图、方图均按原始比例显示
 图片使用完整显示策略
-空余区域由背景填充
+没铺满的地方是同一张照片的模糊环境光（API 31 以下为暗房底色）
 ```
 
 ***
 
-### 用例：Favorite 指示器无背景
+### 用例：上滑 / 下滑提示
 
 优先级：
 
@@ -2025,42 +1957,18 @@ P1
 检查点：
 
 ```text
-Favorite 指示器位于顶部居中
-只显示箭头和文字
-没有按钮背景
-没有卡片背景
-没有胶囊背景
+静止时不显示方向提示，也没有「上滑收藏 / 下滑移走」
+未过阈值：32dp 空心细线圆（上滑琥珀，下滑相纸白 50%）+ 横向胶囊文案「继续上滑收藏 / 继续下滑」
+圆的描边进度 = 拖动距离 / 120dp
+过阈值：56dp 实心圆（上滑琥珀 + 6dp 光晕、照片描琥珀边；下滑相纸白），主文案「松手收藏 / 松手移到垃圾桶」，下滑副文案「清空前都能找回」
+拖回阈值内原路退回
+从收藏进入时上滑为空心琥珀星 +「松手取消收藏」
+下滑全程不出现红色或警示色
 ```
 
 ***
 
-### 用例：Trash 指示器无背景
-
-优先级：
-
-```text
-P1
-```
-
-前置条件：
-
-```text
-清理页已渲染
-```
-
-检查点：
-
-```text
-Trash 指示器位于底部居中
-只显示垃圾桶图标和文字
-没有按钮背景
-没有卡片背景
-没有胶囊背景
-```
-
-***
-
-### 用例：ActionUndoBar 样式正确
+### 用例：撤回胶囊样式正确
 
 优先级：
 
@@ -2077,11 +1985,11 @@ P1
 检查点：
 
 ```text
-显示黑色半透明胶囊
-位于 Trash 指示器下方
-显示操作文案
-显示撤回按钮
-约 3 秒后自动消失
+56dp 玻璃胶囊（#1A1816 78%），左侧 40dp 圆形照片小样
+主文案 14sp 500，副文案 11sp dim
+右侧相纸白「撤回」按钮
+底部 2dp 细线 4 秒倒计时，到时自动收起
+移到垃圾桶时小样去色压暗，描边和倒计时为中性灰；收藏时为琥珀
 ```
 
 ***
@@ -2121,7 +2029,7 @@ P1
 前置条件：
 
 ```text
-FakeTrashRepository 返回 trashedPhotos（来自 App 内垃圾桶）
+FakePhotoRepository 的垃圾桶照片流返回照片（来自 App 内垃圾桶）
 ```
 
 操作步骤：
@@ -2134,7 +2042,7 @@ FakeTrashRepository 返回 trashedPhotos（来自 App 内垃圾桶）
 预期结果：
 
 ```text
-trashedPhotos 不为空
+photos 不为空
 isLoading 最终为 false
 errorMessage 为空
 ```
@@ -2152,7 +2060,7 @@ P1
 前置条件：
 
 ```text
-FakeTrashRepository 返回空列表
+FakePhotoRepository 的垃圾桶照片流返回空列表
 ```
 
 操作步骤：
@@ -2252,7 +2160,7 @@ RestorePhotoFromTrashUseCase 成功（从 DataStore 删除条目，直接返回 
 
 ```text
 RestorePhotoFromTrashUseCase 被调用
-FakeAppTrashStateDataSource 中 photo_1 条目被移除
+App 内垃圾桶中 photo_1 条目被移除
 photo_1 从垃圾桶列表移除
 显示恢复成功提示
 无需系统授权
@@ -2284,7 +2192,7 @@ RestorePhotoFromTrashUseCase 返回失败（例如 DataStore 写入失败）
 
 ```text
 photo_1 仍保留在垃圾桶列表
-FakeAppTrashStateDataSource 中 photo_1 条目未被移除
+App 内垃圾桶中 photo_1 条目未被移除
 显示恢复失败提示
 页面不崩溃
 ```
@@ -2335,8 +2243,7 @@ P1
 ```text
 垃圾桶页 Preview 模式显示 photo_1
 照片列表为 [photo_1, photo_2, photo_3]
-使用共享横向预览组件（PhotoPager + HorizontalSwipeState）
-TrashPreviewOverlay 与 ReviewScreen 使用相同的本地缓冲策略
+使用 PhotoPager + HorizontalSwipeState
 ```
 
 操作步骤：
@@ -2352,9 +2259,7 @@ TrashPreviewOverlay 与 ReviewScreen 使用相同的本地缓冲策略
 左滑后 previewPhotoId 切换到 photo_2.id
 右滑后 previewPhotoId 切换回 photo_1.id
 首尾照片滑动到边界时有橡皮筋回弹效果
-跟手滑动、边界回弹、滑入/滑出动画与清理页一致
 横滑拖动中当前页和进入页同时可见，进入页 zIndex 高于当前页
-TrashPreviewOverlay 的本地缓冲行为与 ReviewScreen 一致
 ```
 
 ***
@@ -2655,7 +2560,9 @@ P0
 ```text
 showEmptyTrashConfirmDialog 为 true
 显示确认弹窗
-弹窗提示操作不可逆
+标题「永久删除 2 张照片？」
+正文「会释放 X。删除后无法撤回，系统还会再请求一次授权。」
+左侧「取消」相纸白文字按钮，右侧「删除」实心删除红胶囊
 ```
 
 ***
@@ -2810,15 +2717,17 @@ P1
 操作步骤：
 
 ```text
-1. 调用 encodeEntry(photoId=123, movedToTrashAt=1700000000000)
-2. 检查返回字符串
+1. 调用 upsertEntry(photoId=123, movedToTrashAt=1700000000000, wasFavorited=true, favoritedAt=1690000000000)
+2. 调用 upsertEntry(photoId=456, movedToTrashAt=1700000000000)
+3. 读取 app_trash_entries 原始字符串
 ```
 
 预期结果：
 
 ```text
-返回 "123,1700000000000"
-photoId 和 movedToTrashAt 之间用逗号分隔
+photoId=123 写成 "123,1700000000000,true,1690000000000"
+photoId=456 写成 "456,1700000000000,false,-"
+四段用逗号分隔，favoritedAt 为 null 时写 -
 ```
 
 ***
@@ -2834,13 +2743,19 @@ P1
 操作步骤：
 
 ```text
-1. 调用 parseEntry("123,1700000000000")
+1. 解析 "123,1700000000000"（旧的 2 段格式）
+2. 解析 "123,1700000000000,true"
+3. 解析 "123,1700000000000,true,1690000000000"
+4. 解析 "123,1700000000000,false,-"
 ```
 
 预期结果：
 
 ```text
-返回 AppTrashEntry(photoId=123, movedToTrashAt=1700000000000)
+1. AppTrashEntry(photoId=123, movedToTrashAt=1700000000000)，wasFavorited=false，favoritedAt=null
+2. wasFavorited=true，favoritedAt=null
+3. wasFavorited=true，favoritedAt=1690000000000
+4. wasFavorited=false，favoritedAt=null
 ```
 
 ***
@@ -2856,16 +2771,19 @@ P1
 操作步骤：
 
 ```text
-1. 调用 parseEntry("abc,1700000000000")
-2. 调用 parseEntry("123")
-3. 调用 parseEntry("123,abc")
-4. 调用 parseEntry("")
+1. 解析 "abc,1700000000000"
+2. 解析 "123"
+3. 解析 "123,abc"
+4. 解析 ""
+5. 解析 "123,1700000000000,yes"
+6. 解析 "123,1700000000000,true,abc"
+7. 解析 "1,2,true,3,4"
 ```
 
 预期结果：
 
 ```text
-每个调用都抛出 IllegalArgumentException
+每个都抛出 IllegalArgumentException
 不静默容错
 错误信息包含原始值以便排查
 ```
@@ -2963,7 +2881,7 @@ photoId=123 条目不受影响
 
 ***
 
-### 用例：removeEntry 删除单条
+### 用例：removeIn 删除单条
 
 优先级：
 
@@ -2980,7 +2898,7 @@ DataStore 中存在 photoId=123 和 photoId=456 的条目
 操作步骤：
 
 ```text
-1. 调用 removeEntry(photoId=123)
+1. 在一次 edit 里调用 removeIn(photoIds=setOf(123))
 2. 收集 observeEntries()
 ```
 
@@ -2993,7 +2911,7 @@ photoId=456 的条目保留
 
 ***
 
-### 用例：removeEntry 删除不存在的 photoId 无副作用
+### 用例：removeIn 删除不存在的 photoId 无副作用
 
 优先级：
 
@@ -3010,7 +2928,7 @@ DataStore 中存在 photoId=123 的条目
 操作步骤：
 
 ```text
-1. 调用 removeEntry(photoId=999)
+1. 在一次 edit 里调用 removeIn(photoIds=setOf(999))
 2. 收集 observeEntries()
 ```
 
@@ -3023,7 +2941,7 @@ photoId=123 的条目不受影响
 
 ***
 
-### 用例：removeEntries 批量删除
+### 用例：removeIn 批量删除
 
 优先级：
 
@@ -3040,7 +2958,7 @@ DataStore 中存在 photoId=123、456、789 的条目
 操作步骤：
 
 ```text
-1. 调用 removeEntries(photoIds=setOf(123, 456))
+1. 在一次 edit 里调用 removeIn(photoIds=setOf(123, 456))
 2. 收集 observeEntries()
 ```
 
@@ -3053,7 +2971,7 @@ photoId=789 的条目保留
 
 ***
 
-### 用例：removeEntries 空集合不操作
+### 用例：removeIn 空集合不操作
 
 优先级：
 
@@ -3070,7 +2988,7 @@ DataStore 中存在 photoId=123 的条目
 操作步骤：
 
 ```text
-1. 调用 removeEntries(photoIds=emptySet())
+1. 在一次 edit 里调用 removeIn(photoIds=emptySet())
 2. 收集 observeEntries()
 ```
 
@@ -3078,12 +2996,12 @@ DataStore 中存在 photoId=123 的条目
 
 ```text
 photoId=123 的条目不受影响
-不触发 DataStore 写入
+不改写 app_trash_entries
 ```
 
 ***
 
-### 用例：removeMissingEntries 清理失效条目
+### 用例：removeMissingIn 清理失效条目
 
 优先级：
 
@@ -3100,7 +3018,7 @@ DataStore 中存在 photoId=123、456、789 的条目
 操作步骤：
 
 ```text
-1. 调用 removeMissingEntries(existingPhotoIds=setOf(123, 789))
+1. 在一次 edit 里调用 removeMissingIn(existingPhotoIds=setOf(123, 789))
 2. 收集 observeEntries()
 ```
 
@@ -3113,7 +3031,7 @@ photoId=123 和 789 的条目保留
 
 ***
 
-### 用例：removeMissingEntries 全部有效时不变
+### 用例：removeMissingIn 全部有效时不变
 
 优先级：
 
@@ -3130,7 +3048,7 @@ DataStore 中存在 photoId=123、456 的条目
 操作步骤：
 
 ```text
-1. 调用 removeMissingEntries(existingPhotoIds=setOf(123, 456))
+1. 在一次 edit 里调用 removeMissingIn(existingPhotoIds=setOf(123, 456))
 2. 收集 observeEntries()
 ```
 
@@ -3165,7 +3083,7 @@ filterMode = AllPhotos
 操作步骤：
 
 ```text
-1. 调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos)
+1. 调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos, AllPhotos)
 ```
 
 预期结果：
@@ -3199,7 +3117,7 @@ filterMode = AllPhotos
 操作步骤：
 
 ```text
-1. 调用 StartReviewSessionUseCase(startPhotoId, OldestFirst, AllPhotos)
+1. 调用 StartReviewSessionUseCase(startPhotoId, OldestFirst, AllPhotos, AllPhotos)
 ```
 
 预期结果：
@@ -3282,7 +3200,7 @@ OnThisDay 会话的 photos 只有往年同月日的命中项
 
 ***
 
-### 用例：startPhotoId 不在过滤后列表中时抛错
+### 用例：startPhotoId 被「只看没看过」滤掉时落到最近的未看照片
 
 优先级：
 
@@ -3293,8 +3211,7 @@ P0
 前置条件：
 
 ```text
-照片列表包含 photo_1（未看过）、photo_2（已看过）
-startPhotoId = photo_2.id
+照片按 NewestFirst 为 photo_1（未看过）、photo_2（已看过）、photo_3（未看过）
 sortOrder = NewestFirst
 filterMode = AllPhotos
 unseenOnly = true
@@ -3303,15 +3220,16 @@ unseenOnly = true
 操作步骤：
 
 ```text
-1. 调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos, AllPhotos, unseenOnly = true)
+1. startPhotoId = photo_2.id，调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos, AllPhotos, unseenOnly = true)
+2. 去掉 photo_3 后再调用一次
 ```
 
 预期结果：
 
 ```text
-抛出 IllegalStateException
-错误信息包含 photoId、sortOrder、filterMode、listSize
-不回退到 index 0
+1. photos 为 photo_1、photo_3，currentIndex 指向 photo_3（排序后 photo_2 后面最近的一张未看）
+2. photos 只有 photo_1，currentIndex 指向它（后面没有未看时取前面最近的一张）
+两次都不抛错
 ```
 
 ***
@@ -3336,14 +3254,15 @@ startPhotoId = photo_1.id
 操作步骤：
 
 ```text
-1. 调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos)
+1. 调用 StartReviewSessionUseCase(startPhotoId, NewestFirst, AllPhotos, AllPhotos)
 ```
 
 预期结果：
 
 ```text
-抛出 IllegalArgumentException
-因为 photo_1 已被 PhotoRepository 过滤掉，不在最终列表中
+抛出 IllegalStateException
+错误信息包含 photoId、scope、sortOrder、filterMode、unseenOnly、listSize
+因为 photo_1 已被 PhotoRepository 过滤掉，不在排序后的列表中
 ```
 
 ***
@@ -3791,7 +3710,8 @@ App 被切到后台后恢复
 权限模块
 MediaStore 查询模块
 清理页手势模块
-横滑轮转动画（PhotoPagerLayoutTest 单元测试覆盖）
+清理页左右翻页（ReviewStageStateTest、ReviewGestureMathTest 覆盖）
+垃圾桶预览横滑（PhotoPagerLayoutTest 覆盖）
 ReviewViewModel
 撤回逻辑
 DataStore 教学状态
@@ -3847,7 +3767,8 @@ P1 测试用例主要路径通过
 操作失败路径测试通过
 AppTrashStateDataSource 编码/解析/CRUD 测试通过
 PhotoRepository App 内垃圾桶过滤测试通过
-PhotoPagerLayoutTest 横滑轮转动画测试通过（边界页、过渡参数、位置连续性、任意图片比例）
+ReviewStageStateTest、ReviewGestureMathTest 清理页手势与翻页测试通过
+PhotoPagerLayoutTest 垃圾桶预览横滑测试通过（边界页、过渡参数、位置连续性、任意图片比例）
 无严重崩溃
 无照片误删风险
 ```
@@ -3856,16 +3777,15 @@ PhotoPagerLayoutTest 横滑轮转动画测试通过（边界页、过渡参数�
 
 ```text
 照片被意外永久删除（App 内垃圾桶应为软删除，仅清空垃圾桶时才触发永久删除）
-移动失败后仍切换到下一张
+移动失败后照片没有回到会话原位置
 撤回失败后队列错乱
-快速连续滑动导致重复处理
+快速连续滑动丢操作或重复处理
 首次教学每次都出现
 无权限状态下仍查询照片
 App 在核心流程中崩溃
 首页显示了已在 App 内垃圾桶中的照片
-横滑轮转动画中当前页或进入页不可见
-切页边界位置不连续导致闪烁
-TrashPreviewOverlay 与 ReviewScreen 横滑行为不一致
+左右翻页时当前页或进入页不可见
+翻页落定时位置跳动导致闪烁
 ```
 
 ***

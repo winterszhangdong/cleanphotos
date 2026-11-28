@@ -61,6 +61,7 @@ final class ScopeDialUIView: UIView {
         clipsToBounds = true
 
         addSubview(contentView)
+        // 渐隐只挂在透明的 contentView 上。挂到自己（实色底）的 layer 上会连底色一起镂空。
         contentView.layer.mask = maskLayer
 
         trackView.isUserInteractionEnabled = false
@@ -226,6 +227,7 @@ struct ScopeDialView: UIViewRepresentable {
         onAttach(uiView)
     }
 
+    /// 不给固定高度的话，纯 UIView 放进 VStack 会撑满剩余高度。
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ScopeDialUIView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? UIScreen.main.bounds.width, height: DarkroomDimens.scopeRowHeight)
     }

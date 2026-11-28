@@ -88,7 +88,10 @@ private fun CoroutineScope.springBack(state: PredictiveBackState) = launch {
     animate(state.progress, 0f, animationSpec = MotionSprings.Settle.spec()) { v, _ -> state.progress = v }
 }
 
-/** 整页随返回手势缩小（实际布局尺寸），外层仍占满。 */
+/**
+ * 整页随返回手势缩小（实际布局尺寸），外层仍占满。
+ * 不要改成 graphicsLayer 缩放：共享元素按布局边界计算，提交时会先跳回全尺寸再收。
+ */
 fun Modifier.predictiveShrink(state: PredictiveBackState): Modifier = this
     .layout { measurable, constraints ->
         val p = state.progress
@@ -136,6 +139,7 @@ fun rememberBackdropRecorder(): GraphicsLayer = rememberGraphicsLayer()
 
 /**
  * [capture] 为 true 时，这一帧把内容录进 [layer]，下一帧在协程里转成位图。
+ * NavHost 不组合非当前的目的地，预测性返回要露出上一页，只能在离开前把它录下来。
  * 不当成常驻的每帧离屏层。整页不要每帧录：滚动时会把可见格子重画进离屏层。
  */
 @Composable

@@ -196,7 +196,7 @@ suspend fun PointerInputScope.detectPagerGestures(
                 val allUp = pressedChanges.isEmpty()
 
                 if (allUp) {
-                    // 所有手指抬起。抬起事件自带的最后一段位移也要计入，否则快甩会被判成点按（lessons 2026-10-11）。
+                    // 所有手指抬起。抬起事件自带的最后一段位移也要计入，否则快甩会被判成点按。
                     // 放大后的平移同样要算上这一段，不能丢掉，也不能把过了 slop 的一下当成点按。
                     event.changes.firstOrNull { it.id == firstDown.id }?.let { up ->
                         val delta = up.position - up.previousPosition

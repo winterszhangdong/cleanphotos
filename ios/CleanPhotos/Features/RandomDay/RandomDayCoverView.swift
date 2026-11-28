@@ -410,6 +410,8 @@ struct RandomDayCoverView: View {
         stripMotion.settle(from: stripMotion.dx, velocity: 0, snappy: false, reduce: reduceMotion)
     }
 
+    /// 换天时旧环境光留在底下，新的一层在上面淡入，淡完再移除旧层。
+    /// 不要改成换 `.id` 做淡出淡入：交叉的那几帧会露出暗房底色，整页背景闪一下。
     private func ambientGlow(size: CGSize) -> some View {
         ZStack {
             ForEach(glowLayers) { layer in

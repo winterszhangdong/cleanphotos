@@ -24,12 +24,16 @@ Swipe up to favorite, swipe down to trash, one photo at a time. CleanPhotos is a
 
 ## Features
 
-- Photos grouped by day, with unseen markers, sorting (newest / oldest first) and an "unseen only" filter
+- Photos grouped by day, with sorting (newest / oldest first), an "unseen only" filter and an immersive grid view
+- Scopes on the Photos tab: All, Similar, Large files, Screenshots, Chats and On this day
+- **Similar photos**: near-identical shots taken within 10 seconds of each other are grouped, the sharpest one is suggested, and you compare them full screen before sending the rest to the trash
 - **Random day** (35mm film-strip cover, offline city/county lookup, chronological single-day review, and one-time invite card)
 - Full-screen review: swipe left/right to browse (across days), swipe up to favorite, swipe down to move to the in-app trash
 - Undo after every action
 - A day summary page between days once a day of 6+ photos has been fully reviewed
-- Favorites tab, pinch and double-tap zoom, predictive back on Android 14+
+- Videos and motion photos play in review and trash preview; a video can be compressed to 1080p (the original goes to the in-app trash)
+- Favorites tab with a contact sheet: file a day's favorites into gallery albums
+- Pinch and double-tap zoom, predictive back on Android 14+
 - In-app trash: restore photos, or empty it to permanently delete them from the system gallery (with a confirmation and the system's delete prompt)
 - Dark "darkroom" UI built with Jetpack Compose
 - Simplified Chinese and English UI, following the system language, switchable in the app
@@ -64,6 +68,8 @@ make help                    # list all targets
 ```
 
 Tech stack: Kotlin, Jetpack Compose, MVVM + UseCase, Coroutines/Flow, Hilt, Navigation Compose, Coil, MediaStore, DataStore, Haze. Architecture: `Compose → ViewModel → UseCase → Repository → MediaStore / DataStore` (see `docs/architecture.md`). Design and interaction specs live in `docs/` (in Chinese).
+
+The repository also contains a SwiftUI port for iOS in `ios/`; see [ios/README.md](ios/README.md).
 
 ## Contributing
 

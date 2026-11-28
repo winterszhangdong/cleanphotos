@@ -1,32 +1,47 @@
 #!/bin/bash
-# 相似对比页下滑的模拟器验收。只跑 emulator-5554，不碰 emulator-5564。
+# 相似对比页下滑的模拟器验收。用法：scripts/verify-similar-compare.sh [app-debug.apk]
+# 只连一台设备时直接用它；连着多台时用 ANDROID_SERIAL=<serial> 指定。只在模拟器上跑。
 #
 # 一条脚本走完：按住时的提示、连滑合成一条撤回、停在 1/1、再滑回到列表且这组消失。
 # 截图只留三张，飞出从同一次录屏抽一帧。不 pm clear。四张图已经在媒体库里就不再整库扫描。
 # 删进应用垃圾桶之后，下次从垃圾桶移出来再用。
 #
-# 这台模拟器上除此四张以外的图片会挪到 /data/local/tmp/cp-verify-stash（不删），
+# 模拟器上除此四张以外的图片会挪到 /data/local/tmp/cp-verify-stash（不删），
 # 避免相似扫描把整库再哈希一遍。要放回去需要自行拷回 DCIM 再扫描。
 
 set -euo pipefail
 
-SERIAL=emulator-5554
+APK=${1:-}
 PKG=com.winters.cleanphotos
 OUT=${VERIFY_OUT:-/tmp/cp-verify}
-MIN_FREE_KB=348160 # 340MB。这台系统盘大约 6GB，装不满 1GB 空闲；低于约 280MB 时安装会被拒绝。
+MIN_FREE_KB=348160 # 340MB。模拟器系统盘常只有几 GB；低于约 280MB 时安装会被拒绝。
 DIR=/sdcard/DCIM/cleanphotos-verify
 STASH=/data/local/tmp/cp-verify-stash
 BASE_TAKEN=1763200000000
 
-adb() { command adb -s "$SERIAL" "$@"; }
-
-if command adb devices | awk 'NR>1 && $2=="device" {print $1}' | grep -qx emulator-5564; then
-  :
+connected=$(command adb devices | awk 'NR>1 && $2=="device" {print $1}')
+SERIAL=${ANDROID_SERIAL:-}
+if [[ -z "$SERIAL" ]]; then
+  count=$(printf '%s\n' "$connected" | grep -c . || true)
+  if [[ "$count" -ne 1 ]]; then
+    echo "连着 ${count} 台设备。用 ANDROID_SERIAL=<serial> 指定一台模拟器。" >&2
+    exit 1
+  fi
+  SERIAL=$connected
 fi
-if ! command adb devices | awk 'NR>1 && $2=="device" {print $1}' | grep -qx "$SERIAL"; then
-  echo "没有 $SERIAL。这条验收只跑 Medium_Phone 这一台，不会改 emulator-5564。" >&2
+if ! printf '%s\n' "$connected" | grep -qx "$SERIAL"; then
+  echo "没有 ${SERIAL}。" >&2
   exit 1
 fi
+case "$SERIAL" in
+  emulator-*) ;;
+  *)
+    echo "${SERIAL} 不是模拟器。这条验收会把相册里的其他图片挪走，只在模拟器上跑。" >&2
+    exit 1
+    ;;
+esac
+
+adb() { command adb -s "$SERIAL" "$@"; }
 
 mkdir -p "$OUT/fixtures"
 rm -f "$OUT"/0*.png "$OUT/ui.xml" "$OUT/visible.txt"
@@ -135,6 +150,10 @@ avail=$(adb shell df -k /data | awk 'NR==2 {print $4}')
 say "可用空间 ${avail}KB"
 if [[ "$avail" -lt "$MIN_FREE_KB" ]]; then
   fail "可用空间低于 340MB，安装会被拒绝"
+fi
+
+if [[ -n "$APK" ]]; then
+  adb install -r "$APK"
 fi
 
 for key in animator_duration_scale transition_animation_scale window_animation_scale; do

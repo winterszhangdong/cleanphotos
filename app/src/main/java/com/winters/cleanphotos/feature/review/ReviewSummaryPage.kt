@@ -119,7 +119,7 @@ internal fun ReviewSummaryPage(
     } else {
         DayDisplay.summaryEyebrow(summary.date, locale)
     }
-    // 背景放大 1.2 倍，不裁切会在翻页时盖到相邻照片边缘（lessons 2026-10-12）
+    // 背景放大 1.2 倍，不裁切会在翻页时盖到相邻照片边缘
     Box(Modifier.fillMaxSize().clipToBounds().background(DarkroomColors.Room)) {
         SummaryBackdrop(summary.previews.firstOrNull()?.photo)
         Column(

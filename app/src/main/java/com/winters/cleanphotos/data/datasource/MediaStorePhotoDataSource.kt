@@ -21,6 +21,10 @@ import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * 系统相册查询。这里的方法都是同步 binder 调用，调用方要把整段调用放进 IO，
+ * 只包第一段的话，后面的调用照样跑在主线程上。
+ */
 @Singleton
 class MediaStorePhotoDataSource @Inject constructor(
     @ApplicationContext private val context: Context

@@ -105,7 +105,7 @@ class ReviewGestureDriver {
         SystemClock.sleep(1000)
         pinch(500f, 150f)                          // 合拢回 1×
         SystemClock.sleep(1200)
-        pinch(150f, 450f, firstFingerMove = 40f)   // 第一根手指先移动过 slop 再落第二根（lessons 2026-05-09）
+        pinch(150f, 450f, firstFingerMove = 40f)   // 第一根手指先移动过 slop 再落第二根，验证不会先被认成拖动
         SystemClock.sleep(1200)
         pinch(450f, 120f)                          // 缩到 < 1 松手回弹
         SystemClock.sleep(1500)

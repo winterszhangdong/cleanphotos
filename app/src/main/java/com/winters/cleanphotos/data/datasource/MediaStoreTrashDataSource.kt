@@ -20,7 +20,8 @@ import javax.inject.Singleton
 /**
  * 通过 MediaStore 操作垃圾桶相关功能。
  *
- * 职责：永久删除（批量）。移入 / 移出垃圾桶是 App 内语义，不碰 MediaStore（lessons 2026-05-06）。
+ * 职责：永久删除（批量）。移入 / 移出垃圾桶是 App 内语义，不碰 MediaStore：
+ * 普通第三方 App 改系统垃圾桶也要逐批弹系统授权，做不到「移入不弹窗、清空时才确认一次」。
  * Android 11+ 通过 MediaStore.createDeleteRequest 获取系统授权 IntentSender；
  * Android 8–10 先要 WRITE_EXTERNAL_STORAGE（没有时返回 WritePermissionRequired，由页面申请后重试），再直接删除。
  */

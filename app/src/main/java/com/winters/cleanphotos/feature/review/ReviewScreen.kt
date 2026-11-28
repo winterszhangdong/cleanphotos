@@ -404,6 +404,7 @@ fun ReviewScreen(
                     val cached = coil.Coil.imageLoader(context).memoryCache
                         ?.get(coil.memory.MemoryCache.Key(com.winters.cleanphotos.core.design.photoThumbKey(entryPhotoId)))
                         ?.bitmap ?: return@remember null
+                    // 网格缓存里是硬件位图，直接 asImageBitmap 会在绘制时崩溃，先拷成软件位图
                     val software = if (cached.config == android.graphics.Bitmap.Config.HARDWARE) {
                         cached.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
                     } else {

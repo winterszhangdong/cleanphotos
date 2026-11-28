@@ -53,6 +53,8 @@ struct ReviewView: View {
     /// 返回、日期、文件名。进入时关；点一下开，再点或开始拖动就关，松手不自动再开。
     @State private var showDetails = false
     /// 单击抬手后等 120ms 再改显隐。双击或拖动开始会取消；已经改过的，双击再无动画撤回去。
+    /// 取消只走已经认出来的双击、拖动和捏合。不要用 `DragGesture(minimumDistance: 0)` 听下一指按下：
+    /// 它会把这一下单击本身也当成第二下，详情刚要出现就被撤掉。
     @State private var detailsTask: Task<Void, Never>?
     @State private var initialDatePeek = false
     @State private var datePeekTask: Task<Void, Never>?

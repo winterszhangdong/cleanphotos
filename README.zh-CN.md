@@ -15,15 +15,20 @@
   <img src="docs/screenshots/6-trash.jpg" width="15%" alt="垃圾桶">
 </p>
 
-Apache License 2.0，见 [LICENSE](LICENSE)。第三方字体、照片和依赖见 [NOTICE](NOTICE)。报告问题和提交改动见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
 ## 功能
 
-- 首页按日期分组展示照片
-- 「随机一天」（35mm 胶片封皮、离线城市/县区反查、单日正序清理与一次性引导卡）
-- 清理页左右滑动浏览，上滑收藏，下滑移入 App 内垃圾桶
-- 操作后可撤回
-- 垃圾桶里的照片可以恢复；清空垃圾桶才会永久删除系统里的照片，并且要再确认一次
+- 照片按天分组，可按最新 / 最早排序，可「只看没看过」，也可切到不分组的沉浸视图
+- 照片页的范围：全部、相似、大文件、截图、聊天、那年今天
+- **相似照片**：10 秒内拍下的相近照片自动成组，推荐最清晰的一张，全屏对比后把其余的移进垃圾桶
+- **随机一天**（35mm 胶片封皮、离线城市/县区反查、单日正序清理与一次性引导卡）
+- 全屏清理：左右滑动浏览（可跨天），上滑收藏，下滑移入 App 内垃圾桶
+- 每次操作后都可以撤回
+- 一天至少 6 张、全部看完后，两天之间插一页当天小结
+- 清理页和垃圾桶预览播放视频与动态照片；视频可以压成 1080p（原片进 App 内垃圾桶）
+- 收藏页和印样表：把某一天的收藏装进系统相册文件夹
+- 双指和双击缩放，Android 14+ 支持预测性返回
+- App 内垃圾桶：可以恢复；清空垃圾桶才会永久删除系统里的照片，并且要再确认一次，还有系统的删除确认
+- 用 Jetpack Compose 做的深色「暗房」界面
 - 界面支持简体中文和英文，默认跟随系统语言（中文系统含繁体显示中文，其他语言显示英文），也可在照片页「⋯」菜单里切换；欢迎贡献其他语言的翻译（新增 `res/values-<语言>/strings.xml` 即可）
 
 ## 安装
@@ -34,74 +39,34 @@ Apache License 2.0，见 [LICENSE](LICENSE)。第三方字体、照片和依赖�
 
 ## 权限
 
-应用只申请读取照片和视频。Android 10+ 会附带可选的 `ACCESS_MEDIA_LOCATION`，仅用于在离线内置地名表（`places_v1.bin`）中为「随机一天」查找城市/县区名，拒绝后静默不显示地名。Android 8–10 上第一次清空垃圾桶时会额外申请 `WRITE_EXTERNAL_STORAGE`，这些版本删除照片需要它；Android 11+ 改用系统删除确认弹窗。清单未声明 `INTERNET`。收藏、垃圾桶和整理记录写在本机 DataStore，照片文件留在系统相册里，直到清空垃圾桶。详见 [隐私说明](PRIVACY.md)。
-
-## 技术栈
-
-- Kotlin + Jetpack Compose
-- MVVM + UseCase
-- Coroutines / Flow
-- Coil（图片加载）
-- MediaStore（系统相册访问）
-- DataStore（本地状态持久化）
-- Hilt（依赖注入）
-- Navigation Compose
+应用只申请读取照片和视频（Android 13+ 为 `READ_MEDIA_IMAGES` 和 `READ_MEDIA_VIDEO`，Android 14+ 另有部分访问的 `READ_MEDIA_VISUAL_USER_SELECTED`，Android 12L 及以下为 `READ_EXTERNAL_STORAGE`）。Android 10+ 会附带可选的 `ACCESS_MEDIA_LOCATION`，仅用于在离线内置地名表（`places_v1.bin`）中为「随机一天」查找城市/县区名，拒绝后静默不显示地名。Android 8–10 上第一次清空垃圾桶时会额外申请 `WRITE_EXTERNAL_STORAGE`，这些版本删除照片需要它；Android 11+ 改用系统删除确认弹窗。清单未声明 `INTERNET`，也没有任何统计。收藏、垃圾桶和整理记录写在本机 DataStore，照片文件留在系统相册里，直到清空垃圾桶。详见 [隐私说明](PRIVACY.md)。
 
 ## 从源码构建
 
-### 环境要求
+环境要求：
 
-- Android Studio 当前稳定版
 - JDK 17 或更高（CI 用 Temurin 21）
-- Gradle 9.4.1（通过 `./gradlew` 自动下载）
 - Android SDK 36
-- 连接的 Android 设备或模拟器（运行 instrumentation 测试时需要）
-
-### 常用命令
-
-项目提供了 Makefile 封装常用操作，直接 `make` 查看所有可用命令：
+- Gradle 9.4.1（通过 `./gradlew` 自动下载）
 
 ```bash
-make help                    # 显示所有命令
-make android-debug           # 构建 debug APK
+make android-debug           # 构建 debug APK（./gradlew assembleDebug）
 make android-release         # 构建 release APK
-make android-install         # 安装 debug APK 到设备
-make android-install-release # 安装 release APK 到设备
-make test                    # 运行单元测试
-make android-test            # 运行 instrumentation 测试
-make lint                    # 运行 Lint 检查
-make clean                   # 清理构建产物
-make deps                    # 查看依赖树
-make logcat                  # 查看应用日志
-make clear-data              # 清除应用数据
+make android-install         # 安装 debug APK 到连接的设备
+make android-install-release # 安装 release APK 到连接的设备
+make test                    # 单元测试（./gradlew testDebugUnitTest）
+make lint                    # Android Lint（./gradlew lint）
+make android-test            # instrumentation 测试（需要连接设备或模拟器）
+make help                    # 列出全部命令
 ```
 
-也可以直接使用 Gradle：
+技术栈：Kotlin、Jetpack Compose、MVVM + UseCase、Coroutines/Flow、Hilt、Navigation Compose、Coil、MediaStore、DataStore、Haze。架构是 `Compose → ViewModel → UseCase → Repository → MediaStore / DataStore`（见 `docs/architecture.md`）。设计和交互规格在 `docs/`。
 
-```bash
-./gradlew assembleDebug
-./gradlew testDebugUnitTest
-./gradlew lint
-```
+仓库里还有 iOS 的 SwiftUI 版，在 `ios/`，见 [ios/README.md](ios/README.md)。
 
-## 项目文档
+## 参与贡献
 
-```
-docs/product.md          产品目标和页面定义
-docs/ui-design.md        视觉、动效和逐屏 UI 规格
-docs/architecture.md     工程架构
-docs/interaction.md      具体交互逻辑
-docs/data-model.md       数据结构和接口
-docs/test-plan.md        测试设计说明
-```
-
-## 架构
-
-```
-Compose → ViewModel → UseCase → Repository → MediaStore / DataStore
-```
-
-详见 `docs/architecture.md`。
+见 [CONTRIBUTING.md](CONTRIBUTING.md) 和[行为准则](CODE_OF_CONDUCT.md)。安全问题按 [SECURITY.md](SECURITY.md) 报告。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 校验 APK
 
@@ -112,6 +77,10 @@ Compose → ViewModel → UseCase → Repository → MediaStore / DataStore
 ```
 
 可以用 `apksigner verify --print-certs cleanphotos.apk` 核对。
+
+## 许可证
+
+Apache License 2.0，见 [LICENSE](LICENSE)。第三方字体、照片和依赖见 [NOTICE](NOTICE)。
 
 ## 社区
 

@@ -572,45 +572,56 @@ pages：停稳范围和左右相邻范围的 ScopePage（sections / scopeCount /
 
 ### ReviewUiState
 
+定义在 `feature/review/ReviewUiState.kt`。
+
 ```kotlin
 data class ReviewUiState(
-    val photos: List<PhotoItem> = emptyList(),
-    val currentIndex: Int = 0,
-    val totalCount: Int = 0,
-    val currentPhoto: PhotoItem? = null,
-    val canSwipePrevious: Boolean = false,
-    val canSwipeNext: Boolean = false,
-    val isSwitchingPhoto: Boolean = false,
-    val showTutorial: Boolean = false,
-    val isProcessingAction: Boolean = false,
-    val lastAction: PhotoAction? = null,
-    val actionMessage: String? = null,
-    val errorMessage: String? = null,
-    val isCompleted: Boolean = false,
-    val imageLoadFailed: Boolean = false,
+    val isLoading: Boolean = true,
     val scope: ReviewScope = ReviewScope.AllPhotos,
+    val pages: List<ReviewPage> = emptyList(),
+    val currentKey: String? = null,
+    val progress: Map<String, SessionDayProgress> = emptyMap(),
+    val summaries: Map<String, DaySummary> = emptyMap(),
+    val showTutorial: Boolean = false,
+    val undo: UndoInfo? = null,
+    val errorMessage: UiText? = null,
+    val loadFailed: Boolean = false,
+    val isCompleted: Boolean = false,
+    val restoreEpoch: Long = 0,
+    val playback: PlaybackTarget? = null,
+    val playbackMuted: Boolean = true,
+    val compress: ReviewCompressUi = ReviewCompressUi(),
     val randomDay: RandomDayContext? = null,
+)
+
+data class UndoInfo(
+    val seq: Long,
+    val photo: PhotoItem,
+    val type: PhotoActionType,
+    val title: UiText,
+    val subtitle: UiText,
+    val version: Long,
+    val deadlineUptimeMillis: Long,
+    val keepPage: Boolean = false,
 )
 ```
 
 说明：
 
 ```text
-photos：当前清理队列
-currentIndex：当前索引
-totalCount：总数
-currentPhoto：当前照片
-canSwipePrevious：是否可以右滑切换到上一张
-canSwipeNext：是否可以左滑切换到下一张
-isSwitchingPhoto：是否正在执行水平切换动画
-showTutorial：是否展示教学
-isProcessingAction：是否正在处理操作
-lastAction：最近一次操作
-actionMessage：操作结果提示
-errorMessage：错误信息
-isCompleted：清理队列是否已全部处理完
-imageLoadFailed：当前照片是否加载失败
 scope：清理会话来源，决定手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）
+pages：翻页序列，还没移走的照片 + 小结插页，按会话顺序
+currentKey：当前页的 key（ReviewPage.keyOf）
+progress：当前页及左右相邻页各自作为「当前」时的当天进度，UI 本地先切页时不必等下一帧
+summaries：序列里小结插页的内容，按 dayKey
+undo：撤回胶囊。version 是这次操作的单调序号，失败回滚只认它；deadlineUptimeMillis 是单调时钟上的 4 秒到期时刻；keepPage 为压缩成功后的撤回，只恢复原片，不把页面拉回原片
+loadFailed：会话没能建立，提示后返回入口页
+isCompleted：照片全部处理完且没有小结，回到入口页
+restoreEpoch：失败把照片还回有效页时递增；没变就不是恢复，不能拿旧 key 把刚滑走的末张拉回来
+playback：当前页可播放的视频或动态照片，静态图为 null
+playbackMuted：这次进入清理页的静音，默认静音，不写 DataStore
+compress：这一次视频压缩的展示（sourceId、running、progressPercent），进度更新不重建会话序列
+randomDay：「随机一天」单日清理上下文，普通会话为 null
 ```
 
 ***
@@ -630,7 +641,7 @@ sealed interface ReviewEffect {
 说明：
 
 ```text
-LaunchSystemMediaAction：启动系统媒体授权页，仅用于收藏（SetFavorite / RemoveFavorite）和永久删除（DeletePermanently）场景
+LaunchSystemMediaAction：某次写入返回 NeedSystemApproval 时启动系统媒体授权页，ViewModel 等用户结果再继续这条队列。收藏、取消收藏写 App 内 DataStore，不走这里
 移动到 App 内垃圾桶和从 App 内垃圾桶恢复不触发此 effect
 一次性事件不能长期保存在 ReviewUiState 中，避免屏幕旋转或重组后重复启动授权页
 ```
@@ -638,6 +649,8 @@ LaunchSystemMediaAction：启动系统媒体授权页，仅用于收藏（SetFav
 ***
 
 ### TrashUiState
+
+定义在 `feature/trash/TrashUiState.kt`。
 
 ```kotlin
 data class TrashUiState(
@@ -648,8 +661,16 @@ data class TrashUiState(
     val showEmptyTrashConfirmDialog: Boolean = false,
     val isLoading: Boolean = false,
     val isProcessingAction: Boolean = false,
-    val actionMessage: String? = null,
-    val errorMessage: String? = null
+    val actionMessage: UiText? = null,
+    val errorMessage: UiText? = null,
+    val totalBytes: Long = 0L,
+    val oldestDays: Int? = null,
+    val movedAt: Map<Long, Long> = emptyMap(),
+    val dissolving: TrashDissolve? = null,
+    val justFreedBytes: Long? = null,
+    val totalFreedBytes: Long = 0L,
+    val playback: PlaybackTarget? = null,
+    val playbackMuted: Boolean = true,
 )
 ```
 
@@ -662,23 +683,33 @@ selectedPhotoIds：多选模式下已选中的照片 ID 集合
 previewPhotoId：预览模式下当前查看的照片 ID
 showEmptyTrashConfirmDialog：是否显示清空垃圾桶确认弹窗
 isLoading：是否加载中
-isProcessingAction：是否正在执行操作（恢复、清空等）
-actionMessage：操作结果提示
-errorMessage：错误信息
+isProcessingAction：是否正在执行恢复、清空等操作，期间忽略重复点击（只用于垃圾桶页；清理页没有这把锁）
+actionMessage / errorMessage：操作结果和错误提示
+totalBytes：垃圾桶总大小（「清空后可释放」）
+oldestDays：最早一张已放的整天数，满 30 天才有值，卡片副文字换成天数
+movedAt：photoId → 移入时间，供单张预览「N 天前移入」
+dissolving：清空成功后正在依次溶解的那一批格子（清空前的快照），播完由界面回调清掉
+justFreedBytes：本次停留期间刚清空释放的大小，空状态写「刚刚释放了 X」
+totalFreedBytes：累计已确认释放的字节，0 不显示
+playback / playbackMuted：当前预览可播放的视频或动态照片，以及这次停留的静音（离开预览不清）
 ```
 
 ***
 
 ### FavoritesUiState
 
+定义在 `feature/favorites/FavoritesUiState.kt`。
+
 ```kotlin
 data class FavoritesUiState(
     val totalCount: Int = 0,
     val sortOrder: PhotoSortOrder = PhotoSortOrder.NewestFirst,
-    val dateGroups: List<PhotoDateGroup> = emptyList(),
-    val seenIds: Set<Long> = emptySet(),
+    val sections: List<PhotoDaySection> = emptyList(),
+    val pendingDays: Int = 0,
+    val filedDays: List<FiledDay> = emptyList(),
+    val unseenCount: Int = 0,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: UiText? = null,
 )
 ```
 
@@ -686,9 +717,11 @@ data class FavoritesUiState(
 
 ```text
 totalCount：已收藏照片数量
-sortOrder：状态仍保留默认最新优先。收藏页界面不提供排序按钮。
-dateGroups：日期分组列表
-seenIds：已看过的照片 ID 集合，用于决定缩略图是否画未看光点
+sortOrder：保留默认最新优先，收藏页界面不提供排序按钮
+sections：按天分组（BuildPhotoSectionsUseCase，每天前 8 张）
+pendingDays：还有几天待整理（顶栏「N 天待整理」）
+filedDays：「已冲洗」，装过袋的天，最近装过的在前
+unseenCount：空状态「去清理 · N 张未看」
 isLoading：是否加载中
 errorMessage：错误信息
 ```

@@ -132,7 +132,7 @@ internal object ExitPath {
 
 /**
  * 清理页舞台状态：三页自绘（上一张 / 当前 / 下一张）+ 离场层，全部手势即时值都是 MutableState，
- * Animatable 只用于松手后的动画（lessons 2026-05-09）。
+ * Animatable 只用于松手后的动画：手势回调跑在 AwaitPointerEventScope 里，不能调用挂起的 snapTo。
  *
  * 「当前页」以 UI 本地的 [currentKey] 为准：翻页 / 处理 / 撤回在同一帧内同时改 key 与位移，
  * 不等 ViewModel 的下一次状态，避免切页那一帧闪一下。
