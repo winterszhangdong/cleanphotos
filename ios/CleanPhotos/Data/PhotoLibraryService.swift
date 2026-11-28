@@ -119,7 +119,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     private var factScanBoosted = false
     private var factScanGeneration: UInt64 = 0
     private var factWarmupTask: Task<Void, Never>?
-    private var sourceVersion: UInt64 = 0
+    private(set) var sourceVersion: UInt64 = 0
     private static let favoriteImportKey = "cleanphotos.didImportSystemFavorites"
 
     override init() {

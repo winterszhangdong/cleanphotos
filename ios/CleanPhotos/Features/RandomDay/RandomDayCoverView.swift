@@ -9,10 +9,11 @@ import UIKit
 /// - 底部相纸白「翻开这一天」+ 轻量文字「换一天」，支持左缘右滑返回首页。
 struct RandomDayCoverView: View {
     let drawn: RandomDayFlowView.DrawnDay
+    let filmDays: [RandomDayFlowView.DrawnDay]
+    let filmIndex: Int
     let itemsById: [String: PhotoItem]
     let locale: Locale
     let chinese: Bool
-    let canGoBack: Bool
     let onOpen: () -> Void
     let onForward: () -> Void
     let onBack: () -> Void
@@ -21,14 +22,23 @@ struct RandomDayCoverView: View {
     @EnvironmentObject private var library: PhotoLibraryService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var glowImage: UIImage?
-    @State private var glowSourceId: String?
+    private struct GlowLayer: Identifiable {
+        let id = UUID()
+        let requestID: UUID
+        let image: UIImage?
+    }
+
+    @State private var glowLayers: [GlowLayer] = []
+    @State private var glowRequestID = UUID()
     @State private var glowToken: ThumbnailToken?
-    @State private var stripDragX: CGFloat = 0
-    @State private var stripDirection: CGFloat = 1
+    @State private var stripMotion = ReviewDragModel()
+    @State private var stripDragBase: CGFloat?
     @GestureState private var stripDragLive = false
 
     private var candidate: RandomDayCandidate { drawn.candidate }
+    private var canGoBack: Bool { filmIndex > 0 }
+    private static let stripOverhang: CGFloat = 32
+    private static let stripGap: CGFloat = 8
 
     var body: some View {
         GeometryReader { geo in
@@ -42,18 +52,7 @@ struct RandomDayCoverView: View {
             ZStack {
                 DarkroomColors.room
 
-                if let glowImage {
-                    Image(uiImage: glowImage)
-                        .resizable()
-                        .interpolation(.medium)
-                        .scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
-                        .id(glowSourceId ?? "")
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+                ambientGlow(size: size)
 
                 VStack(spacing: 0) {
                     topBar
@@ -62,7 +61,7 @@ struct RandomDayCoverView: View {
 
                     centralStage(screenWidth: size.width, compact: isLandscape)
 
-                    bottomButtons(compact: isLandscape)
+                    bottomButtons(compact: isLandscape, pitch: filmPitch(size.width))
                         .padding(.horizontal, 20)
                         .padding(.bottom, max(12, insets.bottom + (isLandscape ? 6 : 12)))
                 }
@@ -73,6 +72,8 @@ struct RandomDayCoverView: View {
             .onAppear { loadGlow(for: size) }
             .onChange(of: drawn.id) { _, _ in loadGlow(for: size) }
             .onDisappear {
+                stripMotion.stop()
+                glowRequestID = UUID()
                 glowToken?.cancel()
                 glowToken = nil
             }
@@ -80,7 +81,8 @@ struct RandomDayCoverView: View {
         .edgeSwipeBack(
             enabled: true,
             onBegin: {
-                if stripDragX != 0 { stripDragX = 0 }
+                stripDragBase = nil
+                stripMotion.set(0)
             },
             onCommit: onClose
         )
@@ -200,7 +202,8 @@ struct RandomDayCoverView: View {
     // MARK: - 35mm Film Strip Lightbox
 
     private func centralStage(screenWidth: CGFloat, compact: Bool) -> some View {
-        VStack(spacing: 0) {
+        let pitch = filmPitch(screenWidth)
+        return VStack(spacing: 0) {
             Spacer(minLength: compact ? 8 : 20)
 
             headerBlock
@@ -222,70 +225,55 @@ struct RandomDayCoverView: View {
         .frame(width: screenWidth)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                .updating($stripDragLive) { _, live, _ in live = true }
-                .onChanged { value in
-                    guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else { return }
-                    let dx = value.translation.width
-                    if dx > 0 {
-                        if canGoBack {
-                            if stripDirection != -1 { stripDirection = -1 }
-                            stripDragX = dx
-                        } else {
-                            stripDragX = ReviewMath.edgeResistance(dx, length: screenWidth * 0.18)
-                        }
-                    } else {
-                        if stripDirection != 1 { stripDirection = 1 }
-                        stripDragX = dx
-                    }
-                }
-                .onEnded { value in
-                    guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else {
-                        if stripDragX != 0 {
-                            withAnimation(reduceMotion ? nil : DarkroomMotion.settle) { stripDragX = 0 }
-                        }
-                        return
-                    }
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    let vx = value.velocity.width
-                    let horizontal = abs(dx) >= abs(dy) * 0.7 || abs(vx) > 500
-                    if horizontal && (dx < -56 || vx < -500) {
-                        triggerStep(direction: 1)
-                    } else if horizontal && canGoBack && (dx > 56 || vx > 500) {
-                        triggerStep(direction: -1)
-                    } else {
-                        withAnimation(reduceMotion ? nil : DarkroomMotion.settle) {
-                            stripDragX = 0
-                        }
-                    }
-                }
-        )
+        .gesture(filmDrag(screenWidth: screenWidth, pitch: pitch))
         .onChange(of: stripDragLive) { _, live in
-            if !live {
-                DispatchQueue.main.async {
-                    if stripDragX != 0 {
-                        withAnimation(reduceMotion ? nil : DarkroomMotion.settle) {
-                            stripDragX = 0
-                        }
-                    }
-                }
+            guard !live else { return }
+            DispatchQueue.main.async {
+                if !stripDragLive, stripDragBase != nil { settleStrip() }
             }
         }
     }
 
-    private func filmStripStage(screenWidth: CGFloat, compact: Bool) -> some View {
-        let stripWidth = screenWidth + 32
-        let edgeCodeLeft = "CP 400 · " + DateFormatCache.string(candidate.date, format: "yyyy.MM.dd", locale: locale)
-        let expStr = candidate.totalCount < 10 ? "0\(candidate.totalCount)" : "\(candidate.totalCount)"
-        let edgeCodeRight = "▸01 — ▸\(expStr) EXP"
-        let coverItems: [PhotoItem?] = (0..<3).map { idx in
-            guard candidate.coverPhotoIds.indices.contains(idx) else { return nil }
-            return itemsById[candidate.coverPhotoIds[idx]]
-        }
+    private func filmDrag(screenWidth: CGFloat, pitch: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($stripDragLive) { _, live, _ in live = true }
+            .onChanged { value in
+                guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else { return }
+                let base = stripDragBase ?? stripMotion.dx
+                if stripDragBase == nil { stripDragBase = base }
+                updateStripDrag(base + value.translation.width, base: base, screenWidth: screenWidth, pitch: pitch)
+            }
+            .onEnded { value in
+                guard value.startLocation.x > EdgeSwipeBackRules.edgeWidth else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let vx = value.velocity.width
+                let horizontal = abs(dx) >= abs(dy) * 0.7 || abs(vx) > 500
+                if let base = stripDragBase {
+                    updateStripDrag(base + dx, base: base, screenWidth: screenWidth, pitch: pitch)
+                }
+                if horizontal && (dx < -56 || vx < -500) {
+                    triggerStep(direction: 1, pitch: pitch, velocity: vx)
+                } else if horizontal && canGoBack && (dx > 56 || vx > 500) {
+                    triggerStep(direction: -1, pitch: pitch, velocity: vx)
+                } else {
+                    settleStrip()
+                }
+            }
+    }
 
-        return ZStack {
+    private func updateStripDrag(_ x: CGFloat, base: CGFloat, screenWidth: CGFloat, pitch: CGFloat) {
+        let offset = x > 0 && !canGoBack ? ReviewMath.edgeResistance(x, length: screenWidth * 0.18) : x
+        // 连点后可能还没滑完一格，新手势从当前画面接手。
+        stripMotion.set(min(max(pitch, base), max(min(-pitch, base), offset)))
+    }
+
+    private func filmPitch(_ screenWidth: CGFloat) -> CGFloat {
+        screenWidth + Self.stripOverhang + Self.stripGap
+    }
+
+    private func filmStripStage(screenWidth: CGFloat, compact: Bool) -> some View {
+        ZStack {
             // 灯箱背光柔晕：不引新色，用相纸微光衬出底片通透感
             Capsule()
                 .fill(DarkroomColors.paper.opacity(0.08))
@@ -293,28 +281,20 @@ struct RandomDayCoverView: View {
                 .blur(radius: 32)
                 .allowsHitTesting(false)
 
-            ZStack {
-                filmStripCard(
-                    width: stripWidth,
-                    edgeLeft: edgeCodeLeft,
-                    edgeRight: edgeCodeRight,
-                    frames: coverItems,
-                    compact: compact
-                )
-                .id(drawn.id)
-                .transition(reduceMotion ? .identity : .asymmetric(
-                    insertion: .offset(x: stripDirection * screenWidth * 0.52).combined(with: .opacity),
-                    removal: .offset(x: -stripDirection * screenWidth * 0.52).combined(with: .opacity)
-                ))
+            FilmStripTrack(motion: stripMotion, index: filmIndex, count: filmDays.count, pitch: filmPitch(screenWidth)) { slot in
+                let day = filmDays[slot]
+                filmStripCard(day.candidate, width: screenWidth + Self.stripOverhang, compact: compact)
+                    .id(day.id)
             }
-            .offset(x: stripDragX)
-            .rotationEffect(.degrees(-1.6 + Double(stripDragX / max(1, screenWidth)) * 2.2))
         }
         .frame(width: screenWidth, height: compact ? 156 : 194)
         .clipped()
     }
 
-    private func filmStripCard(width: CGFloat, edgeLeft: String, edgeRight: String, frames: [PhotoItem?], compact: Bool) -> some View {
+    private func filmStripCard(_ day: RandomDayCandidate, width: CGFloat, compact: Bool) -> some View {
+        let edgeLeft = "CP 400 · " + DateFormatCache.string(day.date, format: "yyyy.MM.dd", locale: locale)
+        let exp = day.totalCount < 10 ? "0\(day.totalCount)" : "\(day.totalCount)"
+        let edgeRight = "▸01 — ▸\(exp) EXP"
         let holeCount = 12
         let sidePad: CGFloat = 18
         let frameSpacing: CGFloat = 7
@@ -341,7 +321,7 @@ struct RandomDayCoverView: View {
 
             HStack(spacing: frameSpacing) {
                 ForEach(0..<3, id: \.self) { idx in
-                    let item = frames[idx]
+                    let item = day.coverPhotoIds.indices.contains(idx) ? itemsById[day.coverPhotoIds[idx]] : nil
                     FilmCoverFrameView(
                         item: item,
                         timeText: item.map { DateFormatCache.string($0.creationDate, format: "HH:mm", locale: locale) },
@@ -381,7 +361,7 @@ struct RandomDayCoverView: View {
 
     // MARK: - Bottom Actions
 
-    private func bottomButtons(compact: Bool) -> some View {
+    private func bottomButtons(compact: Bool, pitch: CGFloat) -> some View {
         VStack(spacing: compact ? 4 : 8) {
             Button(action: onOpen) {
                 HStack(spacing: 6) {
@@ -397,7 +377,7 @@ struct RandomDayCoverView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("random-day-open")
 
-            Button { triggerStep(direction: 1) } label: {
+            Button { triggerStep(direction: 1, pitch: pitch) } label: {
                 HStack(spacing: 5) {
                     DarkroomIconView(icon: .dice, size: 14)
                     Text(RandomDayCopy.anotherDay(zh: chinese))
@@ -415,74 +395,113 @@ struct RandomDayCoverView: View {
 
     // MARK: - Actions & Glow
 
-    private func triggerStep(direction: CGFloat) {
+    private func triggerStep(direction: CGFloat, pitch: CGFloat, velocity: CGFloat = 0) {
         ReviewHaptics.tick()
-        let action = direction > 0 ? onForward : onBack
-        if reduceMotion {
-            stripDirection = direction
-            stripDragX = 0
-            action()
-            return
-        }
-        if stripDirection != direction {
-            var tx = Transaction(animation: nil)
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                stripDirection = direction
-            }
-            Task { @MainActor in
-                withAnimation(DarkroomMotion.settle) {
-                    stripDragX = 0
-                    action()
+        stripDragBase = nil
+        // 切换下标时补偿一格位移，松手前后每条胶片仍在原来的屏幕位置。
+        let from = stripMotion.dx + direction * pitch
+        let approachVelocity = from * velocity < 0 ? velocity : 0
+        (direction > 0 ? onForward : onBack)()
+        stripMotion.settle(from: from, velocity: approachVelocity, snappy: false, reduce: reduceMotion)
+    }
+
+    private func settleStrip() {
+        stripDragBase = nil
+        stripMotion.settle(from: stripMotion.dx, velocity: 0, snappy: false, reduce: reduceMotion)
+    }
+
+    private func ambientGlow(size: CGSize) -> some View {
+        ZStack {
+            ForEach(glowLayers) { layer in
+                ZStack {
+                    DarkroomColors.room
+                    if let image = layer.image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.medium)
+                            .scaledToFill()
+                    }
                 }
-            }
-        } else {
-            withAnimation(DarkroomMotion.settle) {
-                stripDragX = 0
-                action()
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .compositingGroup()
+                .transition(.opacity)
             }
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func loadGlow(for pageSize: CGSize) {
         glowToken?.cancel()
         glowToken = nil
+        let requestID = UUID()
+        glowRequestID = requestID
         guard let glowId = candidate.glowPhotoId,
               let asset = (itemsById[glowId] ?? library.allById[glowId])?.asset else {
-            setGlowImage(nil, id: nil)
+            showGlow(GlowLayer(requestID: requestID, image: nil))
             return
         }
         let targetSize = CGSize(width: max(1, pageSize.width), height: max(1, pageSize.height))
         if let thumb = library.thumbnails.cached(id: glowId, side: 120, style: .normal) {
-            renderGlow(from: thumb, id: glowId, targetSize: targetSize)
+            renderGlow(from: thumb, requestID: requestID, targetSize: targetSize, degraded: false)
             return
         }
         glowToken = library.thumbnails.request(asset: asset, side: 120, style: .normal) { img, degraded in
-            guard !degraded || glowSourceId != glowId else { return }
-            renderGlow(from: img, id: glowId, targetSize: targetSize)
+            renderGlow(from: img, requestID: requestID, targetSize: targetSize, degraded: degraded)
         }
     }
 
-    private func renderGlow(from thumb: UIImage, id: String, targetSize: CGSize) {
+    private func renderGlow(from thumb: UIImage, requestID: UUID, targetSize: CGSize, degraded: Bool) {
         DispatchQueue.global(qos: .utility).async {
             let rendered = ReviewImageStore.makeGlow(thumb, page: targetSize, saturation: 1.25, brightness: 0.36) ?? thumb
             DispatchQueue.main.async {
-                guard self.candidate.glowPhotoId == id else { return }
-                self.setGlowImage(rendered, id: id)
+                guard glowRequestID == requestID,
+                      !degraded || glowLayers.last?.requestID != requestID else { return }
+                showGlow(GlowLayer(requestID: requestID, image: rendered))
             }
         }
     }
 
-    private func setGlowImage(_ img: UIImage?, id: String?) {
+    private func showGlow(_ layer: GlowLayer) {
         if reduceMotion {
-            glowSourceId = id
-            glowImage = img
+            glowLayers = [layer]
         } else {
-            withAnimation(DarkroomMotion.standard) {
-                glowSourceId = id
-                glowImage = img
+            // 旧灯光留在下方，直到新灯光完全盖住它，避免中间露出暗室底色。
+            withAnimation(DarkroomMotion.standard, completionCriteria: .removed) {
+                glowLayers.append(layer)
+            } completion: {
+                guard let index = glowLayers.firstIndex(where: { $0.id == layer.id }) else { return }
+                glowLayers.removeFirst(index)
             }
         }
+    }
+}
+
+/// 只让胶片轨道订阅位移。照片、片边码和齿孔在同一个视图里一起移动。
+private struct FilmStripTrack<Content: View>: View {
+    @ObservedObject var motion: ReviewDragModel
+    let index: Int
+    let count: Int
+    let pitch: CGFloat
+    @ViewBuilder let content: (Int) -> Content
+
+    var body: some View {
+        let dx = motion.dx
+        // 连续换片时仍保留实际位于视口附近的胶片，直到它滑出屏幕。
+        let visible = min(count - 1, max(0, index - Int((dx / pitch).rounded())))
+        ZStack {
+            ForEach(max(0, visible - 1)..<min(count, visible + 2), id: \.self) { slot in
+                let x = CGFloat(slot - index) * pitch + dx
+                let tilt = -1.6 + Double(min(1, max(-1, x / pitch))) * 2.2
+                content(slot)
+                    .visualEffect { view, _ in
+                        view.rotationEffect(.degrees(tilt)).offset(x: x)
+                    }
+                    .accessibilityHidden(slot != index)
+            }
+        }
+        .transaction { $0.animation = nil }
     }
 }
 

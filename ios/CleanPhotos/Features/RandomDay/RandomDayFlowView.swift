@@ -22,14 +22,25 @@ struct RandomDayFlowView: View {
         case empty
     }
 
+    private struct PreparedDraw {
+        let day: DrawnDay
+        let resetsHistory: Bool
+        let sourceVersion: UInt64
+    }
+
     @State private var phase: Phase?
     @State private var browseStack = RandomDayBrowseStack<DrawnDay>()
+    @State private var preparedDraw: PreparedDraw?
     @State private var drawnHistory: Set<String> = []
     @State private var lastDayKey: String?
     @State private var placeTask: Task<Void, Never>?
 
     private var chinese: Bool { language.isChineseUI }
     private var locale: Locale { language.effectiveLocale }
+    private var filmDays: [DrawnDay] {
+        guard let preparedDraw else { return browseStack.items }
+        return browseStack.items + [preparedDraw.day]
+    }
 
     var body: some View {
         ZStack {
@@ -38,15 +49,22 @@ struct RandomDayFlowView: View {
             case .cover(let drawn):
                 RandomDayCoverView(
                     drawn: drawn,
+                    filmDays: filmDays,
+                    filmIndex: browseStack.index,
                     itemsById: library.allById,
                     locale: locale,
                     chinese: chinese,
-                    canGoBack: browseStack.canGoBack,
                     onOpen: { openReview(drawn) },
                     onForward: { goForward() },
                     onBack: { goBack() },
                     onClose: onClose
                 )
+                .task(id: drawn.id) {
+                    // 先让屏外的下一天装入缩略图，真正翻到它时才记进抽签历史。
+                    if !browseStack.canGoForward && preparedDraw == nil {
+                        preparedDraw = prepareDraw()
+                    }
+                }
             case .review(let drawn, let launch):
                 ReviewView(launch: launch, library: library) {
                     drawNew(resetStack: true)
@@ -125,8 +143,7 @@ struct RandomDayFlowView: View {
         }
     }
 
-    private func drawNew(resetStack: Bool) {
-        placeTask?.cancel()
+    private func prepareDraw() -> PreparedDraw? {
         let candidates = library.randomDayCandidates()
         var rng = SystemRandomNumberGenerator()
         guard let picked = RandomDayRules.pickNext(
@@ -135,19 +152,31 @@ struct RandomDayFlowView: View {
             lastDayKey: lastDayKey,
             today: Date(),
             using: &rng
-        ) else {
+        ) else { return nil }
+        return PreparedDraw(
+            day: DrawnDay(candidate: picked, place: nil),
+            resetsHistory: !drawnHistory.isEmpty && candidates.allSatisfy { drawnHistory.contains($0.dayKey) },
+            sourceVersion: library.sourceVersion
+        )
+    }
+
+    private func drawNew(resetStack: Bool) {
+        placeTask?.cancel()
+        // 图库在封皮打开期间更新后重抽，保证新的日期和张数从最新图库取。
+        let prepared = !resetStack && preparedDraw?.sourceVersion == library.sourceVersion ? preparedDraw : nil
+        preparedDraw = nil
+        guard let next = prepared ?? prepareDraw() else {
             phase = .empty
             return
         }
 
         // 全部已抽过一轮时重置历史，但保留本次刚抽到的这一天避免连续撞车
-        if !drawnHistory.isEmpty && candidates.allSatisfy({ drawnHistory.contains($0.dayKey) }) {
+        if next.resetsHistory {
             drawnHistory.removeAll(keepingCapacity: true)
         }
-        drawnHistory.insert(picked.dayKey)
-        lastDayKey = picked.dayKey
-
-        let drawn = DrawnDay(candidate: picked, place: nil)
+        let drawn = next.day
+        drawnHistory.insert(drawn.candidate.dayKey)
+        lastDayKey = drawn.candidate.dayKey
         if resetStack {
             browseStack.reset(with: drawn)
         } else {
