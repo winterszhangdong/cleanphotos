@@ -808,7 +808,6 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
             let forceOpen = props.selecting || props.menuOpen || props.showLanguageSheet
             props.overlay.ingest(y: y, moving: moving, programmatic: programmatic, forceOpen: forceOpen)
             guard scope == .all else { return }
-            self.scrubberView.setTrackTop(props.overlay.pinY)
             self.noteScrubScroll(moving: moving, programmatic: programmatic)
         }
 
@@ -940,7 +939,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         scrubberView.configure(
             days: days,
             locale: props.locale,
-            chromeHeight: props.overlay.pinY,
+            // 轨道固定在展开的顶栏下沿，避免顶栏收展时带动或盖住滑块。
+            chromeHeight: props.chromeHeight,
             safeViewportHeight: props.safeViewportHeight,
             reduceMotion: props.reduceMotion
         )

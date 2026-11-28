@@ -162,14 +162,6 @@ final class PhotosDateScrubberView: UIView {
         updateAccessibilityValueForCurrentDay()
     }
 
-    /// 顶栏收起时轨道跟着露出来的顶栏下沿走。滚动帧里调用，不触发布局。
-    func setTrackTop(_ top: CGFloat) {
-        guard abs(chromeHeight - top) > 0.5 else { return }
-        chromeHeight = top
-        hitAccessibilityView.frame = hitRect
-        applyThumbAndBubblePosition()
-    }
-
     func setVisible(_ visible: Bool, animated: Bool) {
         if !visible && isScrubbing { return }
         guard visible != isShown || (visible && thumbView.alpha < 0.99) else { return }
