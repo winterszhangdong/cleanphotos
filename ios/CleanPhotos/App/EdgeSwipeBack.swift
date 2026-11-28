@@ -360,9 +360,8 @@ final class EdgeSwipeBackController: ObservableObject {
     private func finishCommit() {
         spring = nil
         link?.stop()
-        // 先无动画关闭 cover，再释放底层状态，避免出现一帧黑屏闪烁
+        // 等视图拆除时由 teardown 释放底层状态，避免同时刷新宿主覆盖关闭 cover 的无动画事务。
         onCommit()
-        EdgeBackBackdrop.shared.end(token: token)
     }
 
     private func finishCancel() {

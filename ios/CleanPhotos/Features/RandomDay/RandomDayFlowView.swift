@@ -44,7 +44,7 @@ struct RandomDayFlowView: View {
 
     var body: some View {
         ZStack {
-            DarkroomColors.room.ignoresSafeArea()
+            // 各页的暗底跟着页面一起滑，宿主的固定底色会遮住正在露出的首页。
             switch phase {
             case .cover(let drawn):
                 RandomDayCoverView(
@@ -80,7 +80,7 @@ struct RandomDayFlowView: View {
                 emptyState
                     .edgeSwipeBack(enabled: true, onCommit: onClose)
             case nil:
-                EmptyView()
+                DarkroomColors.room.ignoresSafeArea()
             }
         }
         .onAppear {
