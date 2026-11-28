@@ -290,9 +290,9 @@ struct ContactSheetScreen: View {
                         Text(L10n.string("action_unfavorite", locale: locale))
                             .font(Font.custom("NotoSansSC-Medium", size: 13))
                     }
-                    .foregroundStyle(DarkroomColors.paper)
+                    .foregroundStyle(model.busy ? DarkroomColors.disabledButtonText : DarkroomColors.paper)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DarkroomButtonStyle())
                 .disabled(model.busy)
                 Spacer()
                 Text(FilingCopy.sleeveHint(locale))
@@ -388,7 +388,8 @@ struct ContactSheetScreen: View {
             asset: { model.asset(id: $0) },
             onPick: { album in
                 highlighted = album.id
-                Task { await model.fileExisting(id: album.id, fromMore: true, fromDrag: stage.dragging, intoSheet: true, locale: locale) }
+                let fromDrag = stage.hasHeldStack
+                Task { await model.fileExisting(id: album.id, fromMore: true, fromDrag: fromDrag, intoSheet: true, locale: locale) }
             },
             onCreate: { name in
                 newPrefill = name
@@ -397,7 +398,7 @@ struct ContactSheetScreen: View {
             onDismiss: {
                 showSheet = false
                 parked = false
-                if stage.dragging { stage.putBack() }
+                stage.putBack()
             }
         )
         .transition(.move(edge: .bottom))
@@ -414,12 +415,13 @@ struct ContactSheetScreen: View {
             prefill: newPrefill,
             onCancel: {
                 showNew = false
-                if stage.dragging && !showSheet { stage.putBack() }
+                if !showSheet { stage.putBack() }
             },
             onCommit: { name in
                 showNew = false
                 if showSheet { strip.scrollToStart(animated: !reduceMotion) }
-                Task { await model.fileNew(name: name, fromDrag: stage.dragging, locale: locale) }
+                let fromDrag = stage.hasHeldStack
+                Task { await model.fileNew(name: name, fromDrag: fromDrag, locale: locale) }
             }
         )
         .zIndex(3)

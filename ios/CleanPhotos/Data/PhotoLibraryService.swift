@@ -988,7 +988,8 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         if !assets.isEmpty {
             ownDeleteUntil = .distantFuture
             defer { ownDeleteUntil = Date().addingTimeInterval(1.5) }
-            try await PHPhotoLibrary.shared().performChanges {
+            // PhotoKit runs the change block on its own queue, outside the main actor.
+            try await PHPhotoLibrary.shared().performChanges { @Sendable in
                 PHAssetChangeRequest.deleteAssets(assets as NSArray)
             }
         }

@@ -796,22 +796,24 @@ struct PhotosView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 4) {
+        let enabled = !selected.isEmpty
+        let labelColor = enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText
+        return HStack(spacing: 4) {
             Button {
                 _ = library.favorite(ids: Array(selected))
                 exitSelection()
             } label: {
                 HStack(spacing: 4) {
                     DarkroomIconView(icon: .starSolid, size: 16)
-                        .foregroundStyle(DarkroomColors.amber)
+                        .foregroundStyle(enabled ? DarkroomColors.amber : labelColor)
                     Text(L10n.string("action_favorite", locale: locale))
                 }
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
-                .foregroundStyle(DarkroomColors.paper)
+                .foregroundStyle(labelColor)
                 .frame(width: 112, height: 36)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DarkroomButtonStyle())
             Button {
                 _ = library.moveToTrash(ids: Array(selected))
                 exitSelection()
@@ -823,17 +825,19 @@ struct PhotosView: View {
                         .minimumScaleFactor(0.85)
                 }
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
-                .foregroundStyle(DarkroomColors.paper)
+                .foregroundStyle(labelColor)
                 .frame(width: 112, height: 36)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DarkroomButtonStyle())
         }
         .padding(DarkroomDimens.navPadding)
         .frame(height: DarkroomDimens.navHeight)
-        .background { DarkroomGlassCapsuleBackground() }
-        .opacity(selected.isEmpty ? 0.5 : 1)
-        .disabled(selected.isEmpty)
+        .background {
+            if enabled { DarkroomGlassCapsuleBackground() }
+            else { Capsule().fill(DarkroomColors.disabledButtonFill) }
+        }
+        .disabled(!enabled)
     }
 
     private var languageLabel: String {

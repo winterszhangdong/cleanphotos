@@ -89,13 +89,20 @@ struct TrashView: View {
                     selectedBytes: selectedBytes,
                     locale: loc,
                     pipeline: library.thumbnails,
+                    deleting: pendingDelete != nil,
                     bytesProvider: { bytes(of: $0) },
                     onTapItem: { item in
+                        guard pendingDelete == nil else { return }
                         if selecting {
                             if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
                         } else {
                             previewId = item.id
                         }
+                    },
+                    onLongPressItem: { item in
+                        guard pendingDelete == nil else { return }
+                        selected.insert(item.id)
+                        selecting = true
                     },
                     onEmptyTap: {
                         if pendingDelete == nil { confirmEmpty = true }
@@ -237,7 +244,10 @@ struct TrashView: View {
                     }
                     Spacer()
                     if !library.trashItems.isEmpty && dissolve == nil {
-                        TrayTextButton(title: L10n.string("trash_select", locale: loc)) { selecting = true }
+                        TrayTextButton(title: L10n.string("trash_select", locale: loc), enabled: pendingDelete == nil) {
+                            guard pendingDelete == nil else { return }
+                            selecting = true
+                        }
                             .accessibilityIdentifier("trash-select")
                     }
                 }
@@ -414,6 +424,7 @@ struct TrashView: View {
                 pendingDelete = nil
                 justFreed = bytes
                 if reduceMotion {
+                    dissolveSizes = [:]
                     emptyRise = 1
                     showToast(L10n.string("msg_trash_emptied", locale: loc))
                 } else {

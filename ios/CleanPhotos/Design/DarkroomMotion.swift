@@ -8,6 +8,7 @@ enum DarkroomMotion {
     static let develop: Double = 0.520
     static let developStagger: Double = 0.055
     static let developMaxSteps = 12
+    static let gridLongPress: Double = 0.350
     static let menu: Double = 0.180
     static let scrollSettleIgnore: Double = 0.300
     /// 日期滑块松手后留在屏幕上的时间，然后再用 short 淡出。

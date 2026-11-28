@@ -84,19 +84,22 @@ struct SimilarCommitButton: View {
         Button(action: action) {
             Text(title)
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
-                .foregroundStyle(DarkroomColors.paper)
+                .foregroundStyle(enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
                 .background {
-                    Capsule()
-                        .fill(DarkroomColors.glass)
-                        .background { DarkroomBlurBackdrop().clipShape(Capsule()) }
+                    if enabled {
+                        Capsule()
+                            .fill(DarkroomColors.glass)
+                            .background { DarkroomBlurBackdrop().clipShape(Capsule()) }
+                    } else {
+                        Capsule().fill(DarkroomColors.disabledButtonFill)
+                    }
                 }
                 .overlay(Capsule().strokeBorder(DarkroomColors.glassRim, lineWidth: 1))
-                .opacity(enabled ? 1 : 0.45)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DarkroomButtonStyle())
         .disabled(!enabled)
     }
 }

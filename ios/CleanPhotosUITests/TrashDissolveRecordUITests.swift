@@ -4,6 +4,55 @@ import XCTest
 /// 清理页下滑 3 张 → 垃圾桶 → 清空（对话框）→ 点暗幕取消 → 再清空 → 删除 → 系统确认 → 溶解 → 空状态。
 @MainActor
 final class TrashDissolveRecordUITests: XCTestCase {
+    // 使用专用模拟器里的两张测试照片，最后会确认系统删除。
+    func testLongPressSelectionAndClearTrash() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cpBadgeShot", "2", "-cpTab", "trash"]
+        app.launch()
+
+        let first = app.descendants(matching: .any)["trash-tile-0"]
+        let second = app.descendants(matching: .any)["trash-tile-1"]
+        let select = app.buttons["trash-select"]
+        let cancel = app.buttons["trash-select-cancel"]
+        let restore = app.buttons["trash-batch-restore"]
+        let empty = app.buttons["trash-empty"]
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+
+        select.tap()
+        XCTAssertTrue(restore.exists)
+        XCTAssertFalse(restore.isEnabled)
+        let disabled = XCTAttachment(screenshot: app.screenshot())
+        disabled.name = "垃圾桶未选中照片时的移出按钮"
+        disabled.lifetime = .keepAlways
+        add(disabled)
+        cancel.tap()
+
+        first.press(forDuration: 0.6)
+        XCTAssertTrue(restore.waitForExistence(timeout: 3))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+        XCTAssertTrue(restore.isEnabled)
+        XCTAssertFalse(empty.exists)
+        second.tap()
+        XCTAssertTrue(second.isSelected)
+        cancel.tap()
+
+        empty.tap()
+        app.buttons["dialog-cancel"].tap()
+        XCTAssertTrue(second.exists)
+        empty.tap()
+        app.buttons["dialog-delete"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let delete = springboard.buttons["Delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 8))
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["Trash is empty"].waitForExistence(timeout: 8))
+        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Freed ' AND label ENDSWITH ' in total'")).firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testRecordTrashDissolve() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

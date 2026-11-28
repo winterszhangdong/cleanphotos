@@ -2132,6 +2132,8 @@ P1
 英文单位不截断
 ```
 
+iOS `TrashDissolveRecordUITests.testLongPressSelectionAndClearTrash` 使用专用模拟器中的测试照片。顶栏进入多选时选中 0 项，「移出垃圾桶」可读且禁用。取消后长按第一格选中该项，点第二格加入选择，清空入口隐藏。取消多选后验证 App 内取消删除保留照片，再通过系统确认完成删除，检查空状态和累计释放大小。
+
 ***
 
 ### 用例：从 App 内垃圾桶恢复照片成功
@@ -3872,6 +3874,8 @@ App 在核心流程中崩溃
 - `PhotoRepositoryRefreshTest` 只接上 `AppFilingLogDataSource`；失效 id 的清理逻辑由 `AppFilingLogDataSourceTest`「撤回和失效清理」覆盖。
 
 ### 相册多时的托盘（2026-10-27 实现）
+
+- iOS `FilingCancelUITests`：用同一天的两张测试照片，圈选后拖到「新袋子」，核对「相册名」和未填名字时禁用的「放进」按钮。点「取消」后保留圈选，原格恢复显示照片。
 
 单元测试（已实现）：
 

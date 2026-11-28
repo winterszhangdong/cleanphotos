@@ -255,18 +255,23 @@ struct NewAlbumOverlay: View {
             VStack(spacing: 0) {
                 HStack {
                     Button(action: onCancel) {
-                        Text(FilingCopy.cancel(locale)).font(DarkroomType.body).foregroundStyle(DarkroomColors.paper)
+                        Text(FilingCopy.cancel(locale))
+                            .font(DarkroomType.body)
+                            .foregroundStyle(DarkroomColors.paper)
+                            .frame(width: 48, height: 48, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("filing-new-album-cancel")
                     Spacer()
                     Text(FilingCopy.newAlbumTitle(count, locale: locale))
                         .font(DarkroomType.body)
                         .foregroundStyle(DarkroomColors.paper)
                     Spacer()
-                    Color.clear.frame(width: 44, height: 20)
+                    Color.clear.frame(width: 48)
                 }
+                .frame(height: 48)
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
                 Spacer()
                 bigBag
                     .scaleEffect(shown ? 1 : 0.35, anchor: .bottom)
@@ -276,13 +281,12 @@ struct NewAlbumOverlay: View {
                 Button { if valid { onCommit(trimmed) } } label: {
                     Text(FilingCopy.putIn(locale))
                         .font(Font.custom("NotoSansSC-SemiBold", size: 16))
-                        .foregroundStyle(DarkroomColors.room)
+                        .foregroundStyle(valid ? DarkroomColors.room : DarkroomColors.disabledButtonText)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
-                        .background(DarkroomColors.paper, in: Capsule())
-                        .opacity(valid ? 1 : 0.35)
+                        .background(valid ? DarkroomColors.paper : DarkroomColors.disabledButtonFill, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DarkroomButtonStyle())
                 .disabled(!valid)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
@@ -317,7 +321,8 @@ struct NewAlbumOverlay: View {
                         .padding(.top, 56)
                 }
             VStack(alignment: .leading, spacing: 6) {
-                TextField(FilingCopy.albumPlaceholder(locale), text: $name)
+                let title = FilingCopy.albumPlaceholder(locale)
+                TextField(title, text: $name, prompt: Text(title).foregroundStyle(DarkroomColors.labelPrompt))
                     .focused($focused)
                     .font(DarkroomType.newAlbumInput)
                     .foregroundStyle(DarkroomColors.labelInk)

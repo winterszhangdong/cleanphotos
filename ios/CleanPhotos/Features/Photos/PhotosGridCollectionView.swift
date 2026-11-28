@@ -159,7 +159,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     // MARK: Drag Select State
     private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
         let g = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        g.minimumPressDuration = 0.35
+        g.minimumPressDuration = DarkroomMotion.gridLongPress
         g.allowableMovement = 10
         g.cancelsTouchesInView = true
         g.delegate = self

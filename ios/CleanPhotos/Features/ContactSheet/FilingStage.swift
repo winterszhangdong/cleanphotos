@@ -29,6 +29,8 @@ final class FilingStageController: ObservableObject {
     private var lastHover: String?
     private let selection = UISelectionFeedbackGenerator()
 
+    var hasHeldStack: Bool { view?.hasHeldStack == true }
+
     func pickUp(photos: [PhotoItem], finger: CGPoint, homes: [String: CGRect], total: Int) {
         guard let view, let pipeline else { return }
         dragging = true
@@ -197,7 +199,9 @@ final class FilingStageView: UIView {
     var titleFor: (String) -> String = { $0 }
     var tickHover: (() -> Void)?
 
-    private enum Mode { case idle, lift, drag, back, flight }
+    private enum Mode { case idle, lift, drag, held, back, flight }
+
+    var hasHeldStack: Bool { mode == .held }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -220,6 +224,7 @@ final class FilingStageView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func begin(photos: [PhotoItem], homes: [String: CGRect], finger: CGPoint, pipeline: ThumbnailPipeline, bridge: SheetBridge?, badge badgeCount: Int) {
+        if mode == .back { finishBack() }
         clearTiles()
         self.photos = photos
         self.homes = homes
@@ -243,7 +248,11 @@ final class FilingStageView: UIView {
     }
 
     func hold() {
-        mode = .drag
+        layout(lift: 1, returning: false)
+        mode = .held
+        nameTag.isHidden = true
+        link?.invalidate()
+        link = nil
     }
 
     func refreshTag() {
@@ -251,10 +260,13 @@ final class FilingStageView: UIView {
     }
 
     func putBack() {
+        guard mode == .lift || mode == .drag || mode == .held else { return }
         mode = .back
         modeStart = CACurrentMediaTime()
         if UIAccessibility.isReduceMotionEnabled {
             finishBack()
+        } else {
+            startLink()
         }
     }
 
@@ -302,7 +314,7 @@ final class FilingStageView: UIView {
         lastTick = now
         let elapsed = now - modeStart
         switch mode {
-        case .idle:
+        case .idle, .held:
             break
         case .lift:
             let t = min(1, elapsed / FilingMotion.pickUp)

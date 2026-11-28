@@ -17,6 +17,13 @@ extension DarkroomColors {
     static let dialogShadow = Color.black.opacity(0.5)
 }
 
+struct DarkroomButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        // PlainButtonStyle 会把显式指定的禁用底色和文字再次降透明度。
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 /// .btn-tray：36pt 托盘色 + 细描边，13 500。
 struct TrayTextButton: View {
     let title: String
@@ -26,19 +33,18 @@ struct TrayTextButton: View {
         Button(action: action) {
             Text(title)
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
-                .foregroundStyle(DarkroomColors.paper)
+                .foregroundStyle(enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText)
                 .padding(.horizontal, 16)
                 .frame(height: 36)
                 .background(DarkroomColors.tray, in: Capsule())
                 .overlay(Capsule().strokeBorder(DarkroomColors.rim, lineWidth: 1))
-                .opacity(enabled ? 1 : 0.3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DarkroomButtonStyle())
         .disabled(!enabled)
     }
 }
 
-/// .btn-paper：36pt 相纸白实心，13 600 暗室色；不可点 30%。
+/// .btn-paper：36pt 相纸白实心，13 600 暗室色；禁用时使用独立的底色和文字色。
 struct PaperButton: View {
     let title: String
     var enabled: Bool = true
@@ -47,13 +53,12 @@ struct PaperButton: View {
         Button(action: action) {
             Text(title)
                 .font(Font.custom("NotoSansSC-SemiBold", size: 13))
-                .foregroundStyle(DarkroomColors.room)
+                .foregroundStyle(enabled ? DarkroomColors.room : DarkroomColors.disabledButtonText)
                 .padding(.horizontal, 16)
                 .frame(height: 36)
-                .background(DarkroomColors.paper, in: Capsule())
+                .background(enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonFill, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.3)
+        .buttonStyle(DarkroomButtonStyle())
         .disabled(!enabled)
     }
 }
@@ -87,13 +92,12 @@ struct DeleteOutlineButton: View {
         Button(action: action) {
             Text(title)
                 .font(Font.custom("NotoSansSC-SemiBold", size: 14))
-                .foregroundStyle(DarkroomColors.delete)
+                .foregroundStyle(enabled ? DarkroomColors.delete : DarkroomColors.disabledButtonText)
                 .padding(.horizontal, 16)
                 .frame(height: 40)
-                .overlay(Capsule().strokeBorder(DarkroomColors.delete.opacity(0.55), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(enabled ? DarkroomColors.delete.opacity(0.55) : DarkroomColors.rim2, lineWidth: 1))
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.3)
+        .buttonStyle(DarkroomButtonStyle())
         .disabled(!enabled)
     }
 }

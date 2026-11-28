@@ -13,8 +13,10 @@ struct TrashGridCollectionView: UIViewRepresentable {
     let selectedBytes: Int64
     let locale: Locale
     let pipeline: ThumbnailPipeline
+    let deleting: Bool
     let bytesProvider: (String) -> Int64
     let onTapItem: (PhotoItem) -> Void
+    let onLongPressItem: (PhotoItem) -> Void
     let onEmptyTap: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -39,6 +41,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
         cv.register(PhotoGridCell.self, forCellWithReuseIdentifier: PhotoGridCell.reuseIdentifier)
         cv.delegate = coordinator
         cv.prefetchDataSource = coordinator
+        coordinator.installLongPress(on: cv)
         coordinator.collectionView = cv
         coordinator.configureDataSource(cv)
         coordinator.applySnapshot(from: self)
@@ -54,7 +57,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+    final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate {
         static let headerReuseId = "TrashHeaderCell"
 
         enum Section: Int, Hashable {
@@ -93,6 +96,32 @@ struct TrashGridCollectionView: UIViewRepresentable {
             rawResolveTask?.cancel()
             rawResolveTask = nil
             prefetch.reset()
+        }
+
+        func installLongPress(on cv: UICollectionView) {
+            let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            gesture.minimumPressDuration = DarkroomMotion.gridLongPress
+            gesture.delegate = self
+            cv.addGestureRecognizer(gesture)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard !parent.deleting, let cv = collectionView, !cv.isDecelerating,
+                  let indexPath = cv.indexPathForItem(at: gestureRecognizer.location(in: cv)) else { return false }
+            return photo(at: indexPath) != nil
+        }
+
+        @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let cv = collectionView,
+                  let indexPath = cv.indexPathForItem(at: gesture.location(in: cv)),
+                  let item = photo(at: indexPath) else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            parent.onLongPressItem(item)
+        }
+
+        private func photo(at indexPath: IndexPath) -> PhotoItem? {
+            guard case .photo(let id) = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+            return itemsById[id]
         }
 
         func makeLayout() -> UICollectionViewCompositionalLayout {
@@ -161,6 +190,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
             let selectingChanged = newParent.selecting != currentSelecting
             let selectedChanged = newParent.selected != currentSelected
             let headerChanged = selectingChanged
+                || newParent.deleting != parent.deleting
                 || newParent.totalBytes != currentTotalBytes
                 || newParent.oldestDays != currentOldestDays
                 || newParent.selectedBytes != currentSelectedBytes
@@ -251,7 +281,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 } else {
                     TrashFreeCardView(
                         bytes: p.totalBytes,
-                        enabled: true,
+                        enabled: !p.deleting,
                         oldestDays: p.oldestDays,
                         locale: p.locale,
                         onEmpty: p.onEmptyTap
@@ -309,9 +339,13 @@ struct TrashGridCollectionView: UIViewRepresentable {
 
         // MARK: - UICollectionViewDelegate
 
+        func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+            !parent.deleting && photo(at: indexPath) != nil
+        }
+
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-            guard indexPath.section == Section.grid.rawValue, indexPath.item < parent.items.count else { return }
-            parent.onTapItem(parent.items[indexPath.item])
+            collectionView.deselectItem(at: indexPath, animated: false)
+            if let item = photo(at: indexPath) { parent.onTapItem(item) }
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {

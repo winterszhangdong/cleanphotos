@@ -673,6 +673,7 @@ final class FavoriteDayHeaderCell: UICollectionViewCell {
             : DateFormatCache.string(day.date, format: chinese ? "M月 · EEE" : "MMM · EEE", locale: locale)
         let count = L10n.plural("favorites_section_count", count: day.totalCount, locale: locale)
         let pill = FilingCopy.sortDay(locale)
+        accessibilityIdentifier = "favorites-sort-day-\(day.id)"
 
         guard num != currentNum || meta != currentMeta || count != currentCount || pill != currentPill else { return }
         currentNum = num

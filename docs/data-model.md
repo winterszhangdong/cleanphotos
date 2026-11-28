@@ -686,6 +686,7 @@ previewPhotoId：预览模式下当前查看的照片 ID
 showEmptyTrashConfirmDialog：是否显示清空垃圾桶确认弹窗
 isLoading：是否加载中
 isProcessingAction：是否正在执行恢复、清空等操作，期间忽略重复点击（只用于垃圾桶页；清理页没有这把锁）
+iOS `pendingDelete` 在系统确认和执行删除期间保留待删快照，禁用清空和网格选择；PhotoKit 确认成功后才更新本地垃圾桶。
 actionMessage / errorMessage：操作结果和错误提示
 totalBytes：垃圾桶总大小（「清空后可释放」）
 oldestDays：最早一张已放的整天数，满 30 天才有值，卡片副文字换成天数
