@@ -27,6 +27,7 @@ struct ReviewView: View {
     private let seedImage: UIImage?
     private let startPhotoId: String?
     private let randomDay: RandomDayContext?
+    private let edgeBackBackdrop: EdgeBackBackdrop
     private let onShuffleDay: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -87,10 +88,17 @@ struct ReviewView: View {
 
     enum DragAxis { case horizontal, vertical, pan }
 
-    init(launch: ReviewLaunch, library: PhotoLibraryService, seedImage: UIImage? = nil, onShuffleDay: (() -> Void)? = nil) {
+    init(
+        launch: ReviewLaunch,
+        library: PhotoLibraryService,
+        seedImage: UIImage? = nil,
+        edgeBackBackdrop: EdgeBackBackdrop = .shared,
+        onShuffleDay: (() -> Void)? = nil
+    ) {
         self.seedImage = seedImage
         self.startPhotoId = launch.startPhotoId
         self.randomDay = launch.randomDay
+        self.edgeBackBackdrop = edgeBackBackdrop
         self.onShuffleDay = onShuffleDay
         let items: [PhotoItem]
         let start: Int
@@ -243,6 +251,7 @@ struct ReviewView: View {
             }
         }
         .edgeSwipeBack(
+            controller: EdgeSwipeBackController(backdrop: edgeBackBackdrop),
             enabled: edgeBackEnabled,
             onBegin: {
                 cancelDetailsToggle()
@@ -519,7 +528,7 @@ struct ReviewView: View {
                                onDrawAnother: onShuffleDay == nil ? nil : { triggerShuffleDay() }) {
                     if s.isLastDay { close() } else { advance(-1, size: size) }
                 } onBack: {
-                    close()
+                    close(toPhotos: true)
                 }
                 .frame(width: size.width, height: size.height)
             }
@@ -940,9 +949,13 @@ struct ReviewView: View {
     }
 
     /// 关闭清理页：有共享元素宿主时交给它收回到网格瓦片（控件先 100ms 淡出），否则普通 dismiss。
-    private func close() {
+    private func close(toPhotos: Bool = false) {
         compress.cancel()
         library.flushDeferredSeen()
+        if toPhotos, let returnToPhotos = reviewClose.returnToPhotos {
+            returnToPhotos()
+            return
+        }
         guard let handler = reviewClose.handler else { dismiss(); return }
         navChrome = NavChromeFade.State(start: Date(), entering: false)
         var id: String?
@@ -1098,7 +1111,7 @@ struct ReviewView: View {
             Text("review_done_title")
                 .font(DarkroomType.title)
                 .foregroundStyle(DarkroomColors.paper)
-            Button { close() } label: {
+            Button { close(toPhotos: true) } label: {
                 Text("back_to_photos")
                     .font(Font.custom("NotoSansSC-SemiBold", size: 15))
                     .foregroundStyle(DarkroomColors.room)

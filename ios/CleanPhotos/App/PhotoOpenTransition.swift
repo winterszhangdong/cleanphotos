@@ -125,6 +125,7 @@ struct SharedFlightLayer: View {
 struct ReviewCloseAction: Sendable {
     var handler: (@MainActor (String?, UIImage?) -> Void)?
     var immediate: (@MainActor () -> Void)?
+    var returnToPhotos: (@MainActor () -> Void)?
 }
 
 private struct ReviewCloseKey: EnvironmentKey {
@@ -183,20 +184,13 @@ struct SharedRecede: ViewModifier {
             let o = clock?.openness(at: tl.date) ?? (open ? 1 : 0)
             switch role {
             case .grid:
-                if edgeBack.active {
-                    // 左边缘返回进行中：底层恢复原尺寸与全亮，配合原生视差平滑露出。
-                    content
-                        .scaleEffect(1)
-                        .opacity(1)
-                } else {
-                    // 清理页完全盖住之后（不透明暗房底色），网格与导航不再参与合成：
-                    // 25% 透明度的整棵网格每帧都要离屏合成一次、导航毛玻璃每帧都要重采样，真机上翻页掉帧的主要 GPU 开销。
-                    // 动画进行中（clock != nil）照常按 openness 画，收回动画一开始就从 0.25 接上，看不出差别。
-                    let covered = clock == nil && open && !PerfLegacy.on
-                    content
-                        .scaleEffect(1 - (1 - PhotoOpenTransition.gridScale) * o)
-                        .opacity(covered ? 0 : 1 - (1 - PhotoOpenTransition.gridAlpha) * o)
-                }
+                // 侧滑只改数值。切换视图分支会重建网格，丢掉范围和滚动位置。
+                let gridOpenness = edgeBack.active ? 0 : o
+                // 完全盖住时让网格退出合成，免得半透明网格和导航每帧离屏合成。
+                let covered = !edgeBack.active && clock == nil && open && !PerfLegacy.on
+                content
+                    .scaleEffect(1 - (1 - PhotoOpenTransition.gridScale) * gridOpenness)
+                    .opacity(covered ? 0 : 1 - (1 - PhotoOpenTransition.gridAlpha) * gridOpenness)
             case .review:
                 content.opacity(o)
             }

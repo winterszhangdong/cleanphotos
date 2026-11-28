@@ -1,7 +1,7 @@
 import Photos
 import SwiftUI
 
-/// 「随机一天」整段流程宿主（单层挂载：封皮页 ↔ 清理页互不叠放，始终只有一套左缘返回手势）。
+/// 「随机一天」整段流程宿主。清理页盖在当天封皮上，返回时直接露出原封皮。
 struct RandomDayFlowView: View {
     var initialCandidate: RandomDayCandidate? = nil
     var initialPlace: PlaceName? = nil
@@ -29,6 +29,7 @@ struct RandomDayFlowView: View {
     }
 
     @State private var phase: Phase?
+    @State private var reviewBackdrop = EdgeBackBackdrop()
     @State private var browseStack = RandomDayBrowseStack<DrawnDay>()
     @State private var preparedDraw: PreparedDraw?
     @State private var drawnHistory: Set<String> = []
@@ -37,6 +38,10 @@ struct RandomDayFlowView: View {
 
     private var chinese: Bool { language.isChineseUI }
     private var locale: Locale { language.effectiveLocale }
+    private var isReviewing: Bool {
+        if case .review = phase { return true }
+        return false
+    }
     private var filmDays: [DrawnDay] {
         guard let preparedDraw else { return browseStack.items }
         return browseStack.items + [preparedDraw.day]
@@ -46,41 +51,47 @@ struct RandomDayFlowView: View {
         ZStack {
             // 各页的暗底跟着页面一起滑，宿主的固定底色会遮住正在露出的首页。
             switch phase {
-            case .cover(let drawn):
-                RandomDayCoverView(
-                    drawn: drawn,
-                    filmDays: filmDays,
-                    filmIndex: browseStack.index,
-                    itemsById: library.allById,
-                    locale: locale,
-                    chinese: chinese,
-                    onOpen: { openReview(drawn) },
-                    onForward: { goForward() },
-                    onBack: { goBack() },
-                    onClose: onClose
-                )
+            case .cover(let drawn), .review(let drawn, _):
+                EdgeBackParallaxHost(backdrop: reviewBackdrop) {
+                    RandomDayCoverView(
+                        drawn: drawn,
+                        filmDays: filmDays,
+                        filmIndex: browseStack.index,
+                        itemsById: library.allById,
+                        locale: locale,
+                        chinese: chinese,
+                        onOpen: { openReview(drawn) },
+                        onForward: { goForward() },
+                        onBack: { goBack() },
+                        onClose: onClose,
+                        edgeBackEnabled: !isReviewing
+                    )
+                }
                 .task(id: drawn.id) {
                     // 先让屏外的下一天装入缩略图，真正翻到它时才记进抽签历史。
                     if !browseStack.canGoForward && preparedDraw == nil {
                         preparedDraw = prepareDraw()
                     }
                 }
-            case .review(let drawn, let launch):
-                ReviewView(launch: launch, library: library) {
-                    drawNew(resetStack: true)
-                }
-                .id(drawn.id)
-                .environment(\.reviewClose, ReviewCloseAction(
-                    handler: { _, _ in onClose() },
-                    immediate: onClose
-                ))
-                .environment(\.reviewSharedEntry, false)
-                .environment(\.reviewTransitioning, false)
             case .empty:
                 emptyState
                     .edgeSwipeBack(enabled: true, onCommit: onClose)
             case nil:
                 DarkroomColors.room.ignoresSafeArea()
+            }
+
+            if case .review(let drawn, let launch) = phase {
+                ReviewView(launch: launch, library: library, edgeBackBackdrop: reviewBackdrop) {
+                    drawNew(resetStack: true)
+                }
+                .id(drawn.id)
+                .environment(\.reviewClose, ReviewCloseAction(
+                    handler: { _, _ in returnToCover(drawn) },
+                    immediate: { returnToCover(drawn) },
+                    returnToPhotos: onClose
+                ))
+                .environment(\.reviewSharedEntry, false)
+                .environment(\.reviewTransitioning, false)
             }
         }
         .onAppear {
@@ -231,6 +242,15 @@ struct RandomDayFlowView: View {
         tx.disablesAnimations = true
         withTransaction(tx) {
             phase = .review(drawn, launch)
+        }
+    }
+
+    private func returnToCover(_ drawn: DrawnDay) {
+        guard case .review(let current, _) = phase, current.id == drawn.id else { return }
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            phase = .cover(browseStack.current ?? drawn)
         }
     }
 }

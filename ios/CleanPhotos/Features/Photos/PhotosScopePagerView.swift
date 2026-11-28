@@ -339,44 +339,45 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         jump(to: index)
     }
 
-    func dialDrag(dx: CGFloat, stride: CGFloat, ended: Bool, velocityX: CGFloat) {
-        guard let props, !props.scopes.isEmpty, !scrubberView.isScrubbing else { return }
+    func dialDrag(dx: CGFloat, stride: CGFloat, state: UIGestureRecognizer.State) {
+        guard let props, !props.scopes.isEmpty else { return }
         let width = pagerScrollView.bounds.width > 1 ? pagerScrollView.bounds.width : UIScreen.main.bounds.width
         let maxOffsetX = CGFloat(max(0, props.scopes.count - 1)) * width
 
-        if !ended {
-            if !dialDragging {
-                dialDragging = true
-                stopSnap()
-                animatingToIndex = nil
-                dialDragStartX = pagerScrollView.contentOffset.x
-                dragStartPage = Int(round(dialDragStartX / max(width, 1)))
-                props.overlay.setCollapse(0, animated: !props.reduceMotion)
-            }
-            let pagesDelta = ScopeDialMath.dragPages(dx: dx, stride: stride)
-            let clamped = min(maxOffsetX, max(0, dialDragStartX + pagesDelta * width))
-            isAdjustingPagerLayout = true
-            pagerScrollView.contentOffset.x = clamped
-            isAdjustingPagerLayout = false
-            let progress = clamped / max(width, 1)
-            dialView?.setProgress(progress)
-            let lo = max(0, Int(floor(progress)))
-            let hi = min(props.scopes.count - 1, Int(ceil(progress)))
-            syncMounted(around: dragStartPage, extra: [lo, hi], evictFar: false)
+        switch state {
+        case .began:
+            guard !scrubberView.isScrubbing else { return }
+            dialDragging = true
+            stopSnap()
+            animatingToIndex = nil
+            dialDragStartX = pagerScrollView.contentOffset.x
+            props.overlay.setCollapse(0, animated: !props.reduceMotion)
+        case .changed, .ended:
+            guard dialDragging else { return }
+        case .cancelled, .failed:
+            guard dialDragging else { return }
+            dialDragging = false
+            let selected = props.scopes.firstIndex(of: props.currentScope) ?? 0
+            finishInteractiveDrag(to: selected, initialVelocity: 0)
+            return
+        default:
             return
         }
 
-        dialDragging = false
-        let currentX = pagerScrollView.contentOffset.x
-        let offsetVelocity = (-velocityX / max(stride, 1)) * width
-        let dest = ScopePagerMath.targetPage(
-            startPage: dragStartPage,
-            currentOffsetX: currentX,
-            pageWidth: width,
-            velocityPtsPerSec: offsetVelocity,
-            pageCount: props.scopes.count
-        )
-        finishInteractiveDrag(to: dest, initialVelocity: offsetVelocity)
+        let pagesDelta = ScopeDialMath.dragPages(dx: dx, stride: stride)
+        let clamped = min(maxOffsetX, max(0, dialDragStartX + pagesDelta * width))
+        let progress = clamped / width
+        let nearest = ScopeDialMath.targetIndex(progress: progress, count: props.scopes.count)
+        syncMounted(around: nearest, extra: [], evictFar: false)
+        isAdjustingPagerLayout = true
+        pagerScrollView.contentOffset.x = clamped
+        isAdjustingPagerLayout = false
+        dialView?.setProgress(progress)
+
+        if state == .ended {
+            dialDragging = false
+            finishInteractiveDrag(to: nearest, initialVelocity: 0)
+        }
     }
 
     func scrubTo(allDayIndex: Int, dayId: String) {

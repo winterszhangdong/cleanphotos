@@ -18,6 +18,7 @@ struct RandomDayCoverView: View {
     let onForward: () -> Void
     let onBack: () -> Void
     let onClose: () -> Void
+    let edgeBackEnabled: Bool
 
     @EnvironmentObject private var library: PhotoLibraryService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,6 +34,8 @@ struct RandomDayCoverView: View {
     @State private var glowToken: ThumbnailToken?
     @State private var stripMotion = ReviewDragModel()
     @State private var stripDragBase: CGFloat?
+    // 封皮只保存控制器引用，逐帧位移由侧滑层订阅。
+    @State private var edgeBack = EdgeSwipeBackController()
     @GestureState private var stripDragLive = false
 
     private var candidate: RandomDayCandidate { drawn.candidate }
@@ -55,7 +58,7 @@ struct RandomDayCoverView: View {
                 ambientGlow(size: size)
 
                 VStack(spacing: 0) {
-                    topBar
+                    topBar(screenWidth: size.width)
                         .padding(.horizontal, DarkroomDimens.screenSide)
                         .padding(.top, insets.top + 12)
 
@@ -78,8 +81,12 @@ struct RandomDayCoverView: View {
                 glowToken = nil
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityHidden(!edgeBackEnabled)
+        .allowsHitTesting(edgeBackEnabled)
         .edgeSwipeBack(
-            enabled: true,
+            controller: edgeBack,
+            enabled: edgeBackEnabled,
             onBegin: {
                 stripDragBase = nil
                 stripMotion.set(0)
@@ -92,10 +99,10 @@ struct RandomDayCoverView: View {
 
     // MARK: - Top Bar & Header
 
-    private var topBar: some View {
+    private func topBar(screenWidth: CGFloat) -> some View {
         ZStack {
             HStack {
-                GlassCircleButton(icon: .back, action: onClose)
+                GlassCircleButton(icon: .back) { edgeBack.commitFromButton(width: screenWidth) }
                     .accessibilityLabel(Text(L10n.string("cd_back", locale: locale)))
                     .accessibilityIdentifier("random-day-back")
                 Spacer()

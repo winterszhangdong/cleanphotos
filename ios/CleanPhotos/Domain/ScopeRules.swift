@@ -215,6 +215,10 @@ enum ScopeDialMath {
         -dx / max(1, stride)
     }
 
+    static func targetIndex(progress: CGFloat, count: Int) -> Int {
+        min(max(0, Int(progress.rounded())), max(0, count - 1))
+    }
+
     static func hitWidth(textWidth: CGFloat, gap: CGFloat, minTouch: CGFloat) -> CGFloat {
         max(textWidth + gap, minTouch)
     }

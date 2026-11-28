@@ -44,8 +44,7 @@ final class ScopeDialUIView: UIView {
     private lazy var tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
 
     var onSelectScope: ((Int) -> Void)?
-    /// translationX (手指平移), dialStride, ended, velocityX (pt/s)
-    var onDialDrag: ((CGFloat, CGFloat, Bool, CGFloat) -> Void)?
+    var onDialDrag: ((CGFloat, CGFloat, UIGestureRecognizer.State) -> Void)?
 
     var isDialInteractionEnabled: Bool = true {
         didSet {
@@ -124,6 +123,10 @@ final class ScopeDialUIView: UIView {
         applyProgressTransform()
     }
 
+    func setDimmed(_ dimmed: Bool) {
+        contentView.alpha = dimmed ? 0.52 : 1
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
@@ -167,22 +170,9 @@ final class ScopeDialUIView: UIView {
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
-        let dx = g.translation(in: self).x
-        let vx = g.velocity(in: self).x
-        switch g.state {
-        case .began:
-            dragStartProgress = progress
-            let stride = ScopeDialMath.pageStride(progress: dragStartProgress, widths: widths, gap: DarkroomDimens.scopeDialGap)
-            onDialDrag?(dx, stride, false, vx)
-        case .changed:
-            let stride = ScopeDialMath.pageStride(progress: dragStartProgress, widths: widths, gap: DarkroomDimens.scopeDialGap)
-            onDialDrag?(dx, stride, false, vx)
-        case .ended, .cancelled, .failed:
-            let stride = ScopeDialMath.pageStride(progress: dragStartProgress, widths: widths, gap: DarkroomDimens.scopeDialGap)
-            onDialDrag?(dx, stride, true, vx)
-        default:
-            break
-        }
+        if g.state == .began { dragStartProgress = progress }
+        let stride = ScopeDialMath.pageStride(progress: dragStartProgress, widths: widths, gap: DarkroomDimens.scopeDialGap)
+        onDialDrag?(g.translation(in: self).x, stride, g.state)
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
@@ -204,14 +194,16 @@ final class ScopeDialUIView: UIView {
 struct ScopeDialView: UIViewRepresentable {
     var scopes: [LibraryScope]
     var chinese: Bool
+    var dimmed: Bool
     var interactionEnabled: Bool
     var onAttach: (ScopeDialUIView) -> Void
     var onSelect: (Int) -> Void
-    var onDrag: (CGFloat, CGFloat, Bool, CGFloat) -> Void
+    var onDrag: (CGFloat, CGFloat, UIGestureRecognizer.State) -> Void
 
     func makeUIView(context: Context) -> ScopeDialUIView {
         let view = ScopeDialUIView()
         view.setScopes(scopes, chinese: chinese)
+        view.setDimmed(dimmed)
         view.isDialInteractionEnabled = interactionEnabled
         view.onSelectScope = onSelect
         view.onDialDrag = onDrag
@@ -221,6 +213,7 @@ struct ScopeDialView: UIViewRepresentable {
 
     func updateUIView(_ uiView: ScopeDialUIView, context: Context) {
         uiView.setScopes(scopes, chinese: chinese)
+        uiView.setDimmed(dimmed)
         uiView.isDialInteractionEnabled = interactionEnabled
         uiView.onSelectScope = onSelect
         uiView.onDialDrag = onDrag

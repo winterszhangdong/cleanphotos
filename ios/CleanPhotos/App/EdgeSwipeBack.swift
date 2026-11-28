@@ -25,8 +25,6 @@ final class EdgeBackBackdrop {
     let motion = Motion()
     private var ownerToken: UUID?
 
-    private init() {}
-
     func begin(token: UUID, progress: CGFloat = 0) {
         ownerToken = token
         let clamped = min(1, max(0, progress))
@@ -50,12 +48,13 @@ final class EdgeBackBackdrop {
     }
 }
 
-/// 底层主视图的原生视差容器：只由它读取 `motion`，拖动过程不触及 `MainTabView.body`。
+/// 底层视差容器。只有它读取每帧进度。
 struct EdgeBackParallaxHost<Content: View>: View {
-    @ObservedObject private var motion = EdgeBackBackdrop.shared.motion
+    @ObservedObject private var motion: EdgeBackBackdrop.Motion
     private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(backdrop: EdgeBackBackdrop = .shared, @ViewBuilder content: () -> Content) {
+        _motion = ObservedObject(wrappedValue: backdrop.motion)
         self.content = content()
     }
 
@@ -218,11 +217,26 @@ final class EdgeSwipeBackController: ObservableObject {
     }
 
     private let token = UUID()
+    private let backdrop: EdgeBackBackdrop
     private var spring: ActiveSpring?
     private var link: EdgeSwipeBackLink?
     private var baseOffsetX: CGFloat = 0
     private var startTranslationX: CGFloat = 0
     private var activeWidth: CGFloat = 0
+
+    init(backdrop: EdgeBackBackdrop = .shared) {
+        self.backdrop = backdrop
+    }
+
+    func commitFromButton(width: CGFloat) {
+        guard isEnabled, !isCommitting, width > 0 else { return }
+        if !isDraggingOrAnimating {
+            isDraggingOrAnimating = true
+            backdrop.begin(token: token)
+            onBegin?()
+        }
+        commit(from: offsetX, velocity: 0, width: width)
+    }
 
     @objc func handlePan(_ recognizer: LeftEdgeBackGestureRecognizer) {
         let win = recognizer.view?.window
@@ -240,7 +254,7 @@ final class EdgeSwipeBackController: ObservableObject {
             baseOffsetX = resuming ? offsetX : 0
             startTranslationX = translationX
             isDraggingOrAnimating = true
-            EdgeBackBackdrop.shared.begin(token: token, progress: EdgeSwipeBackRules.progress(translationX: baseOffsetX, width: width))
+            backdrop.begin(token: token, progress: EdgeSwipeBackRules.progress(translationX: baseOffsetX, width: width))
             if !resuming {
                 onBegin?()
             }
@@ -250,7 +264,7 @@ final class EdgeSwipeBackController: ObservableObject {
             let p = EdgeSwipeBackRules.progress(translationX: tx, width: width)
             offsetX = tx
             progress = p
-            EdgeBackBackdrop.shared.update(token: token, progress: p)
+            backdrop.update(token: token, progress: p)
         case .ended:
             guard isDraggingOrAnimating, !isCommitting else { return }
             let tx = min(width, max(0, baseOffsetX + translationX - startTranslationX))
@@ -278,7 +292,7 @@ final class EdgeSwipeBackController: ObservableObject {
         isCommitting = false
         offsetX = 0
         progress = 0
-        EdgeBackBackdrop.shared.end(token: token)
+        backdrop.end(token: token)
     }
 
     private func commit(from tx: CGFloat, velocity vx: CGFloat, width: CGFloat) {
@@ -286,7 +300,7 @@ final class EdgeSwipeBackController: ObservableObject {
         if reduceMotion || UIAccessibility.isReduceMotionEnabled || tx >= width - 0.5 {
             offsetX = width
             progress = 1
-            EdgeBackBackdrop.shared.update(token: token, progress: 1)
+            backdrop.update(token: token, progress: 1)
             finishCommit()
             return
         }
@@ -343,7 +357,7 @@ final class EdgeSwipeBackController: ObservableObject {
             if s.committing {
                 offsetX = s.toX
                 progress = 1
-                EdgeBackBackdrop.shared.update(token: token, progress: 1)
+                backdrop.update(token: token, progress: 1)
                 finishCommit()
             } else {
                 finishCancel()
@@ -353,7 +367,7 @@ final class EdgeSwipeBackController: ObservableObject {
             let p = EdgeSwipeBackRules.progress(translationX: clampedX, width: s.width)
             if offsetX != clampedX { offsetX = clampedX }
             if progress != p { progress = p }
-            EdgeBackBackdrop.shared.update(token: token, progress: p)
+            backdrop.update(token: token, progress: p)
         }
     }
 
@@ -371,7 +385,7 @@ final class EdgeSwipeBackController: ObservableObject {
         progress = 0
         isDraggingOrAnimating = false
         isCommitting = false
-        EdgeBackBackdrop.shared.end(token: token)
+        backdrop.end(token: token)
         onCancel?()
     }
 }
@@ -586,7 +600,21 @@ private struct EdgeSwipeBackModifier: ViewModifier {
     let onCancel: (() -> Void)?
     let onCommit: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var controller = EdgeSwipeBackController()
+    @StateObject private var controller: EdgeSwipeBackController
+
+    init(
+        controller: @escaping () -> EdgeSwipeBackController,
+        enabled: Bool,
+        onBegin: (() -> Void)?,
+        onCancel: (() -> Void)?,
+        onCommit: @escaping () -> Void
+    ) {
+        _controller = StateObject(wrappedValue: controller())
+        self.enabled = enabled
+        self.onBegin = onBegin
+        self.onCancel = onCancel
+        self.onCommit = onCommit
+    }
 
     func body(content: Content) -> some View {
         EdgeSwipeBackStage(
@@ -605,11 +633,12 @@ private struct EdgeSwipeBackModifier: ViewModifier {
 extension View {
     /// 给全屏二级页加上 iOS 原生风格的左边缘向右滑返回。
     func edgeSwipeBack(
+        controller: @autoclosure @escaping () -> EdgeSwipeBackController = EdgeSwipeBackController(),
         enabled: Bool = true,
         onBegin: (() -> Void)? = nil,
         onCancel: (() -> Void)? = nil,
         onCommit: @escaping () -> Void
     ) -> some View {
-        modifier(EdgeSwipeBackModifier(enabled: enabled, onBegin: onBegin, onCancel: onCancel, onCommit: onCommit))
+        modifier(EdgeSwipeBackModifier(controller: controller, enabled: enabled, onBegin: onBegin, onCancel: onCancel, onCommit: onCommit))
     }
 }

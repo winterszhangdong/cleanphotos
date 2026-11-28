@@ -133,6 +133,13 @@ final class ScopeRulesTests: XCTestCase {
         XCTAssertEqual(ScopeDialMath.translationX(viewportCenter: 100, progress: 0, widths: widths, gap: 22), 80, accuracy: 0.001)
     }
 
+    func testScopeDialSnapsToNearestRangeAfterDraggingAcrossPages() {
+        XCTAssertEqual(ScopeDialMath.targetIndex(progress: 3.35, count: 6), 3)
+        XCTAssertEqual(ScopeDialMath.targetIndex(progress: 3.65, count: 6), 4)
+        XCTAssertEqual(ScopeDialMath.targetIndex(progress: -0.75, count: 6), 0)
+        XCTAssertEqual(ScopeDialMath.targetIndex(progress: 5.75, count: 6), 5)
+    }
+
     // MARK: 日期行吸附（Android DayExpandTest）
 
     func testStickyHidesUntilTheRowPassesThePin() {

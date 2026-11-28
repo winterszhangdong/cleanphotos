@@ -568,6 +568,8 @@ showOnThisDay：onThisDayCount > 0，或当前范围已经是 OnThisDay；否则
 pages：停稳范围和左右相邻范围的 ScopePage（sections / scopeCount / visibleCount / visibleBytes）。相似只在停稳时有，作邻页时不算。其它范围还没算，界面先画骨架。顶栏数字读当前页（过半就换）对应的 ScopePage
 ```
 
+在 iOS，范围与筛选属于照片页会话状态。清理页侧滑返回时复用入口列表及其滚动状态。顶部刻度的拖动进度在手势过程中以小数页表示，松手后对应最靠近中央的范围。
+
 ***
 
 ### ReviewUiState
@@ -1407,6 +1409,7 @@ RequestSystemFavoriteUseCase：Android 10 及以下返回 null
 
 *   模型：`PlaceName(zh, en)`、`RandomDayPhotoInput`、`RandomDayCandidate`、`RandomDayInviteBanner`、`RandomDayContext(dayKey, relativeAge, placeName, remainingUnseenDays)`；`ReviewLedger.minSummaryPhotos: Int = ReviewRules.DAY_SUMMARY_MIN_PHOTOS`（随机一天单日会话设为 `1`）。
 *   纯规则：`RandomDayRules`（候选构建、3 格封面抽帧、`pickNext` 四档加权抽签、浏览历史栈 `RandomDayBrowseStack`、`shouldShowInvite`、`relativeAge`）与 `OfflinePlaceIndex`（读取小端 `places_v1.bin`、100 km Haversine 最近点、40 点等距抽样 `dominantPlace`、ISO-6709 解析）。
+*   iOS 单日清理会话保留当前抽出的日期和浏览历史栈。返回封皮继续使用该栈的当前日期。
 *   接口与数据源：`PlaceLookupRepository` / `PlaceLookupRepositoryImpl`（采样最多 40 张非截图/聊天项），协调 `OfflinePlaceDataSource`（读 `assets/places_v1.bin`）与 `ExifLocationDataSource`（Android 10+ 带 `ACCESS_MEDIA_LOCATION` 时通过 `MediaStore.setRequireOriginal` 读图片 EXIF 与视频 `METADATA_KEY_LOCATION`，无权限静默返回 null）。
 *   UseCase：`PickRandomDayUseCase`、`ResolveDayPlaceUseCase`、`ObserveRandomDayInviteSeenUseCase`、`SetRandomDayInviteSeenUseCase`。
 

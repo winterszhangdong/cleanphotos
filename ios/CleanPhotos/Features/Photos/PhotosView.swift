@@ -328,13 +328,13 @@ struct PhotosView: View {
             ScopeDialView(
                 scopes: scopes,
                 chinese: chinese,
+                dimmed: menuOpen,
                 interactionEnabled: !selecting && !menuOpen && !showLanguageSheet && !scrubbing,
                 onAttach: { dial in pager.attachDial(dial) },
                 onSelect: { idx in pager.tapScope(idx) },
-                onDrag: { dx, stride, ended, vx in pager.dialDrag(dx: dx, stride: stride, ended: ended, velocityX: vx) }
+                onDrag: { dx, stride, state in pager.dialDrag(dx: dx, stride: stride, state: state) }
             )
             .frame(height: DarkroomDimens.scopeRowHeight)
-            .opacity(menuOpen ? 0.52 : 1)
         }
     }
 
