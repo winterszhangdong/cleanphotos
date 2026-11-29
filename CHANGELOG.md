@@ -7,6 +7,42 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.7.14] - 2026-11-29
+
+### 新增
+
+- 安卓和 iOS：照片页和垃圾桶可以拖着连续选中。多选时顶栏常驻全选和取消全选。横滑加选或反选，竖滑仍是滚动。
+- 安卓：Android 13 及以上第一次确认压缩时，会问一次通知权限。允许或拒绝都开始压缩。已经选过不再问。拒绝后离开页面，通知栏没有进度。
+
+### 修复
+
+- iOS：收藏整理短拖松手时，相片白边先收回，笔圈再跟着格子出现，不再叠在一起。取消圈选时末尾圆圈不再抽一下。放进相册后撤回不再闪出「放进相册」。
+- iOS：从照片墙打开和收回一张照片更跟手，开头不再顿一下。收回后网格缩略图先回来，不再留下向下飞走的残影。
+- iOS：清理页上滑收藏、下滑进垃圾桶、提示圆和缩放跟着手指。清空垃圾桶时，格子在原地化掉，「可释放」数字滚到零，整页列表不再拆掉重画。
+- 安卓和 iOS：随机一天的引导卡在多选时留在原位，照片墙不再按卡片高度上跳。
+
+### 变更
+
+- 这次只发安卓，不附 iOS 安装包。iOS 仍从源码编译。
+
+---
+
+### Added
+
+- Android and iOS: on the photos page and in the trash, you can drag to select a run of photos. While multi-select is on, select all and cancel all stay under the top bar. A horizontal swipe adds or toggles a photo; a vertical swipe still scrolls.
+- Android: on Android 13 and later, the first time you confirm a compress, the system asks once for notification permission. Allowing or denying both start the compress. A choice already made is not asked again. If you deny it, leaving the page means the notification shade has no progress.
+
+### Fixed
+
+- iOS: when a short drag in favorites filing is released, the photo’s white edge settles before the pen circle appears with the cell, so they no longer stack. Cancelling a circle no longer twitches the last circle. Undoing after filing into an album no longer flashes File into album.
+- iOS: opening and closing a photo from the wall follows the finger, and the start no longer stalls. On close, the grid thumbnail returns first, with no leftover that flies downward.
+- iOS: on the review page, swipe up to favorite, swipe down into the trash, the cue circle, and zoom follow the finger. When the trash is emptied, the cells dissolve in place and the reclaimable-space number rolls to zero. The list is not torn down and redrawn.
+- Android and iOS: the Random day invite card stays put during multi-select, so the photo wall no longer jumps by the card’s height.
+
+### Changed
+
+- This release is Android only and does not include an iOS build. iOS is still built from source.
+
 ## [1.7.13] - 2026-11-29
 
 ### 新增
@@ -759,7 +795,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Dark "darkroom" design system with graceful degradation by API level and respect for the system animation scale.
 - No network permission; all state stored locally in DataStore.
 
-[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.13...HEAD
+[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.14...HEAD
+[1.7.14]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.13...v1.7.14
 [1.7.13]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.12...v1.7.13
 [1.7.12]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.11...v1.7.12
 [1.7.11]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.10...v1.7.11
