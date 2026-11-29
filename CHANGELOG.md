@@ -7,6 +7,52 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.7.13] - 2026-11-29
+
+### 新增
+
+- 安卓和 iOS：照片页顶栏有「随机一天」。骰子抽一天，封皮是 35mm 灯箱，可离线显示城市或县区。翻开后按拍摄时间从早到晚整理这一天。第一次在全部照片里会看到一张引导卡。
+- iOS：全部照片右侧有日期滑条。全屏二级页可以从左缘向右滑返回。
+- iOS：商店版有免费整理额度。首次 200 张，用完后每天 15 张。可以一次性买断，没有订阅。额度用尽仍可看、恢复和清空垃圾桶，收藏和印样表也不锁。只在购买或恢复时与 Apple 通信，不上传照片。
+
+### 修复
+
+- iOS：相似照片比对完再滑回来，列表还在。
+- iOS：随机一天换片不再黑闪，侧滑返回不再退两次。从单日清理页返回原来的日期封皮。
+- iOS：日期滑块不再挡住照片，位置对齐。
+- iOS：清空垃圾桶时系统删除回调不再把 App 闪退。垃圾桶可以长按进入多选。
+- iOS：顶部范围刻度可以跟手跨多项，松手停在最靠近中间的一项。打开更多菜单时范围底色保持实心。
+- iOS：多选后的「放进相册」不再挡住牛皮纸袋封面，底部空档收掉。「取消收藏」和「袋子 = 系统相册」在同一行。拖到新袋子后取消，照片回到原格并保留圈选。
+- 安卓和 iOS：垃圾桶网格先用照片页已经有的缩略图，再补适合三列的图。
+
+### 变更
+
+- 开源协议改为 GPLv3。官方商店版由版权方按对应商店条款发布。
+- 这次只发安卓，不附 iOS 安装包。iOS 仍从源码编译。
+
+---
+
+### Added
+
+- Android and iOS: Random day sits in the photos toolbar. The dice picks one day, the cover is a 35mm lightbox, and a city or county can appear from an offline lookup. Opening the day reviews it from morning to night. The first visit to All Photos can show a one-time invite card.
+- iOS: All Photos has a date scrubber on the right. Full-screen secondary pages can be dismissed with a left-edge swipe.
+- iOS: the App Store edition has a free cleanup allowance. The first 200 photos are free, then 15 a day. A one-time unlock removes the limit, with no subscription. When the allowance is gone, trash can still be viewed, restored, and emptied, and favorites and the contact sheet stay open. The app talks to Apple only when you purchase or restore, and it does not upload photos.
+
+### Fixed
+
+- iOS: after similar photos finish scanning, swiping back still shows the groups.
+- iOS: Random day no longer flashes black when the film strip changes, and the edge swipe no longer leaves twice. Review for that day returns to the same date cover.
+- iOS: the date scrubber no longer covers photos, and its position lines up.
+- iOS: emptying the trash no longer crashes when the system delete callback returns. A long press in the trash starts multi-select.
+- iOS: the scope dial follows the finger across several scopes and lands on the one nearest the center. Opening the more menu keeps the dial’s background solid.
+- iOS: after multi-select, File into album no longer covers the envelope covers, and the empty band at the bottom is gone. Unfavorite and “envelope = system album” share one row. Cancelling a drag onto a new envelope returns the photos to their cells and keeps the selection.
+- Android and iOS: the trash grid shows a thumbnail already loaded on the photos page first, then fills in one sized for three columns.
+
+### Changed
+
+- The open-source license is now GPLv3. Official store builds are distributed by the copyright holder under the store’s terms.
+- This release is Android only and does not include an iOS build. iOS is still built from source.
+
 ## [1.7.12] - 2026-11-23
 
 ### 新增
@@ -713,7 +759,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Dark "darkroom" design system with graceful degradation by API level and respect for the system animation scale.
 - No network permission; all state stored locally in DataStore.
 
-[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.12...HEAD
+[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.13...HEAD
+[1.7.13]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.12...v1.7.13
 [1.7.12]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.11...v1.7.12
 [1.7.11]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.10...v1.7.11
 [1.7.10]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.9...v1.7.10
