@@ -24,4 +24,18 @@ final class DissolveTimingTests: XCTestCase {
         XCTAssertEqual(DissolveTiming.linearProgress(index: 0, clock: 0.06), 0, accuracy: 1e-9)
         XCTAssertEqual(DissolveTiming.linearProgress(index: 2, clock: 0.18 + 0.38), 1, accuracy: 1e-9)
     }
+
+    func testEffectiveIndexClampsVisibleOrder() {
+        XCTAssertEqual(DissolveTiming.effectiveIndex(visibleOrder: 0), 0)
+        XCTAssertEqual(DissolveTiming.effectiveIndex(visibleOrder: 14), 14)
+        XCTAssertEqual(DissolveTiming.effectiveIndex(visibleOrder: 20), 14)
+    }
+
+    func testRemainingBytesDeceleratesAndZerosAtDuration() {
+        XCTAssertEqual(DissolveTiming.remainingBytes(initial: 8_000_000, elapsed: 0), 8_000_000)
+        let mid = DissolveTiming.remainingBytes(initial: 8_000_000, elapsed: 0.45)
+        XCTAssertEqual(mid, 1_000_000)
+        XCTAssertEqual(DissolveTiming.remainingBytes(initial: 8_000_000, elapsed: 0.9), 0)
+        XCTAssertEqual(DissolveTiming.remainingBytes(initial: 8_000_000, elapsed: 1.5), 0)
+    }
 }

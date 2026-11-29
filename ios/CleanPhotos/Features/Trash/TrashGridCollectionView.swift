@@ -2,6 +2,34 @@ import Photos
 import SwiftUI
 import UIKit
 
+struct TrashDissolveRun: Equatable {
+    let id: UUID
+    let items: [PhotoItem]
+    let bytes: Int64
+    let oldestDays: Int?
+
+    static func == (lhs: TrashDissolveRun, rhs: TrashDissolveRun) -> Bool {
+        lhs.id == rhs.id && lhs.bytes == rhs.bytes && lhs.oldestDays == rhs.oldestDays
+    }
+}
+
+@MainActor
+final class TrashFreeCardModel: ObservableObject {
+    @Published var bytes: Int64
+    @Published var enabled: Bool
+    @Published var oldestDays: Int?
+    @Published var locale: Locale
+    var onEmpty: () -> Void
+
+    init(bytes: Int64, enabled: Bool, oldestDays: Int?, locale: Locale, onEmpty: @escaping () -> Void) {
+        self.bytes = bytes
+        self.enabled = enabled
+        self.oldestDays = oldestDays
+        self.locale = locale
+        self.onEmpty = onEmpty
+    }
+}
+
 /// 垃圾桶 3 列缩略图网格（UICollectionView + DiffableDataSource + 预取窗口）。
 /// Section 0 用 UIHostingConfiguration 承载顶部卡片 / 多选摘要，Section 1 承载复用瓦片。
 struct TrashGridCollectionView: UIViewRepresentable {
@@ -13,10 +41,12 @@ struct TrashGridCollectionView: UIViewRepresentable {
     let locale: Locale
     let pipeline: ThumbnailPipeline
     let deleting: Bool
+    let dissolveRun: TrashDissolveRun?
     let bytesProvider: (String) -> Int64
     let onTapItem: (PhotoItem) -> Void
     let onSelectionChanged: (_ nextSelected: Set<String>, _ enterSelecting: Bool) -> Void
     let onEmptyTap: () -> Void
+    let onDissolveComplete: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -78,10 +108,21 @@ struct TrashGridCollectionView: UIViewRepresentable {
             }
         }
 
+        private final class DissolveProxy: NSObject {
+            weak var owner: Coordinator?
+            @objc func tick() {
+                let owner = owner
+                MainActor.assumeIsolated { owner?.tickDissolve() }
+            }
+        }
+
         var parent: TrashGridCollectionView
         weak var collectionView: UICollectionView?
         private var dataSource: UICollectionViewDiffableDataSource<Section, RowItem>?
         private let prefetch: ThumbnailPrefetchWindow
+        private let freeCardModel: TrashFreeCardModel
+        private weak var configuredHeaderCell: UICollectionViewCell?
+        private var headerHasFreeCardConfig = false
         private var itemsById: [String: PhotoItem] = [:]
         private var indexById: [String: Int] = [:]
         private var currentOrder: [String] = []
@@ -110,12 +151,31 @@ struct TrashGridCollectionView: UIViewRepresentable {
         nonisolated(unsafe) private var autoScrollLink: CADisplayLink?
         private var autoScrollProxy: AutoScrollProxy?
 
+        private var activeDissolveId: UUID?
+        private var dissolveStartTime: CFTimeInterval = 0
+        private var dissolveCells: [PhotoGridCell] = []
+        private var dissolveClockEnd: Double = DissolveTiming.item
+        private var dissolveTotal: Double = 0.9
+        private var dissolveInitialBytes: Int64 = 0
+        private var lastDissolveBytesText = ""
+        nonisolated(unsafe) private var dissolveLink: CADisplayLink?
+        private var dissolveProxy: DissolveProxy?
+
         init(parent: TrashGridCollectionView) {
             self.parent = parent
             self.prefetch = ThumbnailPrefetchWindow(pipeline: parent.pipeline)
+            self.freeCardModel = TrashFreeCardModel(
+                bytes: parent.totalBytes,
+                enabled: !parent.deleting && parent.dissolveRun == nil,
+                oldestDays: parent.oldestDays,
+                locale: parent.locale,
+                onEmpty: parent.onEmptyTap
+            )
         }
 
         func teardown() {
+            stopDissolve(restoreCells: false)
+            dissolveLink?.invalidate()
             stopAutoScroll()
             autoScrollLink?.invalidate()
             rawResolveTask?.cancel()
@@ -138,6 +198,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 guard let self else { return false }
                 return self.parent.selecting
                     && !self.parent.deleting
+                    && self.parent.dissolveRun == nil
                     && (!self.dragActive || self.activeDragRecognizer === self.dragSelectPanRecognizer)
             }
             swipe.canBeginAt = { [weak self] point in
@@ -150,6 +211,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard gestureRecognizer === longPressRecognizer,
                   !parent.deleting,
+                  parent.dissolveRun == nil,
                   !dragActive,
                   let cv = collectionView,
                   !cv.isDecelerating else { return false }
@@ -163,7 +225,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began:
-                guard !parent.deleting, !dragActive, let cv = collectionView, !cv.isDecelerating,
+                guard !parent.deleting, parent.dissolveRun == nil, !dragActive, let cv = collectionView, !cv.isDecelerating,
                       let hit = photoHit(at: gesture.location(in: cv), strictVertical: true) else {
                     gesture.isEnabled = false
                     gesture.isEnabled = true
@@ -196,7 +258,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
         @objc private func handleSwipeSelect(_ gesture: GridDragSelectPanRecognizer) {
             switch gesture.state {
             case .began:
-                guard !parent.deleting, parent.selecting, !dragActive,
+                guard !parent.deleting, parent.dissolveRun == nil, parent.selecting, !dragActive,
                       let cv = collectionView, !cv.isDecelerating,
                       let hit = photoHit(at: gesture.startPointInView, strictVertical: true) else {
                     gesture.isEnabled = false
@@ -429,12 +491,14 @@ struct TrashGridCollectionView: UIViewRepresentable {
             let orderChanged = newOrder != currentOrder
             let selectingChanged = newParent.selecting != currentSelecting
             let selectedChanged = newParent.selected != currentSelected
+            let layoutAffectingHeaderChange = newParent.oldestDays != currentOldestDays
+                || newParent.locale.identifier != currentLocaleId
             let headerChanged = selectingChanged
                 || newParent.deleting != parent.deleting
                 || newParent.totalBytes != currentTotalBytes
-                || newParent.oldestDays != currentOldestDays
-                || newParent.locale.identifier != currentLocaleId
+                || layoutAffectingHeaderChange
             let oldSelected = currentSelected
+            let dissolveChanged = newParent.dissolveRun?.id != activeDissolveId
 
             if !currentSelecting, let attr = cv.layoutAttributesForItem(at: IndexPath(item: 0, section: Section.top.rawValue)) {
                 lastFreeCardHeight = attr.frame.height
@@ -448,6 +512,9 @@ struct TrashGridCollectionView: UIViewRepresentable {
             }
 
             if orderChanged || selectingChanged {
+                if activeDissolveId != nil && newParent.dissolveRun == nil {
+                    stopDissolve(restoreCells: true)
+                }
                 if selectingChanged && cv.contentOffset.y > -cv.contentInset.top + 0.5 {
                     let delta = lastFreeCardHeight - DarkroomDimens.selSumHeight
                     pendingOffsetDelta = newParent.selecting ? -delta : delta
@@ -455,6 +522,10 @@ struct TrashGridCollectionView: UIViewRepresentable {
                     pendingOffsetDelta = nil
                 }
                 applySnapshot(from: newParent)
+                if let run = newParent.dissolveRun, run.id != activeDissolveId {
+                    cv.layoutIfNeeded()
+                    startDissolve(run, in: cv)
+                }
                 return
             }
 
@@ -472,13 +543,23 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 }
             }
 
-            if headerChanged {
+            if dissolveChanged {
+                if let run = newParent.dissolveRun {
+                    startDissolve(run, in: cv)
+                } else {
+                    stopDissolve(restoreCells: true)
+                }
+            }
+
+            if headerChanged && activeDissolveId == nil {
                 currentTotalBytes = newParent.totalBytes
                 currentOldestDays = newParent.oldestDays
                 currentLocaleId = newParent.locale.identifier
                 if let headerCell = cv.cellForItem(at: IndexPath(item: 0, section: Section.top.rawValue)) {
                     configureHeaderCell(headerCell)
-                    cv.collectionViewLayout.invalidateLayout()
+                    if layoutAffectingHeaderChange {
+                        cv.collectionViewLayout.invalidateLayout()
+                    }
                 }
             }
         }
@@ -535,18 +616,107 @@ struct TrashGridCollectionView: UIViewRepresentable {
             cell.backgroundConfiguration = .clear()
             if p.selecting {
                 cell.contentConfiguration = nil
+                configuredHeaderCell = cell
+                headerHasFreeCardConfig = false
                 return
             }
-            cell.contentConfiguration = UIHostingConfiguration {
-                TrashFreeCardView(
-                    bytes: p.totalBytes,
-                    enabled: !p.deleting,
-                    oldestDays: p.oldestDays,
-                    locale: p.locale,
-                    onEmpty: p.onEmptyTap
-                )
+            if activeDissolveId == nil {
+                freeCardModel.bytes = p.totalBytes
+                freeCardModel.enabled = !p.deleting && p.dissolveRun == nil
+                freeCardModel.oldestDays = p.oldestDays
+            }
+            freeCardModel.locale = p.locale
+            freeCardModel.onEmpty = p.onEmptyTap
+            guard !headerHasFreeCardConfig || configuredHeaderCell !== cell else { return }
+            configuredHeaderCell = cell
+            headerHasFreeCardConfig = true
+            cell.contentConfiguration = UIHostingConfiguration { [model = freeCardModel] in
+                TrashFreeCardView(model: model)
             }
             .margins(.all, 0)
+        }
+
+        private func startDissolve(_ run: TrashDissolveRun, in cv: UICollectionView) {
+            stopDissolve(restoreCells: false)
+            if dragActive { finishDragSelect() }
+            rawResolveTask?.cancel()
+            rawResolveTask = nil
+            prefetch.reset()
+
+            activeDissolveId = run.id
+            cv.setContentOffset(cv.contentOffset, animated: false)
+            cv.isScrollEnabled = false
+
+            dissolveInitialBytes = run.bytes
+            lastDissolveBytesText = FileSizeFormatter.format(run.bytes)
+            freeCardModel.bytes = run.bytes
+            freeCardModel.enabled = false
+            freeCardModel.oldestDays = run.oldestDays
+            freeCardModel.locale = parent.locale
+
+            let visibleGridIPs = cv.indexPathsForVisibleItems
+                .filter { $0.section == Section.grid.rawValue }
+                .sorted { $0.item < $1.item }
+            dissolveCells = visibleGridIPs.compactMap { cv.cellForItem(at: $0) as? PhotoGridCell }
+            dissolveClockEnd = DissolveTiming.clockEnd(count: dissolveCells.count)
+            dissolveTotal = max(dissolveClockEnd, DissolveTiming.bytesRollDuration)
+            dissolveStartTime = CACurrentMediaTime()
+
+            let proxy = DissolveProxy()
+            proxy.owner = self
+            dissolveProxy = proxy
+            let link = CADisplayLink(target: proxy, selector: #selector(DissolveProxy.tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            dissolveLink = link
+        }
+
+        private func stopDissolve(restoreCells: Bool) {
+            dissolveLink?.invalidate()
+            dissolveLink = nil
+            dissolveProxy = nil
+            if restoreCells {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                for cell in dissolveCells {
+                    cell.resetDissolve(restoreGeometry: true)
+                }
+                CATransaction.commit()
+                collectionView?.isScrollEnabled = true
+            }
+            dissolveCells.removeAll(keepingCapacity: false)
+            activeDissolveId = nil
+        }
+
+        private func tickDissolve() {
+            guard let runId = activeDissolveId else {
+                stopDissolve(restoreCells: false)
+                return
+            }
+            let elapsed = max(0, CACurrentMediaTime() - dissolveStartTime)
+            let nextBytes = DissolveTiming.remainingBytes(initial: dissolveInitialBytes, elapsed: elapsed)
+            let formatted = FileSizeFormatter.format(nextBytes)
+            if formatted != lastDissolveBytesText {
+                lastDissolveBytesText = formatted
+                freeCardModel.bytes = nextBytes
+            }
+
+            let clock = min(elapsed, dissolveClockEnd)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (idx, cell) in dissolveCells.enumerated() {
+                let effIdx = DissolveTiming.effectiveIndex(visibleOrder: idx)
+                let p = CubicBezier.accelerate(DissolveTiming.linearProgress(index: effIdx, clock: clock))
+                cell.applyDissolve(progress: CGFloat(p))
+            }
+            CATransaction.commit()
+
+            if elapsed >= dissolveTotal {
+                dissolveLink?.invalidate()
+                dissolveLink = nil
+                dissolveProxy = nil
+                parent.onDissolveComplete(runId)
+            }
         }
 
         private func reconfigureVisibleTiles(in cv: UICollectionView) {
@@ -598,7 +768,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
         // MARK: - UICollectionViewDelegate
 
         func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-            !parent.deleting && photo(at: indexPath) != nil
+            !parent.deleting && parent.dissolveRun == nil && photo(at: indexPath) != nil
         }
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -677,20 +847,16 @@ struct TrashGridCollectionView: UIViewRepresentable {
 }
 
 struct TrashFreeCardView: View {
-    let bytes: Int64
-    let enabled: Bool
-    let oldestDays: Int?
-    let locale: Locale
-    let onEmpty: () -> Void
+    @ObservedObject var model: TrashFreeCardModel
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(L10n.string("free_label", locale: locale))
+                Text(L10n.string("free_label", locale: model.locale))
                     .font(Font.custom("NotoSansSC-Regular", size: 12))
                     .foregroundStyle(DarkroomColors.dim)
                     .frame(height: 16)
-                let parts = FileSizeFormatter.parts(bytes)
+                let parts = FileSizeFormatter.parts(model.bytes)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(parts.number)
                         .font(DarkroomFonts.schibsted(size: 32, weight: .semibold))
@@ -703,7 +869,7 @@ struct TrashFreeCardView: View {
                 }
                 .frame(height: 36)
                 .padding(.top, 4)
-                Text(oldestDays.map { TrashCopy.oldestDays($0, locale: locale) } ?? L10n.string("free_sub", locale: locale))
+                Text(model.oldestDays.map { TrashCopy.oldestDays($0, locale: model.locale) } ?? L10n.string("free_sub", locale: model.locale))
                     .font(Font.custom("NotoSansSC-Regular", size: 11))
                     .foregroundStyle(DarkroomColors.faint)
                     .lineLimit(2)
@@ -711,7 +877,7 @@ struct TrashFreeCardView: View {
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            DeleteOutlineButton(title: L10n.string("empty_trash", locale: locale), enabled: enabled, action: onEmpty)
+            DeleteOutlineButton(title: L10n.string("empty_trash", locale: model.locale), enabled: model.enabled, action: model.onEmpty)
                 .accessibilityIdentifier("trash-empty")
         }
         .padding(16)

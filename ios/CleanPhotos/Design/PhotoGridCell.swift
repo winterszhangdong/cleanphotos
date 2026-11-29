@@ -74,6 +74,7 @@ final class PhotoGridCell: UICollectionViewCell {
     private var unseenImageView: UIImageView?
     private var checkBadge: SelectionBadgeView?
     private var circleRingView: UIView?
+    private var dissolveVeil: UIView?
 
     /// 预渲染 1×28pt 底部压暗渐变图，避免 CAGradientLayer 事务及每帧重排。
     private static let scrimImage: UIImage = {
@@ -172,6 +173,7 @@ final class PhotoGridCell: UICollectionViewCell {
         currentLeftText = nil
         currentRightText = nil
         currentTrashedRight = false
+        resetDissolve(restoreGeometry: false)
         contentView.alpha = 1
     }
 
@@ -227,10 +229,14 @@ final class PhotoGridCell: UICollectionViewCell {
             circleRingView.frame = ringFrame
             circleRingView.layer.cornerRadius = ringFrame.width / 2
         }
+        if let dissolveVeil, !dissolveVeil.isHidden {
+            dissolveVeil.frame = tileContainer.bounds
+        }
         developOverlay.layout(in: imageView.frame)
     }
 
     func configure(_ config: PhotoGridCellConfig, pipeline: ThumbnailPipeline, animated: Bool) {
+        resetDissolve(restoreGeometry: false)
         let sameAsset = representedAssetId == config.item.id
         let sameSize = abs(currentSide - config.side) <= 0.5
         let styleChanged = currentStyle != config.style
@@ -333,6 +339,36 @@ final class PhotoGridCell: UICollectionViewCell {
         imageView.image
     }
 
+    /// 垃圾桶清空溶解：直接在原格子上做 0.86 缩放 + 70% 黑遮罩压暗 + 淡出，零重排与离屏模糊。
+    func applyDissolve(progress: CGFloat) {
+        let p = min(1, max(0, progress))
+        if p <= 0.0001 {
+            resetDissolve(restoreGeometry: true)
+            return
+        }
+        contentView.backgroundColor = DarkroomUIColors.room
+        let veil = ensureDissolveVeil()
+        if veil.isHidden {
+            veil.frame = tileContainer.bounds
+            veil.isHidden = false
+            tileContainer.bringSubviewToFront(veil)
+        }
+        veil.alpha = 0.7 * p
+        let s = 1 - 0.14 * p
+        tileContainer.transform = CGAffineTransform(scaleX: s, y: s)
+        tileContainer.alpha = 1 - p
+    }
+
+    func resetDissolve(restoreGeometry: Bool = false) {
+        dissolveVeil?.alpha = 0
+        dissolveVeil?.isHidden = true
+        tileContainer.alpha = 1
+        if restoreGeometry {
+            tileContainer.transform = .identity
+            contentView.backgroundColor = DarkroomUIColors.tileFill
+        }
+    }
+
     override var accessibilityLabel: String? {
         get {
             guard a11yInteractive else { return nil }
@@ -422,6 +458,19 @@ final class PhotoGridCell: UICollectionViewCell {
         v.isHidden = true
         contentView.addSubview(v)
         self.circleRingView = v
+        return v
+    }
+
+    private func ensureDissolveVeil() -> UIView {
+        if let dissolveVeil { return dissolveVeil }
+        let v = UIView()
+        v.backgroundColor = .black
+        v.alpha = 0
+        v.isUserInteractionEnabled = false
+        v.isHidden = true
+        v.isAccessibilityElement = false
+        tileContainer.addSubview(v)
+        self.dissolveVeil = v
         return v
     }
 
@@ -581,6 +630,7 @@ final class PhotoGridCell: UICollectionViewCell {
         if let scrimImageView { tileContainer.bringSubviewToFront(scrimImageView) }
         if let bottomLeftLabel { tileContainer.bringSubviewToFront(bottomLeftLabel) }
         if let bottomRightLabel { tileContainer.bringSubviewToFront(bottomRightLabel) }
+        if let dissolveVeil, !dissolveVeil.isHidden { tileContainer.bringSubviewToFront(dissolveVeil) }
     }
 }
 

@@ -179,7 +179,14 @@ struct SimilarCompareView: View {
             let width = geo.size.width
             let height = geo.size.height
             ZStack {
-                heroPages(width: width, height: height)
+                CompareHeroStage(
+                    stage: motion.stage,
+                    photos: heroPhotos,
+                    current: displayIndex,
+                    imageStore: imageStore,
+                    width: width,
+                    height: height
+                )
                 exitPages(width: width, height: height)
             }
             .frame(width: width, height: geo.size.height)
@@ -188,7 +195,7 @@ struct SimilarCompareView: View {
             .gesture(drag(in: geo.size))
             .simultaneousGesture(pinch)
             .onTapGesture(count: 2) { toggleZoom() }
-            .overlay { cue.allowsHitTesting(false) }
+            .overlay { CompareCueOverlay(stage: motion.stage, zh: zh).allowsHitTesting(false) }
             .overlay { compareMark(in: geo.size).allowsHitTesting(false) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(currentLabel))
@@ -208,32 +215,6 @@ struct SimilarCompareView: View {
                 if stageSize != newSize {
                     stageSize = newSize
                     syncImages(box: newSize)
-                }
-            }
-        }
-    }
-
-    private func heroPages(width: CGFloat, height: CGFloat) -> some View {
-        let current = displayIndex
-        let photos = heroPhotos
-        return ZStack {
-            ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                let slot = index - current
-                if abs(slot) <= 1 {
-                    let b = pageBrightness(index: index, width: width)
-                    CompareFitPhoto(image: imageStore.image(photo.id))
-                        .frame(width: width, height: height)
-                        .scaleEffect(index == current ? motion.zoom : 1)
-                        .offset(index == current ? motion.zoomOffset : .zero)
-                        .offset(
-                            x: CGFloat(slot) * width + motion.dx,
-                            y: index == current ? motion.dy : 0
-                        )
-                        .overlay {
-                            if b < 0.999 {
-                                Color.black.opacity(max(0, 1 - b)).allowsHitTesting(false)
-                            }
-                        }
                 }
             }
         }
@@ -334,17 +315,6 @@ struct SimilarCompareView: View {
         }
     }
 
-    private var cue: some View {
-        Group {
-            if motion.showCue {
-                SimilarCue(up: motion.cueUp, past: motion.cuePast, progress: motion.cueProgress, text: SimilarCopy.cue(up: motion.cueUp, past: motion.cuePast, zh: zh))
-                    .opacity(motion.fingerVertical ? 1 : motion.cueAlpha)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: motion.cueUp ? .bottom : .top)
-                    .padding(motion.cueUp ? .bottom : .top, 24)
-            }
-        }
-    }
-
     private var pinch: some Gesture {
         MagnificationGesture()
             .onChanged { value in
@@ -384,15 +354,7 @@ struct SimilarCompareView: View {
 
     private func toggleZoom() {
         guard !flyingLast else { return }
-        withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) {
-            if motion.zoom > 1.01 {
-                motion.zoom = 1
-                motion.zoomOffset = .zero
-            } else {
-                motion.zoom = GestureTokensIOS.doubleTapScale
-            }
-            motion.syncZoomBase()
-        }
+        motion.toggleZoom(reduce: reduceMotion)
     }
 
     /// 上滑只改成留下。下滑过阈值立刻送进垃圾桶：当前页位移归零，下一张已经在，
@@ -419,10 +381,10 @@ struct SimilarCompareView: View {
                 sharpness: deck.sharpness
             )
         }
-        let startY = motion.dy
-        let startScale = motion.zoom
-        let startBrightness = motion.exitStartBrightness
-        let zoomOffset = motion.zoomOffset
+        let startY = motion.stage.dy
+        let startScale = motion.stage.zoom
+        let startBrightness = motion.stage.exitStartBrightness
+        let zoomOffset = motion.stage.zoomOffset
         let trashed = session.swipeTrash(groupKey: sourceKey, photoId: photo.id)
         guard trashed else {
             flyingLast = false
@@ -456,11 +418,6 @@ struct SimilarCompareView: View {
             leaveIfGone()
         }
         return true
-    }
-
-    private func pageBrightness(index: Int, width: CGFloat) -> CGFloat {
-        if index == displayIndex { return motion.photoBrightness }
-        return Double(ReviewMath.enteringBrightness(motion.dx, width: width))
     }
 
     private var currentLabel: String {
@@ -724,8 +681,7 @@ private struct SimilarCue: View {
 }
 
 @MainActor
-final class CompareDrag: ObservableObject {
-    @Published var index: Int
+final class CompareStageMotion: ObservableObject {
     @Published var dx: CGFloat = 0
     @Published var dy: CGFloat = 0
     @Published var zoom: CGFloat = 1
@@ -736,51 +692,6 @@ final class CompareDrag: ObservableObject {
     @Published var heldUp = false
     @Published var heldPast = false
     @Published var heldProgress: CGFloat = 0
-
-    private enum Axis { case horizontal, vertical, pan }
-    private struct ActiveSpring {
-        var fromX: CGFloat
-        var fromY: CGFloat
-        var toX: CGFloat
-        var toY: CGFloat
-        var vx: CGFloat
-        var vy: CGFloat
-        var damping: Double
-        var stiffness: Double
-        var start: CFTimeInterval
-    }
-
-    private var axis: Axis?
-    private var slop: CGFloat = 0
-    private var baseX: CGFloat = 0
-    private var baseY: CGFloat = 0
-    private var baseZoomOffset: CGSize = .zero
-    private var pinching = false
-    private var activeSpring: ActiveSpring?
-    private var cueFadeStart: CFTimeInterval?
-    private lazy var displayLink = CompareDisplayLink { [weak self] in
-        self?.tick()
-    }
-
-    init(index: Int) { self.index = index }
-
-    var isDragging: Bool { axis != nil }
-
-    func cancelDragForEdgeBack() {
-        guard axis != nil || dx != 0 || dy != 0 || fingerVertical else { return }
-        activeSpring = nil
-        axis = nil
-        fingerVertical = false
-        dx = 0
-        dy = 0
-        syncDisplayLink()
-    }
-
-    func stopAnimations() {
-        activeSpring = nil
-        cueFadeStart = nil
-        displayLink.stop()
-    }
 
     var cueUp: Bool { fingerVertical ? dy < 0 : heldUp }
     var cuePast: Bool { fingerVertical ? abs(dy) >= ReviewTokens.verticalThreshold : heldPast }
@@ -802,38 +713,183 @@ final class CompareDrag: ObservableObject {
         let fraction = min(1, dy / ReviewTokens.effectCap)
         return 1 - 0.18 * fraction
     }
+}
 
-    func syncZoomBase() { zoomBase = zoom }
+private struct CompareHeroStage: View {
+    @ObservedObject var stage: CompareStageMotion
+    let photos: [PhotoItem]
+    let current: Int
+    @ObservedObject var imageStore: CompareImageStore
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                let slot = index - current
+                if abs(slot) <= 1 {
+                    let b = index == current
+                        ? stage.photoBrightness
+                        : Double(ReviewMath.enteringBrightness(stage.dx, width: width))
+                    let scale = index == current ? stage.zoom : 1
+                    let offX = CGFloat(slot) * width + stage.dx + (index == current ? stage.zoomOffset.width : 0)
+                    let offY = index == current ? (stage.dy + stage.zoomOffset.height) : 0
+                    CompareFitPhoto(image: imageStore.image(photo.id))
+                        .frame(width: width, height: height)
+                        .overlay {
+                            if b < 0.999 {
+                                Color.black.opacity(max(0, 1 - b)).allowsHitTesting(false)
+                            }
+                        }
+                        .visualEffect { [scale, offX, offY] view, _ in
+                            view.scaleEffect(scale).offset(x: offX, y: offY)
+                        }
+                }
+            }
+        }
+    }
+}
+
+private struct CompareCueOverlay: View {
+    @ObservedObject var stage: CompareStageMotion
+    let zh: Bool
+
+    var body: some View {
+        if stage.showCue {
+            SimilarCue(
+                up: stage.cueUp,
+                past: stage.cuePast,
+                progress: stage.cueProgress,
+                text: SimilarCopy.cue(up: stage.cueUp, past: stage.cuePast, zh: zh)
+            )
+            .opacity(stage.fingerVertical ? 1 : stage.cueAlpha)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: stage.cueUp ? .bottom : .top)
+            .padding(stage.cueUp ? .bottom : .top, 24)
+        }
+    }
+}
+
+/// 相似对比离散页索引控制器：只向主页面发布 `index` 变化，120Hz 位移 / 缩放 / 提示在 `stage` 上独立驱动。
+@MainActor
+final class CompareDrag: ObservableObject {
+    @Published var index: Int
+    let stage = CompareStageMotion()
+
+    private enum Axis { case horizontal, vertical, pan }
+    private struct ActiveSpring {
+        var fromX: CGFloat
+        var fromY: CGFloat
+        var toX: CGFloat
+        var toY: CGFloat
+        var vx: CGFloat
+        var vy: CGFloat
+        var damping: Double
+        var stiffness: Double
+        var start: CFTimeInterval
+    }
+
+    private struct ZoomSpring {
+        var fromZoom: CGFloat
+        var toZoom: CGFloat
+        var fromOffset: CGSize
+        var toOffset: CGSize
+        var bouncy: Bool
+        var start: CFTimeInterval
+    }
+
+    private var axis: Axis?
+    private var slop: CGFloat = 0
+    private var baseX: CGFloat = 0
+    private var baseY: CGFloat = 0
+    private var baseZoomOffset: CGSize = .zero
+    private var pinching = false
+    private var activeSpring: ActiveSpring?
+    private var zoomSpring: ZoomSpring?
+    private var cueFadeStart: CFTimeInterval?
     private var zoomBase: CGFloat = 1
+    private var displayLink: ReviewDragLink?
+
+    init(index: Int) { self.index = index }
+
+    var isDragging: Bool { axis != nil }
+
+    func cancelDragForEdgeBack() {
+        guard axis != nil || stage.dx != 0 || stage.dy != 0 || stage.fingerVertical else { return }
+        activeSpring = nil
+        axis = nil
+        stage.fingerVertical = false
+        stage.dx = 0
+        stage.dy = 0
+        syncDisplayLink()
+    }
+
+    func stopAnimations() {
+        activeSpring = nil
+        zoomSpring = nil
+        cueFadeStart = nil
+        displayLink?.stop()
+    }
 
     func pinchChanged(_ scale: CGFloat) {
-        pinching = true
-        activeSpring = nil
-        syncDisplayLink()
+        if !pinching {
+            pinching = true
+            if zoomSpring != nil {
+                zoomSpring = nil
+                zoomBase = stage.zoom
+            }
+            activeSpring = nil
+            syncDisplayLink()
+        }
         let raw = zoomBase * scale
-        zoom = min(GestureTokensIOS.zoomMax, max(GestureTokensIOS.zoomMin, raw))
+        stage.zoom = min(GestureTokensIOS.zoomMax, max(GestureTokensIOS.zoomMin, raw))
     }
 
     func pinchEnded(reduce: Bool) {
         pinching = false
-        if zoom < GestureTokensIOS.zoomRestMin + 0.01 {
-            zoom = 1
-            zoomOffset = .zero
+        if stage.zoom < GestureTokensIOS.zoomRestMin + 0.01 {
+            animateZoom(to: 1, offset: .zero, bouncy: stage.zoom < GestureTokensIOS.zoomRestMin, reduce: reduce)
+            zoomBase = 1
+        } else {
+            zoomBase = stage.zoom
         }
-        zoomBase = zoom
-        if dx != 0 || dy != 0 {
+        if stage.dx != 0 || stage.dy != 0 {
             spring(toX: 0, toY: 0, vx: 0, vy: 0, reduce: reduce, snappy: false)
         }
+    }
+
+    func toggleZoom(reduce: Bool) {
+        let target: CGFloat = stage.zoom > 1.01 ? 1 : GestureTokensIOS.doubleTapScale
+        animateZoom(to: target, offset: .zero, bouncy: false, reduce: reduce)
+        zoomBase = target
+    }
+
+    private func animateZoom(to targetZoom: CGFloat, offset targetOffset: CGSize, bouncy: Bool, reduce: Bool) {
+        if reduce || (abs(stage.zoom - targetZoom) < 0.0005 && abs(stage.zoomOffset.width - targetOffset.width) < 0.25 && abs(stage.zoomOffset.height - targetOffset.height) < 0.25) {
+            zoomSpring = nil
+            stage.zoom = targetZoom
+            stage.zoomOffset = targetOffset
+            syncDisplayLink()
+            return
+        }
+        zoomSpring = ZoomSpring(
+            fromZoom: stage.zoom,
+            toZoom: targetZoom,
+            fromOffset: stage.zoomOffset,
+            toOffset: targetOffset,
+            bouncy: bouncy,
+            start: CACurrentMediaTime()
+        )
+        syncDisplayLink()
     }
 
     func jump(to next: Int) {
         stopAnimations()
         axis = nil
-        fingerVertical = false
-        cueHolding = false
-        cueAlpha = 0
-        dx = 0
-        dy = 0
+        stage.fingerVertical = false
+        stage.cueHolding = false
+        stage.cueAlpha = 0
+        stage.dx = 0
+        stage.dy = 0
         index = next
     }
 
@@ -843,7 +899,7 @@ final class CompareDrag: ObservableObject {
         if index < 0 { index = 0 }
     }
 
-    func changed(_ translation: CGSize, stage: CGSize, count: Int) {
+    func changed(_ translation: CGSize, stage stageSize: CGSize, count: Int) {
         if pinching { return }
         if axis == nil { begin(translation) }
         guard let axis else { return }
@@ -851,16 +907,16 @@ final class CompareDrag: ObservableObject {
         case .horizontal:
             let raw = baseX + translation.width - slop
             if (index <= 0 && raw > 0) || (index >= count - 1 && raw < 0) {
-                dx = ReviewMath.edgeResistance(raw, length: stage.width * 0.3)
+                stage.dx = ReviewMath.edgeResistance(raw, length: stageSize.width * 0.3)
             } else {
-                dx = raw
+                stage.dx = raw
             }
         case .vertical:
-            dy = baseY + translation.height - slop
+            stage.dy = baseY + translation.height - slop
         case .pan:
-            zoomOffset = clamp(
+            stage.zoomOffset = clamp(
                 CGSize(width: baseZoomOffset.width + translation.width, height: baseZoomOffset.height + translation.height),
-                stage: stage
+                stageSize: stageSize
             )
         }
     }
@@ -868,7 +924,7 @@ final class CompareDrag: ObservableObject {
     func ended(
         _ translation: CGSize,
         velocity: CGSize,
-        stage: CGSize,
+        stage stageSize: CGSize,
         count: Int,
         reduce: Bool,
         onVertical: (Bool) -> Bool
@@ -877,10 +933,10 @@ final class CompareDrag: ObservableObject {
             pinching = false
             return
         }
-        changed(translation, stage: stage, count: count)
+        changed(translation, stage: stageSize, count: count)
         switch axis {
         case .horizontal:
-            endHorizontal(vx: velocity.width, width: stage.width, count: count, reduce: reduce)
+            endHorizontal(vx: velocity.width, width: stageSize.width, count: count, reduce: reduce)
         case .vertical:
             endVertical(vy: velocity.height, reduce: reduce, onVertical: onVertical)
         case .pan:
@@ -895,34 +951,34 @@ final class CompareDrag: ObservableObject {
         let ay = abs(translation.height)
         if ax < ReviewTokens.touchSlop && ay < ReviewTokens.touchSlop { return }
         activeSpring = nil
-        if zoom > 1.01 {
+        if stage.zoom > 1.01 {
             axis = .pan
-            baseZoomOffset = zoomOffset
+            baseZoomOffset = stage.zoomOffset
             syncDisplayLink()
             return
         }
         if ax >= ay * ReviewTokens.directionRatio {
             axis = .horizontal
             slop = signedSlop(translation.width)
-            baseX = dx
-            baseY = dy
+            baseX = stage.dx
+            baseY = stage.dy
             dismissCue()
         } else if ay >= ax * ReviewTokens.directionRatio {
             axis = .vertical
-            dx = 0
+            stage.dx = 0
             slop = signedSlop(translation.height)
             baseX = 0
-            baseY = dy
-            fingerVertical = true
+            baseY = stage.dy
+            stage.fingerVertical = true
             cueFadeStart = nil
-            cueHolding = false
-            cueAlpha = 1
+            stage.cueHolding = false
+            stage.cueAlpha = 1
             syncDisplayLink()
         }
     }
 
     private func endHorizontal(vx: CGFloat, width: CGFloat, count: Int, reduce: Bool) {
-        let dir = ReviewMath.horizontalRelease(dx: dx, vx: vx, width: width)
+        let dir = ReviewMath.horizontalRelease(dx: stage.dx, vx: vx, width: width)
         let next = index - dir
         guard dir != 0, width > 0, next >= 0, next < count else {
             spring(toX: 0, toY: 0, vx: vx, vy: 0, reduce: reduce, snappy: true)
@@ -931,14 +987,14 @@ final class CompareDrag: ObservableObject {
         // 下标马上换。弹簧只负责把已经接上的位移收回去，中途再按也不会回到上一张。
         let shift: CGFloat = dir < 0 ? width : -width
         index = next
-        dx += shift
+        stage.dx += shift
         spring(toX: 0, toY: 0, vx: vx, vy: 0, reduce: reduce, snappy: true)
     }
 
     private func endVertical(vy: CGFloat, reduce: Bool, onVertical: (Bool) -> Bool) {
         holdCue(reduce: reduce)
         let deleted: Bool
-        switch ReviewMath.verticalRelease(dy: dy, vy: vy) {
+        switch ReviewMath.verticalRelease(dy: stage.dy, vy: vy) {
         case .up:
             _ = onVertical(true)
             deleted = false
@@ -951,8 +1007,8 @@ final class CompareDrag: ObservableObject {
             // 删成的这一张已经离开。位移立刻归零，不跟回弹弹簧走。
             activeSpring = nil
             syncDisplayLink()
-            dx = 0
-            dy = 0
+            stage.dx = 0
+            stage.dy = 0
             axis = nil
             return
         }
@@ -960,45 +1016,45 @@ final class CompareDrag: ObservableObject {
     }
 
     private func holdCue(reduce: Bool) {
-        guard fingerVertical else { return }
-        heldUp = dy < 0
-        heldPast = abs(dy) >= ReviewTokens.verticalThreshold
-        heldProgress = min(1, abs(dy) / ReviewTokens.verticalThreshold)
-        fingerVertical = false
+        guard stage.fingerVertical else { return }
+        stage.heldUp = stage.dy < 0
+        stage.heldPast = abs(stage.dy) >= ReviewTokens.verticalThreshold
+        stage.heldProgress = min(1, abs(stage.dy) / ReviewTokens.verticalThreshold)
+        stage.fingerVertical = false
         cueFadeStart = nil
         if reduce {
-            cueHolding = false
-            cueAlpha = 0
+            stage.cueHolding = false
+            stage.cueAlpha = 0
             syncDisplayLink()
             return
         }
-        cueHolding = true
-        cueAlpha = 1
+        stage.cueHolding = true
+        stage.cueAlpha = 1
         cueFadeStart = CACurrentMediaTime()
         syncDisplayLink()
     }
 
     private func dismissCue() {
         cueFadeStart = nil
-        fingerVertical = false
-        cueHolding = false
-        cueAlpha = 0
+        stage.fingerVertical = false
+        stage.cueHolding = false
+        stage.cueAlpha = 0
         syncDisplayLink()
     }
 
     private func spring(toX: CGFloat, toY: CGFloat, vx: CGFloat, vy: CGFloat, reduce: Bool, snappy: Bool) {
         activeSpring = nil
         if reduce {
-            dx = toX
-            dy = toY
+            stage.dx = toX
+            stage.dy = toY
             axis = nil
             syncDisplayLink()
             return
         }
         let token = snappy ? SpringToken.snappy : SpringToken.settle
         activeSpring = ActiveSpring(
-            fromX: dx,
-            fromY: dy,
+            fromX: stage.dx,
+            fromY: stage.dy,
             toX: toX,
             toY: toY,
             vx: vx,
@@ -1011,10 +1067,13 @@ final class CompareDrag: ObservableObject {
     }
 
     private func syncDisplayLink() {
-        if activeSpring != nil || cueFadeStart != nil {
-            displayLink.start()
+        if activeSpring != nil || zoomSpring != nil || cueFadeStart != nil {
+            if displayLink == nil {
+                displayLink = ReviewDragLink { [weak self] in self?.tick() }
+            }
+            displayLink?.start()
         } else {
-            displayLink.stop()
+            displayLink?.stop()
         }
     }
 
@@ -1038,30 +1097,65 @@ final class CompareDrag: ObservableObject {
                 dampingRatio: s.damping,
                 stiffness: s.stiffness
             )
-            dx = stepX.x
-            dy = stepY.x
+            stage.dx = stepX.x
+            stage.dy = stepY.x
             if stepX.settled && stepY.settled {
-                dx = s.toX
-                dy = s.toY
+                stage.dx = s.toX
+                stage.dy = s.toY
                 activeSpring = nil
                 axis = nil
             }
         }
+        if let zs = zoomSpring {
+            let elapsed = now - zs.start
+            let token = zs.bouncy ? SpringToken.bouncy : SpringToken.settle
+            let zStep = ReviewStageMotionRules.unitlessSpringStep(
+                from: zs.fromZoom,
+                to: zs.toZoom,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            let xStep = ScopePagerMath.springStep(
+                from: zs.fromOffset.width,
+                to: zs.toOffset.width,
+                initialVelocity: 0,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            let yStep = ScopePagerMath.springStep(
+                from: zs.fromOffset.height,
+                to: zs.toOffset.height,
+                initialVelocity: 0,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            if zStep.settled && xStep.settled && yStep.settled {
+                stage.zoom = zs.toZoom
+                stage.zoomOffset = zs.toOffset
+                zoomSpring = nil
+            } else {
+                stage.zoom = zStep.value
+                stage.zoomOffset = CGSize(width: xStep.x, height: yStep.x)
+            }
+        }
         if let cueStart = cueFadeStart {
             let progress = min(1, max(0, (now - cueStart) / ReviewTokens.releaseCueFade))
-            cueAlpha = 1 - progress
+            stage.cueAlpha = 1 - progress
             if progress >= 1 {
-                cueAlpha = 0
-                cueHolding = false
+                stage.cueAlpha = 0
+                stage.cueHolding = false
                 cueFadeStart = nil
             }
         }
         syncDisplayLink()
     }
 
-    private func clamp(_ proposed: CGSize, stage: CGSize) -> CGSize {
-        let maxX = max(0, (stage.width * (zoom - 1)) / 2)
-        let maxY = max(0, (stage.height * (zoom - 1)) / 2)
+    private func clamp(_ proposed: CGSize, stageSize: CGSize) -> CGSize {
+        let maxX = max(0, (stageSize.width * (stage.zoom - 1)) / 2)
+        let maxY = max(0, (stageSize.height * (stage.zoom - 1)) / 2)
         return CGSize(
             width: min(max(proposed.width, -maxX), maxX),
             height: min(max(proposed.height, -maxY), maxY)
@@ -1070,37 +1164,5 @@ final class CompareDrag: ObservableObject {
 
     private func signedSlop(_ along: CGFloat) -> CGFloat {
         (along < 0 ? -1 : 1) * min(ReviewTokens.touchSlop, abs(along))
-    }
-}
-
-@MainActor
-private final class CompareDisplayLink: NSObject {
-    nonisolated(unsafe) private var link: CADisplayLink?
-    private let onFrame: @MainActor () -> Void
-
-    init(onFrame: @escaping @MainActor () -> Void) {
-        self.onFrame = onFrame
-        super.init()
-    }
-
-    deinit {
-        link?.invalidate()
-    }
-
-    func start() {
-        guard link == nil else { return }
-        let dl = CADisplayLink(target: self, selector: #selector(step))
-        dl.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        dl.add(to: .main, forMode: .common)
-        link = dl
-    }
-
-    func stop() {
-        link?.invalidate()
-        link = nil
-    }
-
-    @objc private func step() {
-        onFrame()
     }
 }

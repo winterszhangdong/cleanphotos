@@ -19,7 +19,7 @@ struct TrashView: View {
     @State private var selected: Set<String> = []
     @State private var confirmEmpty = false
     @State private var previewId: String?
-    @State private var dissolve: DissolveRun?
+    @State private var dissolve: TrashDissolveRun?
     @State private var justFreed: Int64?
     @State private var emptyRise: Double = 1
     @State private var toast: String?
@@ -27,25 +27,11 @@ struct TrashView: View {
     @State private var dissolveSizes: [String: Int64] = [:]
     @EnvironmentObject private var freedBytes: FreedBytesStore
     /// 清空进行中（系统确认框 → 删除完成 → 溶解起播之前）：网格和「可释放」照旧显示要删的这批，不在中间闪一帧空状态。
-    @State private var pendingDelete: (items: [PhotoItem], bytes: Int64)?
-    /// 网格宽量自列表（横屏左右安全区；竖屏 = 屏宽）。
-    @State private var listWidth: CGFloat = UIScreen.main.bounds.width
+    @State private var pendingDelete: (items: [PhotoItem], bytes: Int64, oldestDays: Int?)?
     /// 这次进垃圾桶记住的静音。关掉预览不重置；离开这一页，视图拆掉，下次进来重新静音。
     @State private var playbackMuted = true
 
     init(dimTabBar: Binding<Bool> = .constant(false)) { _dimTabBar = dimTabBar }
-
-    struct DissolveRun: Equatable {
-        let items: [PhotoItem]
-        let bytes: Int64
-        /// 溶解开始前记下的「最早一张已放 N 天」；条目已经删掉，不能再从 TrashStore 算。
-        let oldestDays: Int?
-        /// 首帧真正上屏时才起表（清空后整页重排那一帧可能很重，按设置时间起表会吃掉开头几帧）
-        var start: Date?
-        var clockEnd: Double { DissolveTiming.clockEnd(count: items.count) }
-        /// 字数 900ms 归零和时钟都走完才收起
-        var total: Double { max(clockEnd, 0.9) }
-    }
 
     private var loc: Locale { language.effectiveLocale }
 
@@ -53,45 +39,22 @@ struct TrashView: View {
         ZStack(alignment: .top) {
             DarkroomColors.room.ignoresSafeArea()
 
-            if let run = dissolve {
-                TimelineView(.animation) { tl in
-                    let t = run.start.map { max(0, tl.date.timeIntervalSince($0)) } ?? 0
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            Color.clear.frame(height: DarkroomDimens.headerHeight)
-                            // 「可释放」900ms 三次减速滚到 0
-                            let p = min(1, t / 0.9)
-                            freeCard(bytes: Int64(Double(run.bytes) * pow(1 - p, 3)), enabled: false, oldestDays: run.oldestDays)
-                            // Android TrashDissolveGrid：第 0 项是 header，所以第 i 张从 (i+1)·60ms 起；
-                            // 单一时钟走到最后一张可见格子的起点 + 380ms，每格都溶解完才收起（与 Android 修复后一致）
-                            let clock = min(t, run.clockEnd)
-                            let starts = Array(stride(from: 0, to: run.items.count, by: 3))
-                            ForEach(starts, id: \.self) { start in
-                                trashRow(items: run.items, start: start) { i in
-                                    CubicBezier.accelerate(DissolveTiming.linearProgress(index: i, clock: clock))
-                                }
-                            }
-                        }
-                    }
-                    .scrollDisabled(true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in if w > 0 { listWidth = w } }
-                }
-                .onAppear { startDissolve() }
-            } else if library.trashItems.isEmpty && pendingDelete == nil {
+            if library.trashItems.isEmpty && pendingDelete == nil && dissolve == nil {
                 emptyState
             } else {
                 TrashGridCollectionView(
-                    items: pendingDelete?.items ?? library.trashItems,
+                    items: dissolve?.items ?? pendingDelete?.items ?? library.trashItems,
                     selecting: selecting,
                     selected: selected,
-                    totalBytes: pendingDelete?.bytes ?? library.trashBytes,
-                    oldestDays: oldestDaysNow(),
+                    totalBytes: dissolve?.bytes ?? pendingDelete?.bytes ?? library.trashBytes,
+                    oldestDays: dissolve?.oldestDays ?? pendingDelete?.oldestDays ?? oldestDaysNow(),
                     locale: loc,
                     pipeline: library.thumbnails,
-                    deleting: pendingDelete != nil,
+                    deleting: pendingDelete != nil || dissolve != nil,
+                    dissolveRun: dissolve,
                     bytesProvider: { bytes(of: $0) },
                     onTapItem: { item in
-                        guard pendingDelete == nil else { return }
+                        guard pendingDelete == nil && dissolve == nil else { return }
                         if selecting {
                             if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
                         } else {
@@ -99,14 +62,17 @@ struct TrashView: View {
                         }
                     },
                     onSelectionChanged: { nextSelected, enterSelecting in
-                        guard pendingDelete == nil else { return }
+                        guard pendingDelete == nil && dissolve == nil else { return }
                         selected = nextSelected
                         if selecting != enterSelecting {
                             selecting = enterSelecting
                         }
                     },
                     onEmptyTap: {
-                        if pendingDelete == nil { confirmEmpty = true }
+                        if pendingDelete == nil && dissolve == nil { confirmEmpty = true }
+                    },
+                    onDissolveComplete: { id in
+                        finishDissolve(id)
                     }
                 )
                 .ignoresSafeArea(.container, edges: .bottom)
@@ -114,7 +80,7 @@ struct TrashView: View {
 
             VStack(spacing: 0) {
                 header
-                if selecting && !library.trashItems.isEmpty && dissolve == nil {
+                if selecting && !library.trashItems.isEmpty && dissolve == nil && pendingDelete == nil {
                     TrashSelectionSummaryView(
                         selectedBytes: selectedBytes,
                         allSelected: allSelected,
@@ -159,7 +125,14 @@ struct TrashView: View {
             if previewId == nil { previewId = library.trashItems.first?.id }
         }
         .onAppear { if ScrollProbe.enabled { ScrollProbe.shared.page = "trash" } }
-        .onDisappear { dimTabBar = false }
+        .onDisappear {
+            dimTabBar = false
+            if dissolve != nil {
+                dissolve = nil
+                dissolveSizes = [:]
+                emptyRise = 1
+            }
+        }
         .fullScreenCover(isPresented: Binding(
             get: { previewId != nil },
             set: { if !$0 { previewId = nil } }
@@ -271,7 +244,7 @@ struct TrashView: View {
                         }
                     }
                     Spacer()
-                    if !library.trashItems.isEmpty && dissolve == nil {
+                    if !library.trashItems.isEmpty && dissolve == nil && pendingDelete == nil {
                         TrayTextButton(title: L10n.string("trash_select", locale: loc), enabled: pendingDelete == nil) {
                             guard pendingDelete == nil else { return }
                             selecting = true
@@ -285,45 +258,6 @@ struct TrashView: View {
             }
         }
         .background(DarkroomColors.room)
-    }
-
-    // MARK: - Grid header
-
-    /// .free：「清空后可释放」卡片（外边距 4 16 16）。满 30 个 24 小时日才换副文字。
-    private func freeCard(bytes: Int64, enabled: Bool, oldestDays: Int?) -> some View {
-        TrashFreeCardView(bytes: bytes, enabled: enabled, oldestDays: oldestDays, locale: loc) {
-            if enabled { confirmEmpty = true }
-        }
-    }
-
-    // MARK: - Grid
-
-    private func trashRow(items: [PhotoItem], start: Int, dissolve: ((Int) -> Double)?) -> some View {
-        let cols = 3
-        let gap = DarkroomDimens.gridGap
-        let side = (max(listWidth, 1) - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let end = min(start + cols, items.count)
-        return HStack(spacing: gap) {
-            ForEach(Array(items[start..<end].enumerated()), id: \.element.id) { offset, item in
-                let i = start + offset
-                let isSel = selecting && selected.contains(item.id)
-                let p = dissolve?(i) ?? 0
-                TrashDissolveTile(
-                    item: item,
-                    side: side,
-                    pipeline: library.thumbnails,
-                    sizeText: (item.isVideo || isSel) ? nil : FileSizeFormatter.format(bytes(of: item.id))
-                )
-                // 溶解：缩到 0.86、模糊 5、亮度 0.3、透明
-                .overlay(Color.black.opacity(0.7 * p))
-                .blur(radius: 5 * p)
-                .scaleEffect(1 - 0.14 * p)
-                .opacity(1 - p)
-                .accessibilityIdentifier("trash-tile-\(i)")
-            }
-            if end - start < cols { Spacer(minLength: 0) }
-        }
-        .padding(.bottom, gap)
     }
 
     // MARK: - Empty
@@ -443,7 +377,7 @@ struct TrashView: View {
         let freedNow = recordedBytes(of: items)
         let oldest = oldestDays(of: items)
         dissolveSizes = Dictionary(items.map { ($0.id, self.bytes(of: $0.id)) }, uniquingKeysWith: { a, _ in a })
-        pendingDelete = (items, bytes)
+        pendingDelete = (items, bytes, oldest)
         let store = freedBytes
         Task {
             do {
@@ -457,7 +391,8 @@ struct TrashView: View {
                     showToast(L10n.string("msg_trash_emptied", locale: loc))
                 } else {
                     emptyRise = 0
-                    dissolve = DissolveRun(items: items, bytes: bytes, oldestDays: oldest, start: nil)
+                    dissolve = TrashDissolveRun(id: UUID(), items: items, bytes: bytes, oldestDays: oldest)
+                    showToast(L10n.string("msg_trash_emptied", locale: loc))
                 }
             } catch {
                 pendingDelete = nil
@@ -468,20 +403,13 @@ struct TrashView: View {
         }
     }
 
-    /// 溶解首帧上屏后起表；字数归零与时钟都走完才收起，再隔 160ms 空状态舒缓弹簧升起（Android DISSOLVE_EMPTY_DELAY）。
-    private func startDissolve() {
-        guard var run = dissolve, run.start == nil else { return }
-        let start = Date()
-        run.start = start
-        dissolve = run
-        showToast(L10n.string("msg_trash_emptied", locale: loc))
-        DispatchQueue.main.asyncAfter(deadline: .now() + run.total) {
-            guard dissolve?.start == start else { return }
-            dissolve = nil
-            dissolveSizes = [:]
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                withAnimation(reduceMotion ? nil : SpringToken.gentle.animation()) { emptyRise = 1 }
-            }
+    /// 原地溶解完成后切入空状态，隔 160ms 以 gentle 弹簧舒缓升起（Android DISSOLVE_EMPTY_DELAY）。
+    private func finishDissolve(_ id: UUID) {
+        guard dissolve?.id == id else { return }
+        dissolve = nil
+        dissolveSizes = [:]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            withAnimation(reduceMotion ? nil : SpringToken.gentle.animation()) { emptyRise = 1 }
         }
     }
 
@@ -490,49 +418,6 @@ struct TrashView: View {
         let token = toastToken
         toast = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if token == toastToken { toast = nil } }
-    }
-}
-
-private struct TrashDissolveTile: View {
-    let item: PhotoItem
-    let side: CGFloat
-    let pipeline: ThumbnailPipeline
-    let sizeText: String?
-
-    @State private var image: UIImage?
-    @State private var token: ThumbnailToken?
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            DarkroomColors.tileFill
-            if let shown = image ?? pipeline.cached(id: item.id, side: side, style: .trashed) {
-                Image(uiImage: shown)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: side, height: side)
-                    .clipped()
-            }
-            if let label = item.isVideo ? ScopeRules.formatDuration(seconds: item.duration) : sizeText {
-                Text(label)
-                    .font(DarkroomFonts.plexMono(size: 10))
-                    .foregroundStyle(DarkroomColors.paper.opacity(item.isVideo ? 1 : 0.88))
-                    .padding(6)
-            }
-        }
-        .frame(width: side, height: side)
-        .onAppear {
-            if let cached = pipeline.cached(id: item.id, side: side, style: .trashed) {
-                image = cached
-                return
-            }
-            token = pipeline.request(asset: item.asset, side: side, style: .trashed) { img, _ in
-                image = img
-            }
-        }
-        .onDisappear {
-            token?.cancel()
-            token = nil
-        }
     }
 }
 

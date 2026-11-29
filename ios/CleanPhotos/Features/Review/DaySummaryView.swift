@@ -32,13 +32,25 @@ struct DaySummaryView: View {
     private var isZh: Bool { locale.identifier.lowercased().hasPrefix("zh") }
 
     var body: some View {
-        TimelineView(.animation(paused: start == nil || introDone || (start.map { Date().timeIntervalSince($0) * 1000 > Self.totalMs } ?? true))) { tl in
-            let ms: Double = {
-                if reduceMotion || Self.played.contains(summary.dayId) && start == nil { return Self.totalMs }
-                guard let start else { return 0 }
-                return min(Self.totalMs, tl.date.timeIntervalSince(start) * 1000)
-            }()
-            content(ms: ms)
+        GeometryReader { geo in
+            TimelineView(.animation(paused: start == nil || introDone || (start.map { Date().timeIntervalSince($0) * 1000 > Self.totalMs } ?? true))) { tl in
+                let ms: Double = {
+                    if reduceMotion || Self.played.contains(summary.dayId) && start == nil { return Self.totalMs }
+                    guard let start else { return 0 }
+                    return min(Self.totalMs, tl.date.timeIntervalSince(start) * 1000)
+                }()
+                content(ms: ms, width: geo.size.width)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background {
+                ZStack {
+                    DarkroomColors.room
+                    SummaryBackdrop(id: summary.tally.previewIds.first, pageSize: geo.size)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+            }
         }
         .environment(\.locale, locale)
         .onAppear { kick() }
@@ -58,77 +70,65 @@ struct DaySummaryView: View {
     private func window(_ ms: Double, _ s: Double, _ d: Double) -> Double { min(1, max(0, (ms - s) / d)) }
     private func rise(_ ms: Double, _ s: Double) -> Double { SpringToken.gentle.value(at: (ms - s) / 1000) }
 
-    private func content(ms: Double) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                ReviewProgressBar(cells: summary.cells)
-                    .frame(height: 2)
-                    .padding(.horizontal, 16)
-                    .padding(.top, insets.top + 8)
+    private func content(ms: Double, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ReviewProgressBar(cells: summary.cells)
+                .frame(height: 2)
+                .padding(.horizontal, 16)
+                .padding(.top, insets.top + 8)
 
+            VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(eyebrow)
-                            .font(DarkroomFonts.plexMono(size: 12))
-                            .tracking(1.44)
-                            .foregroundStyle(DarkroomColors.dim)
-                            .frame(height: 16, alignment: .leading)
-                            .padding(.bottom, 8)
-                        Text(L10n.string("summary_title", locale: locale))
-                            .font(Font.custom("NotoSansSC-SemiBold", size: 28))
-                            .tracking(-0.28)
-                            .foregroundStyle(DarkroomColors.paper)
-                            .frame(height: 36, alignment: .leading)
-                    }
-                    .riseIn(rise(ms, 0))
-                    ratioBar(ms: ms).frame(height: 6).padding(.top, 32).padding(.bottom, 24)
-                    stats(ms: ms)
-                    if !landscape {
-                        strip(width: geo.size.width - 48).padding(.top, 32)
-                            .opacity(CubicBezier.decelerate(window(ms, Self.stripStart, 400)))
-                        month(ms: ms).padding(.top, 32)
-                    }
+                    Text(eyebrow)
+                        .font(DarkroomFonts.plexMono(size: 12))
+                        .tracking(1.44)
+                        .foregroundStyle(DarkroomColors.dim)
+                        .frame(height: 16, alignment: .leading)
+                        .padding(.bottom, 8)
+                    Text(L10n.string("summary_title", locale: locale))
+                        .font(Font.custom("NotoSansSC-SemiBold", size: 28))
+                        .tracking(-0.28)
+                        .foregroundStyle(DarkroomColors.paper)
+                        .frame(height: 36, alignment: .leading)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, insets.top + (landscape ? 40 : 64))
+                .riseIn(rise(ms, 0))
+                ratioBar(ms: ms).frame(height: 6).padding(.top, 32).padding(.bottom, 24)
+                stats(ms: ms)
+                if !landscape {
+                    strip(width: width - 48).padding(.top, 32)
+                        .opacity(CubicBezier.decelerate(window(ms, Self.stripStart, 400)))
+                    month(ms: ms).padding(.top, 32)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, insets.top + (landscape ? 40 : 64))
 
-                VStack(spacing: 0) {
-                    Spacer()
-                    if let randomDay, let onDrawAnother {
-                        drawAnotherCard(randomDay, action: onDrawAnother).padding(.horizontal, 16)
-                            .riseIn(rise(ms, Self.nextStart))
-                    } else if !summary.isLastDay {
-                        nextCard.padding(.horizontal, 16)
-                            .riseIn(rise(ms, Self.nextStart))
-                    }
-                    Button(action: onBack) {
-                        Text(L10n.string("back_to_photos", locale: locale))
-                            .font(Font.custom("NotoSansSC-Regular", size: 13))
-                            .foregroundStyle(DarkroomColors.dim)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 4)
-                            .frame(height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("summary-back")
-                    .opacity(min(1, max(0, rise(ms, Self.nextStart))))
-                    // 卡片底 88、文字底 40：卡与文字之间 88 − 40 − 26 = 22
-                    .padding(.top, (landscape ? 56 - 20 : 88 - 40) - 26)
-                    .padding(.bottom, insets.bottom + (landscape ? 20 : 40) - 4)
+            VStack(spacing: 0) {
+                Spacer()
+                if let randomDay, let onDrawAnother {
+                    drawAnotherCard(randomDay, action: onDrawAnother).padding(.horizontal, 16)
+                        .riseIn(rise(ms, Self.nextStart))
+                } else if !summary.isLastDay {
+                    nextCard.padding(.horizontal, 16)
+                        .riseIn(rise(ms, Self.nextStart))
                 }
-                .frame(maxWidth: .infinity)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .background {
-                ZStack {
-                    DarkroomColors.room
-                    SummaryBackdrop(id: summary.tally.previewIds.first, pageSize: geo.size)
-                        .frame(width: geo.size.width, height: geo.size.height)
+                Button(action: onBack) {
+                    Text(L10n.string("back_to_photos", locale: locale))
+                        .font(Font.custom("NotoSansSC-Regular", size: 13))
+                        .foregroundStyle(DarkroomColors.dim)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                        .frame(height: 26)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("summary-back")
+                .opacity(min(1, max(0, rise(ms, Self.nextStart))))
+                // 卡片底 88、文字底 40：卡与文字之间 88 − 40 − 26 = 22
+                .padding(.top, (landscape ? 56 - 20 : 88 - 40) - 26)
+                .padding(.bottom, insets.bottom + (landscape ? 20 : 40) - 4)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -224,6 +224,8 @@ struct DaySummaryView: View {
 
     private func month(ms: Double) -> some View {
         let f = DateFormatCache.formatter(isZh ? "M月" : "MMMM", locale: locale)
+        let monthPrefix = String(summary.dayId.prefix(7))
+        let today = ReviewSessionModel.dayKey(Date())
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(f.string(from: summary.date))
@@ -236,20 +238,17 @@ struct DaySummaryView: View {
             }
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(summary.month.enumerated()), id: \.offset) { i, s in
+                    let day = i + 1
+                    let key = day < 10 ? "\(monthPrefix)-0\(day)" : "\(monthPrefix)-\(day)"
                     // 落定弹簧 scaleY 0 → 1（底边为原点），透明度 0.2 → 1
                     let p = CGFloat(SpringToken.settle.value(at: (ms - Self.tickStart - Double(i) * 22) / 1000))
-                    MonthTick(state: s, future: isFuture(day: i + 1))
+                    MonthTick(state: s, future: key > today)
                         .scaleEffect(x: 1, y: max(0, p), anchor: .bottom)
                         .opacity(Double(0.2 + 0.8 * min(1, max(0, p))))
                 }
             }
             .frame(height: 16, alignment: .bottom)
         }
-    }
-
-    private func isFuture(day: Int) -> Bool {
-        let key = String(format: "%@-%02d", String(summary.dayId.prefix(7)), day)
-        return key > ReviewSessionModel.dayKey(Date())
     }
 
     private func drawAnotherCard(_ rd: RandomDayContext, action: @escaping () -> Void) -> some View {

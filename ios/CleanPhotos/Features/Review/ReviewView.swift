@@ -36,17 +36,16 @@ struct ReviewView: View {
     @StateObject private var session: ReviewSessionModel
     @StateObject private var images = ReviewImageStore()
 
-    /// 左右位移。不要改成 `@State`：那一页的 body 会在每一帧重算。
+    /// 左右 / 竖拖 / 缩放 / 提示圆 / 竖拖顶栏渐变各自独立驱动：手指移动和 120Hz 弹簧不让主视图重算，
+    /// 进度条、顶栏、撤回条与静态页内容保持零重建。
     @State private var drag = ReviewDragModel()
-    @State private var dy: CGFloat = 0
+    @State private var stageMotion = ReviewStageMotion()
+    @State private var cueModel = ReviewCueModel()
+    @State private var chromeAlpha = ReviewChromeAlphaModel()
+    @State private var zoomedPhoto = false
     @State private var axis: DragAxis? = nil
     @State private var slop: CGFloat = 0
-    @State private var past = false
-    @State private var pastAnim: CGFloat = 0
-    @State private var popScale: CGFloat = 1
-    @State private var chromeAlpha: Double = 1
     @State private var flights: [ExitFlight] = []
-    @State private var releaseCue: ReleaseCue?
     @State private var entry: EntryAnim?
     @State private var lastActed: (photo: PhotoItem, kind: ExitKind, target: CGPoint)?
     /// 撤回飞回时被让位的那一页：随飞回前 30% 减速退到 0.94 / 亮度 0.35。
@@ -63,10 +62,7 @@ struct ReviewView: View {
     @State private var datePeekTask: Task<Void, Never>?
     @State private var tapUndo: (details: Bool, transport: Bool)?
     @State private var suppressDetailsUntil = Date.distantPast
-    /// 双指缩放 / 双击放大（Android ReviewStageState zoom）：0.8–3×，静止范围 1–3×，松手低于 1× 弹跳回 1×。
-    @State private var zoom: CGFloat = 1
-    @State private var zoomOffset: CGSize = .zero
-    @State private var rawZoom: CGFloat = 1
+    /// 双指缩放 / 双击放大（倍率与位移保存在 stageMotion 上，不触发主视图重算）。
     @State private var pinchBase: (zoom: CGFloat, offset: CGSize)?
     @State private var panBase: CGSize = .zero
     @State private var pinched = false
@@ -117,7 +113,6 @@ struct ReviewView: View {
         _undoPulse = ObservedObject(wrappedValue: library.undoPulse)
     }
 
-    private var animating: Bool { !flights.isEmpty || releaseCue != nil || entry != nil }
     private var edgeBackEnabled: Bool { !reviewTransitioning && !compress.isConfirming && !endingSession }
 
     var body: some View {
@@ -126,7 +121,7 @@ struct ReviewView: View {
             let insets = outer.safeAreaInsets
             let size = CGSize(width: outer.size.width + insets.leading + insets.trailing,
                               height: outer.size.height + insets.top + insets.bottom)
-            // 逐帧时钟只包住真正随时间变的两层（舞台、提示圆）：离场 / 升起期间顶栏、撤回条、教学、菜单不再每帧重算 body。
+            // 逐帧时钟只留给真正播离场 / 入场动画的单页叶包装与余影，竖拖与缩放全由 120Hz CADisplayLink 在叶视图局部更新。
             ZStack {
                 DarkroomColors.room
                     .opacity(reviewStageHidden ? 0 : 1)
@@ -135,37 +130,39 @@ struct ReviewView: View {
                     emptyDone
                         .opacity(reviewStageHidden ? 0 : 1)
                 } else {
-                    TimelineView(.animation(paused: !animating)) { tl in
-                        stage(size: size, insets: insets, now: tl.date)
-                    }
-                    .opacity(reviewStageHidden ? 0 : 1)
-                    .contentShape(Rectangle())
-                    .gesture(dragGesture(size: size, insets: insets).updating($dragLive) { _, live, _ in live = true })
-                    .simultaneousGesture(pinchGesture(size: size, insets: insets).updating($pinchLive) { _, live, _ in live = true })
-                    .onTapGesture(count: 2, coordinateSpace: .local) { loc in
-                        detailsTask?.cancel()
-                        detailsTask = nil
-                        revertTapChrome()
-                        suppressDetailsUntil = Date().addingTimeInterval(ReviewTapChrome.doubleTapWindow)
-                        doubleTap(at: loc, size: size, insets: insets)
-                    }
-                    .onTapGesture(count: 1) { scheduleDetailsToggle() }
-                    .modifier(StageAccessibility(
-                        photo: session.isOnSummary ? nil : session.currentPhoto,
-                        favorites: session.scope == .favorites,
-                        label: session.currentPhoto.map { dateTitle($0.creationDate) + " " + timeLine($0.creationDate) } ?? "",
-                        locale: language.effectiveLocale,
-                        onUp: { a11ySwipe(up: true, size: size, insets: insets) },
-                        onDown: { a11ySwipe(up: false, size: size, insets: insets) },
-                        onNext: { if !compress.isRunning, page(at: session.index + 1) != nil { advance(-1, size: size) } },
-                        onPrevious: { if !compress.isRunning, page(at: session.index - 1) != nil { advance(1, size: size) } }))
+                    stage(size: size, insets: insets)
+                        .opacity(reviewStageHidden ? 0 : 1)
+                        .contentShape(Rectangle())
+                        .gesture(dragGesture(size: size, insets: insets).updating($dragLive) { _, live, _ in live = true })
+                        .simultaneousGesture(pinchGesture(size: size, insets: insets).updating($pinchLive) { _, live, _ in live = true })
+                        .onTapGesture(count: 2, coordinateSpace: .local) { loc in
+                            detailsTask?.cancel()
+                            detailsTask = nil
+                            revertTapChrome()
+                            suppressDetailsUntil = Date().addingTimeInterval(ReviewTapChrome.doubleTapWindow)
+                            doubleTap(at: loc, size: size, insets: insets)
+                        }
+                        .onTapGesture(count: 1) { scheduleDetailsToggle() }
+                        .modifier(StageAccessibility(
+                            photo: session.isOnSummary ? nil : session.currentPhoto,
+                            favorites: session.scope == .favorites,
+                            label: session.currentPhoto.map { dateTitle($0.creationDate) + " " + timeLine($0.creationDate) } ?? "",
+                            locale: language.effectiveLocale,
+                            onUp: { a11ySwipe(up: true, size: size, insets: insets) },
+                            onDown: { a11ySwipe(up: false, size: size, insets: insets) },
+                            onNext: { if !compress.isRunning, page(at: session.index + 1) != nil { advance(-1, size: size) } },
+                            onPrevious: { if !compress.isRunning, page(at: session.index - 1) != nil { advance(1, size: size) } }))
                     chrome(size: size, insets: insets)
                     if compress.isConfirming {
                         compressDialog(zh: language.isChineseUI, size: size, insets: insets)
                     }
-                    TimelineView(.animation(paused: releaseCue == nil)) { tl in
-                        cueLayer(size: size, insets: insets, now: tl.date)
-                    }
+                    ReviewCueOverlay(
+                        motion: stageMotion,
+                        cue: cueModel,
+                        isSummary: session.isOnSummary,
+                        unfavorite: session.scope == .favorites,
+                        insets: insets
+                    )
                     .allowsHitTesting(false)
                     .opacity(reviewStageHidden ? 0 : 1)
                     edgeHint(size: size)
@@ -182,6 +179,7 @@ struct ReviewView: View {
             .ignoresSafeArea()
             .onAppear {
                 library.reviewActive = true
+                stageMotion.onZoomedChanged = { zoomedPhoto = $0 }
                 if let id = startPhotoId { images.seed(id, seedImage) }
                 markSeenCurrent()
                 if sharedEntry && reviewTransitioning {
@@ -211,6 +209,8 @@ struct ReviewView: View {
                 detailsTask?.cancel()
                 datePeekTask?.cancel()
                 drag.stop()
+                stageMotion.stop()
+                cueModel.stop()
                 compress.cancel()
                 playbackHoldToken += 1
                 playback.release()
@@ -252,7 +252,7 @@ struct ReviewView: View {
             }
             .onChange(of: dragLive) { _, live in if !live { DispatchQueue.main.async { dragCancelledIfNeeded(size: size) } } }
             .onChange(of: pinchLive) { _, live in if !live { DispatchQueue.main.async { pinchCancelledIfNeeded(size: size, insets: insets) } } }
-            .onChange(of: zoom > 1.01) { _, z in
+            .onChange(of: zoomedPhoto) { _, z in
                 // 捏合或双击越过 1× 才解当前这一张。JPEG/HEIC 仍是屏幕长边；RAW/PNG 约 3 倍。不预取邻页。
                 guard z, let p = session.currentPhoto else { return }
                 let side = max(size.width, size.height)
@@ -262,7 +262,7 @@ struct ReviewView: View {
                     let targetId = p.id
                     Task { @MainActor in
                         let flags = await ReviewFileFlagsCache.shared.loadFlags(for: p.asset)
-                        guard zoom > 1.01, session.currentPhoto?.id == targetId else { return }
+                        guard zoomedPhoto, session.currentPhoto?.id == targetId else { return }
                         images.ensureZoom(p, library: library, side: side, sharpScale: flags.heavy ? 3 : 1)
                     }
                 }
@@ -288,11 +288,11 @@ struct ReviewView: View {
                     pinPlayback()
                 }
                 if axis != nil {
-                    if past { setPast(false) }
                     drag.set(0)
-                    dy = 0
+                    stageMotion.resetVerticalImmediate()
+                    cueModel.resetPop()
                     axis = nil
-                    withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+                    chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
                 }
             },
             onCancel: {
@@ -359,40 +359,77 @@ struct ReviewView: View {
         return placed
     }
 
-    private func stage(size: CGSize, insets: EdgeInsets, now: Date) -> some View {
+    private func stage(size: CGSize, insets: EdgeInsets) -> some View {
         let placed = placedPages
         return ZStack {
-            swipeGlow(size: size, now: now).zIndex(1)
+            ReviewSwipeGlow(motion: stageMotion, cue: cueModel, isSummary: session.isOnSummary, size: size)
+                .zIndex(1)
             if let r = receding, let e = entry, e.undoFrom != nil {
-                let q = CGFloat(CubicBezier.decelerate(min(1, now.timeIntervalSince(e.start) / (ReviewTokens.undoFlight * 0.3))))
-                pageContent(r, size: size, insets: insets, rim: false)
-                    .colorMultiply(Color(white: Double(1 - (1 - 0.35) * q)))
-                    .overlay(alignment: .bottomLeading) { rawMark(for: r, size: size, insets: insets) }
-                    .scaleEffect(1 - (1 - 0.94) * q)
-                    .zIndex(2.5)
+                ReviewRecedingHost(entry: e) {
+                    pageContent(r, size: size, insets: insets)
+                        .overlay(alignment: .bottomLeading) { rawMark(for: r, size: size, insets: insets) }
+                }
+                .zIndex(2.5)
             }
             if PerfLegacy.on {
-                LegacyDragPages(drag: drag) { dx in
-                    ForEach(placed) { item in
-                        if !(receding?.id == item.page.id && entry?.undoFrom != nil) {
-                            legacyPageLayer(item, size: size, insets: insets, now: now, dx: dx)
-                                .zIndex(item.role == 0 ? 3 : 2)
+                TimelineView(.animation(paused: flights.isEmpty && entry == nil)) { tl in
+                    LegacyDragPages(drag: drag, motion: stageMotion) { dx, dy, zoom, zoomOffset in
+                        ForEach(placed) { item in
+                            if !(receding?.id == item.page.id && entry?.undoFrom != nil) {
+                                legacyPageLayer(item, size: size, insets: insets, now: tl.date, dx: dx, dy: dy, zoom: zoom, zoomOffset: zoomOffset)
+                                    .zIndex(item.role == 0 ? 3 : 2)
+                            }
                         }
-                    }
-                    ForEach(flights) { f in
-                        flightLayer(f, size: size, insets: insets, now: now).zIndex(4)
-                        if f.kind == .up { afterimages(f, size: size, insets: insets, now: now).zIndex(3.5) }
+                        ForEach(flights) { f in
+                            flightLayer(f, size: size, insets: insets, now: tl.date).zIndex(4)
+                            if f.kind == .up { afterimages(f, size: size, insets: insets, now: tl.date).zIndex(3.5) }
+                        }
                     }
                 }
             } else {
                 // 离场层与页面放在同一个 ForEach、按 page id 认人：松手时当前页原地变成离场层（同一个视图只换参数），
-                // 不再「删掉当前页 + 新建一个离场页」。
+                // 不再「删掉当前页 + 新建一个离场页」。竖拖 / 缩放由叶包装 View 局部订阅，主舞台与静态页内容零重算。
                 ForEach(stageItems(placed)) { item in
-                    stablePageLayer(item, size: size, insets: insets, now: now)
-                        .zIndex(item.flight != nil ? 4 : (item.role == 0 ? 3 : 2))
+                    let photoItem: PhotoItem? = {
+                        if case .photo(let p) = item.page { return p }
+                        return nil
+                    }()
+                    let pageHost = ReviewPageMotionHost(
+                        motion: stageMotion,
+                        role: item.role,
+                        flight: item.flight,
+                        entry: (item.role == 0 && item.flight == nil && entry?.pageId == item.page.id) ? entry : nil,
+                        photo: photoItem,
+                        grayImage: photoItem.flatMap { images.gray($0.id) },
+                        isSummary: !isPhotoPage(item.page),
+                        tutorialDim: tutorialVisible && isPhotoPage(item.page),
+                        size: size,
+                        insets: insets,
+                        page: pageContent(item.page, size: size, insets: insets),
+                        video: videoPlate(item.page, size: size, insets: insets),
+                        raw: rawMark(for: item.page, size: size, insets: insets)
+                    )
+                    HorizontalFollow(
+                        drag: drag,
+                        role: item.flight == nil ? item.role : 0,
+                        width: size.width,
+                        baseX: item.flight == nil ? CGFloat(item.role) * size.width : 0,
+                        active: item.flight == nil
+                    ) {
+                        pageHost
+                    }
+                    .zIndex(item.flight != nil ? 4 : (item.role == 0 ? 3 : 2))
                 }
                 ForEach(flights) { f in
-                    if f.kind == .up { afterimages(f, size: size, insets: insets, now: now).zIndex(3.5) }
+                    if f.kind == .up {
+                        ReviewAfterimagesHost(
+                            flight: f,
+                            image: { if case .photo(let p) = f.page { return images.image(p.id) }; return nil }(),
+                            size: size,
+                            insets: insets
+                        )
+                        .zIndex(3.5)
+                    }
                 }
             }
         }
@@ -419,76 +456,9 @@ struct ReviewView: View {
         return items
     }
 
-    /// 三页共用同一条修饰链（只是参数不同）：翻页时「下一张」变成「当前」不换视图结构，SwiftUI 不必把整页
-    /// （大图 + 环境光 + 滤镜）拆掉重建、重新栅格化 —— 之前每次翻页落定都要在主线程同步重画一整页。
-    /// 亮度用黑色蒙版透明度（c × b ≡ c 叠 (1 − b) 黑，逐像素等价），拖动时只改一个图层的 opacity。
-    /// 左右位移不在这里读：`HorizontalFollow` 用渲染期平移跟着 `drag`，这一页的 body 不因手指移动重算。
-    private func stablePageLayer(_ item: StageItem, size: CGSize, insets: EdgeInsets, now: Date) -> some View {
-        let flight = item.flight
-        let isCur = item.role == 0 && flight == nil
-        let e = (isCur && entry?.pageId == item.page.id) ? entry : nil
-        let isSummary: Bool = { if case .summary = item.page { return true }; return false }()
-        let photoPage = isPhotoPage(item.page)
-        let bright: Double
-        let sat: Double
-        let corner: CGFloat
-        let scale: CGFloat
-        let y: CGFloat
-        let followX: CGFloat
-        var alpha = Double(e?.alpha(now) ?? 1)
-        if let f = flight {
-            // 离场层：路径同 ExitFlight.pose；亮度用黑色蒙版（不透明内容上与 colorMultiply 逐像素等价）
-            let pose = f.pose(f.progress(now))
-            sat = Double(pose.saturation); bright = Double(pose.brightness)
-            corner = ReviewTokens.liftCorner; scale = pose.scale
-            y = pose.y
-            followX = pose.x
-            alpha = Double(pose.alpha)
-        } else if isCur {
-            let entryOffset = e?.offset(now) ?? .zero
-            let lift = vertical ? ReviewMath.cueProgress(dy) : 0
-            let dim = tutorialVisible && photoPage
-            scale = ReviewMath.dragScale(vertical ? dy : 0) * (e?.scale(now) ?? 1) * (photoPage ? zoom : 1)
-            sat = Double(ReviewMath.dragSaturation(vertical && !isSummary ? dy : 0) * (e?.saturation(now) ?? 1)) * (dim ? 0.6 : 1)
-            bright = Double(ReviewMath.dragBrightness(vertical && !isSummary ? dy : 0) * (e?.brightness(now) ?? 1)) * (dim ? 0.32 : 1)
-            corner = (e?.undoFrom != nil) ? ReviewTokens.liftCorner : ReviewTokens.liftCorner * lift
-            followX = entryOffset.x + (isSummary ? 0 : zoomOffset.width)
-            y = (isSummary ? summaryBounce : dy) + entryOffset.y + (isSummary ? 0 : zoomOffset.height)
-        } else {
-            // 邻页进入亮度由 HorizontalFollow 按位移画。这里不读 drag，避免整页跟着刷新。
-            bright = 1
-            sat = 1; corner = 0; scale = 1
-            followX = CGFloat(item.role) * size.width
-            y = 0
-        }
-        let desaturate = CGFloat(max(0, min(1, 1 - sat)))
-        let veil = max(0, 1 - bright)
-        let page = pageContent(item.page, size: size, insets: insets, rim: isCur && vertical && !isSummary, desaturate: desaturate)
-            .overlay { videoPlate(item.page, size: size, insets: insets) }
-            .overlay {
-                if veil > 0.001 {
-                    Color.black.opacity(veil).allowsHitTesting(false)
-                }
-            }
-            // RAW 在色调层外面：下滑去色压暗不把它带灰。详情 / 教学 / 撤回胶囊出现时自己淡出。
-            .overlay(alignment: .bottomLeading) { rawMark(for: item.page, size: size, insets: insets) }
-            .cornerRadius(corner)
-            .scaleEffect(scale)
-            .opacity(alpha)
-            .offset(x: flight == nil ? 0 : followX, y: y)
-            .allowsHitTesting(flight == nil)
-        return HorizontalFollow(
-            drag: drag,
-            role: flight == nil ? item.role : 0,
-            width: size.width,
-            baseX: followX,
-            active: flight == nil
-        ) { page }
-    }
-
     /// 改之前的写法（-cpLegacy 对照用）：当前页 / 邻页两套修饰链，亮度走 colorMultiply。
     @ViewBuilder
-    private func legacyPageLayer(_ item: Placed, size: CGSize, insets: EdgeInsets, now: Date, dx: CGFloat) -> some View {
+    private func legacyPageLayer(_ item: Placed, size: CGSize, insets: EdgeInsets, now: Date, dx: CGFloat, dy: CGFloat, zoom: CGFloat, zoomOffset: CGSize) -> some View {
         switch item.role {
         case 0:
             let e = (entry?.pageId == item.page.id) ? entry : nil
@@ -499,7 +469,8 @@ struct ReviewView: View {
             let s = ReviewMath.dragScale(vertical ? dy : 0) * entryScale * (isPhotoPage(item.page) ? zoom : 1)
             let dim = tutorialVisible && isPhotoPage(item.page)
             let isSummary: Bool = { if case .summary = item.page { return true }; return false }()
-            pageContent(item.page, size: size, insets: insets, rim: vertical && !isSummary)
+            let legacyDesat = CGFloat(max(0, min(1, 1 - Double(ReviewMath.dragSaturation(vertical && !isSummary ? dy : 0) * (e?.saturation(now) ?? 1)) * (dim ? 0.6 : 1))))
+            pageContent(item.page, size: size, insets: insets, legacyDesaturate: legacyDesat, legacyLift: lift, legacyUp: dy < 0, legacyPast: stageMotion.pastAnim, showLegacyRim: vertical && !isSummary)
                 .overlay { videoPlate(item.page, size: size, insets: insets) }
                 .saturation(Double(ReviewMath.dragSaturation(vertical && !isSummary ? dy : 0) * (e?.saturation(now) ?? 1)) * (dim ? 0.6 : 1))
                 .colorMultiply(Color(white: Double(ReviewMath.dragBrightness(vertical && !isSummary ? dy : 0) * entryBright) * (dim ? 0.32 : 1)))
@@ -507,11 +478,11 @@ struct ReviewView: View {
                 .clipShape(RoundedRectangle(cornerRadius: (e?.undoFrom != nil) ? ReviewTokens.liftCorner : ReviewTokens.liftCorner * lift, style: .continuous))
                 .scaleEffect(s)
                 .opacity(Double(e?.alpha(now) ?? 1))
-                .offset(x: dx + entryOffset.x + (isSummary ? 0 : zoomOffset.width), y: (isSummary ? summaryBounce : dy) + entryOffset.y + (isSummary ? 0 : zoomOffset.height))
+                .offset(x: dx + entryOffset.x + (isSummary ? 0 : zoomOffset.width), y: (isSummary ? max(-28, min(28, dy * 0.25)) : dy) + entryOffset.y + (isSummary ? 0 : zoomOffset.height))
         default:
             let side = CGFloat(item.role)
             let towards = item.role == 1 ? min(0, dx) : max(0, dx)
-            pageContent(item.page, size: size, insets: insets, rim: false)
+            pageContent(item.page, size: size, insets: insets)
                 .overlay { videoPlate(item.page, size: size, insets: insets) }
                 .colorMultiply(Color(white: Double(ReviewMath.enteringBrightness(towards, width: size.width))))
                 .overlay(alignment: .bottomLeading) { rawMark(for: item.page, size: size, insets: insets) }
@@ -522,27 +493,24 @@ struct ReviewView: View {
     private var vertical: Bool { axis == .vertical }
     private var tutorialVisible: Bool { tutorial && !session.isOnSummary && session.currentPhoto != nil }
     private func isPhotoPage(_ p: ReviewPage) -> Bool { if case .photo = p { return true }; return false }
-    private var summaryBounce: CGFloat { vertical ? max(-28, min(28, dy * 0.25)) : 0 }
 
-    private struct RimKey: Equatable { let lift: CGFloat; let up: Bool; let past: CGFloat }
     private struct PhotoPageKey: Equatable {
-        let id: String; let rev: Int; let size: CGSize; let insets: EdgeInsets; let rim: RimKey?; let zoomed: Bool; let desaturate: CGFloat
+        let id: String; let rev: Int; let size: CGSize; let insets: EdgeInsets; let zoomed: Bool
     }
     private struct SummaryPageKey: Equatable {
         let summary: DaySummary; let isCurrent: Bool; let size: CGSize; let insets: EdgeInsets; let locale: String; let randomDay: RandomDayContext?
     }
 
     /// 页内容：照片按原比例 Fit 在安全区内居中；没铺满时环境光（放大 1.2、模糊 36、亮度 40%）铺满整页并随页移动缩放。
-    /// 包在 EquatableBox 里：横向拖动时只有外层 offset 在变，页内容本身不重算。
+    /// 包在 EquatableBox 里：横竖拖动与缩放在外层 `ReviewPageMotionHost` / `HorizontalFollow` 处理，页内容本身不重算。
     @ViewBuilder
-    private func pageContent(_ page: ReviewPage, size: CGSize, insets: EdgeInsets, rim: Bool, desaturate: CGFloat = 0) -> some View {
+    private func pageContent(_ page: ReviewPage, size: CGSize, insets: EdgeInsets, legacyDesaturate: CGFloat = 0, legacyLift: CGFloat = 0, legacyUp: Bool = true, legacyPast: CGFloat = 0, showLegacyRim: Bool = false) -> some View {
         switch page {
         case .photo(let photo):
-            let rimKey: RimKey? = rim ? RimKey(lift: ReviewMath.cueProgress(dy), up: dy < 0, past: pastAnim) : nil
-            let useZoom = zoom > 1.01 && session.currentPhoto?.id == photo.id
-            EquatableBox(key: PhotoPageKey(id: photo.id, rev: images.rev(photo.id), size: size, insets: insets, rim: rimKey,
-                                           zoomed: useZoom, desaturate: desaturate)) {
-                photoPage(photo, size: size, insets: insets, rim: rimKey, useZoom: useZoom, desaturate: desaturate)
+            let useZoom = zoomedPhoto && session.currentPhoto?.id == photo.id
+            EquatableBox(key: PhotoPageKey(id: photo.id, rev: images.rev(photo.id), size: size, insets: insets, zoomed: useZoom)) {
+                photoPage(photo, size: size, insets: insets, useZoom: useZoom,
+                          legacyDesaturate: legacyDesaturate, legacyLift: legacyLift, legacyUp: legacyUp, legacyPast: legacyPast, showLegacyRim: showLegacyRim)
             }
             .equatable()
         case .summary(let s):
@@ -566,7 +534,7 @@ struct ReviewView: View {
     }
 
     @ViewBuilder
-    private func photoPage(_ photo: PhotoItem, size: CGSize, insets: EdgeInsets, rim: RimKey?, useZoom: Bool, desaturate: CGFloat) -> some View {
+    private func photoPage(_ photo: PhotoItem, size: CGSize, insets: EdgeInsets, useZoom: Bool, legacyDesaturate: CGFloat = 0, legacyLift: CGFloat = 0, legacyUp: Bool = true, legacyPast: CGFloat = 0, showLegacyRim: Bool = false) -> some View {
         let fitted = ZoomClamp.fit(pixelWidth: photo.asset.pixelWidth, pixelHeight: photo.asset.pixelHeight, screen: size, top: insets.top, bottom: insets.bottom)
         let fit = fitted.size
         let box = CGSize(width: size.width, height: size.height - insets.top - insets.bottom)
@@ -582,8 +550,10 @@ struct ReviewView: View {
                             .interpolation(.medium)
                             .frame(width: size.width, height: size.height)
                             .overlay {
-                                if desaturate > 0 {
-                                    DarkroomColors.room.opacity(Double(desaturate) * 0.65).allowsHitTesting(false)
+                                if !PerfLegacy.on {
+                                    ReviewGlowDimOverlay(motion: stageMotion, photoId: photo.id)
+                                } else if legacyDesaturate > 0 {
+                                    DarkroomColors.room.opacity(Double(legacyDesaturate) * 0.65).allowsHitTesting(false)
                                 }
                             }
                             .accessibilityHidden(true)
@@ -601,8 +571,10 @@ struct ReviewView: View {
                             .frame(width: size.width, height: size.height)
                             .clipped()
                             .overlay {
-                                if desaturate > 0 {
-                                    DarkroomColors.room.opacity(Double(desaturate) * 0.65).allowsHitTesting(false)
+                                if !PerfLegacy.on {
+                                    ReviewGlowDimOverlay(motion: stageMotion, photoId: photo.id)
+                                } else if legacyDesaturate > 0 {
+                                    DarkroomColors.room.opacity(Double(legacyDesaturate) * 0.65).allowsHitTesting(false)
                                 }
                             }
                             .accessibilityHidden(true)
@@ -614,21 +586,28 @@ struct ReviewView: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: fit.width, height: fit.height)
                     .overlay {
-                        if desaturate > 0 {
+                        if PerfLegacy.on, legacyDesaturate > 0 {
                             if let gray = images.gray(photo.id) {
                                 Image(uiImage: gray)
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
                                     .frame(width: fit.width, height: fit.height)
-                                    .opacity(Double(desaturate))
+                                    .opacity(Double(legacyDesaturate))
                             } else {
-                                DarkroomColors.room.opacity(Double(desaturate) * 0.35)
+                                DarkroomColors.room.opacity(Double(legacyDesaturate) * 0.35)
                             }
                         }
                     }
                     .clipped()
                     .overlay {
-                        if let rim { liftRim(rim, fullBleed: !letterboxed) }
+                        if PerfLegacy.on, showLegacyRim {
+                            ReviewPageMotionHost<EmptyView, EmptyView, EmptyView>.liftRimView(
+                                lift: legacyLift,
+                                up: legacyUp,
+                                past: legacyPast,
+                                fullBleed: !letterboxed
+                            )
+                        }
                     }
                     .offset(y: centerShift)
             }
@@ -636,20 +615,9 @@ struct ReviewView: View {
         .frame(width: size.width, height: size.height)
     }
 
-    /// 过阈值前后的照片描边：上滑琥珀 20% → 55%，下滑相纸白 6% → 8%；透明度 × 拎起进度。
-    private func liftRim(_ k: RimKey, fullBleed: Bool) -> some View {
-        let lift = k.lift
-        let color = k.up ? DarkroomColors.amber.opacity(Double(0.2 + 0.35 * k.past))
-                         : DarkroomColors.paper.opacity(Double(0.06 + 0.02 * k.past))
-        return RoundedRectangle(cornerRadius: fullBleed ? ReviewTokens.liftCorner * lift : 0, style: .continuous)
-            .strokeBorder(color, lineWidth: 1)
-            .opacity(Double(lift))
-            .allowsHitTesting(false)
-    }
-
     private func flightLayer(_ f: ExitFlight, size: CGSize, insets: EdgeInsets, now: Date) -> some View {
         let pose = f.pose(f.progress(now))
-        return pageContent(f.page, size: size, insets: insets, rim: false)
+        return pageContent(f.page, size: size, insets: insets, legacyDesaturate: 1 - pose.saturation)
             .overlay { videoPlate(f.page, size: size, insets: insets) }
             .saturation(Double(pose.saturation))
             .colorMultiply(Color(white: Double(pose.brightness)))
@@ -662,85 +630,9 @@ struct ReviewView: View {
     }
 
     /// 两层余影（b-darkroom-motion 卡 04 `.c4-trail`）：照片本身的半透明副本，延迟 50 / 100ms、透明度 0.4 / 0.18，走同一条离场路径。
-    /// 每层带琥珀光：1pt 琥珀 40% 外圈 + 琥珀 38% 外发光（下移 24、模糊 70）。光是按尺寸预渲染好的位图（AfterimageGlow，后台生成），
-    /// 每帧只改变换和透明度，不在主线程画阴影；照片用已解码好的同一张图。后一层先画、在下面。
     private func afterimages(_ f: ExitFlight, size: CGSize, insets: EdgeInsets, now: Date) -> some View {
         guard case .photo(let p) = f.page, let img = images.image(p.id) else { return AnyView(EmptyView()) }
-        let box = CGSize(width: size.width, height: size.height - insets.top - insets.bottom)
-        let fit = ReviewMath.fitSize(pixelWidth: p.asset.pixelWidth, pixelHeight: p.asset.pixelHeight, in: box)
-        let glow = AfterimageGlow.shared.glow(for: fit)
-        let centerShift = (insets.top - insets.bottom) / 2
-        // 用不截断的进度：主体在 1 时已淡完，两层余影（晚 0.2 / 0.4）要走到各自的 1 才落地淡出
-        let t = f.rawProgress(now)
-        let corner = ReviewTokens.liftCorner
-        return AnyView(ZStack {
-            ForEach(Array(ReviewTokens.afterimages.enumerated().reversed()), id: \.offset) { _, a in
-                let pt = t - a.0
-                if pt > 0 {
-                    let pose = f.pose(pt)
-                    ZStack {
-                        if let glow {
-                            Image(uiImage: glow)
-                                .resizable()
-                                .frame(width: fit.width + 2 * AfterimageGlow.margin, height: fit.height + 2 * AfterimageGlow.margin)
-                        }
-                        RoundedRectangle(cornerRadius: corner + 0.5, style: .continuous)
-                            .stroke(DarkroomColors.amber.opacity(0.4), lineWidth: 1)
-                            .frame(width: fit.width + 1, height: fit.height + 1)
-                        Image(uiImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: fit.width, height: fit.height)
-                            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                    }
-                    .offset(y: centerShift)
-                    .frame(width: size.width, height: size.height)
-                    .scaleEffect(pose.scale)
-                    .opacity(a.1 * Double(pose.alpha))
-                    .offset(x: pose.x, y: pose.y)
-                }
-            }
-        }
-        .frame(width: size.width, height: size.height)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true))
-    }
-
-    /// 上滑底部琥珀显影光（未过阈值约 38%）/ 下滑四周极淡中性暗角；松手后满强度随离场 266ms 淡出。
-    private func swipeGlow(size: CGSize, now: Date) -> some View {
-        var up = true
-        var alpha: CGFloat = 0
-        if vertical && dy != 0 && !session.isOnSummary {
-            up = dy < 0
-            let pre = ReviewMath.cueProgress(dy)
-            alpha = up ? pre * ReviewTokens.upGlowPre + (1 - ReviewTokens.upGlowPre) * pastAnim
-                       : pre * ReviewTokens.downVignettePre + (1 - ReviewTokens.downVignettePre) * pastAnim
-        } else if let rc = releaseCue {
-            up = rc.up
-            alpha = rc.alpha(now)
-        }
-        return ZStack {
-            if up {
-                RadialGradient(
-                    stops: [
-                        .init(color: DarkroomColors.amber.opacity(0.55), location: 0),
-                        .init(color: DarkroomColors.amber.opacity(0.12), location: 0.55),
-                        .init(color: .clear, location: 0.75),
-                    ],
-                    center: .bottom, startRadius: 0, endRadius: size.width * 1.4
-                )
-            } else {
-                RadialGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.4),
-                        .init(color: .black.opacity(0.55), location: 1),
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.62), startRadius: 0, endRadius: max(size.width * 1.2, size.height * 0.7)
-                )
-            }
-        }
-        .opacity(Double(min(1, max(0, alpha))))
-        .allowsHitTesting(false)
+        return AnyView(ReviewAfterimagesHost.render(flight: f, image: img, size: size, insets: insets, now: now))
     }
 
     // MARK: - Chrome
@@ -770,19 +662,20 @@ struct ReviewView: View {
             let showProgress = decision.showProgress && library.activeUndo == nil && !tutorialVisible && !compress.keepsDetails
             let showBack = decision.showBack
             let motion = isCurrentMotion(photo) && details && !tutorialVisible && !compress.keepsDetails
-            EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
-                                        details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
-                                        showCenter: showCenter,
-                                        showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
-                                        muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress && !compress.keepsDetails,
-                                        compress: compress.phase,
-                                        size: size, insets: insets, locale: language.effectiveLocale.identifier)) {
-                chromeBody(photo, cells: cells, size: size, insets: insets, details: details,
-                           showCenter: showCenter, showPause: decision.showPauseIcon,
-                           showProgress: showProgress, showBack: showBack, motion: motion)
+            ReviewChromeAlphaHost(model: chromeAlpha) {
+                EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
+                                            details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
+                                            showCenter: showCenter,
+                                            showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
+                                            muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress && !compress.keepsDetails,
+                                            compress: compress.phase,
+                                            size: size, insets: insets, locale: language.effectiveLocale.identifier)) {
+                    chromeBody(photo, cells: cells, size: size, insets: insets, details: details,
+                               showCenter: showCenter, showPause: decision.showPauseIcon,
+                               showProgress: showProgress, showBack: showBack, motion: motion)
+                }
+                .equatable()
             }
-            .equatable()
-            .opacity(chromeAlpha)
             .opacity(chromeVisible ? 1 : 0)
             .animation(
                 reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: chromeFadeDuration),
@@ -1107,30 +1000,7 @@ struct ReviewView: View {
 
     // MARK: - Cue
 
-    /// 提示：上滑在下方（导航上方 4 / 16），下滑在上方（状态栏下 16 / 24）。松手后满强度 266ms 线性淡出。
-    /// 拖动中与松手后是同一个视图（只换参数）：松手那一帧不拆掉重建提示圆。
-    @ViewBuilder
-    private func cueLayer(size: CGSize, insets: EdgeInsets, now: Date) -> some View {
-        let dragging = vertical && dy != 0 && !session.isOnSummary
-        let rc = dragging ? nil : releaseCue
-        if dragging || rc != nil {
-            cuePositioned(up: rc?.up ?? (dy < 0), past: rc != nil ? true : past, released: rc != nil, insets: insets)
-                .opacity(Double(rc?.alpha(now) ?? 1))
-        }
-    }
-
-    private func cuePositioned(up: Bool, past: Bool, released: Bool, insets: EdgeInsets) -> some View {
-        VStack(spacing: 0) {
-            if up { Spacer(minLength: 0) }
-            ReviewCueView(up: up, past: past, progress: ReviewMath.cueProgress(dy), unfavorite: up && session.scope == .favorites,
-                          popScale: released ? 1 : popScale)
-            if !up { Spacer(minLength: 0) }
-        }
-        .padding(.top, up ? 0 : insets.top + (past ? 24 : 16))
-        .padding(.bottom, up ? insets.bottom + (past ? 16 : 4) : 0)
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
-    }
+    // 提示层由 ReviewCueOverlay 独立订阅 stageMotion 与 cueModel。
 
     private func edgeHint(size: CGSize) -> some View {
         EdgeHint(
@@ -1174,12 +1044,12 @@ struct ReviewView: View {
                 let t = v.translation
                 if pinched { return } // 这次触摸里捏合过：单指位移交给缩放
                 if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: t) { return }
-                if axis == nil, zoom > 1.01 {
-                    axis = .pan; panBase = zoomOffset
+                if axis == nil, stageMotion.zoom > 1.01 {
+                    axis = .pan; panBase = stageMotion.zoomOffset
                     cancelDetailsToggle()
                 }
                 if axis == .pan {
-                    zoomOffset = clampZoomOffset(ReviewGestureEnd.panOffset(base: panBase, translation: t), zoom, size: size, insets: insets)
+                    stageMotion.setPan(offset: clampZoomOffset(ReviewGestureEnd.panOffset(base: panBase, translation: t), stageMotion.zoom, size: size, insets: insets))
                     return
                 }
                 if axis == nil {
@@ -1197,7 +1067,7 @@ struct ReviewView: View {
                     pinched = false
                     if clearPan { axis = nil }
                 case .pan(let raw):
-                    zoomOffset = clampZoomOffset(raw, zoom, size: size, insets: insets)
+                    stageMotion.setPan(offset: clampZoomOffset(raw, stageMotion.zoom, size: size, insets: insets))
                     axis = nil
                 case .sample:
                     if axis == nil {
@@ -1304,10 +1174,11 @@ struct ReviewView: View {
         if a == .vertical {
             ReviewHaptics.prepare()
             drag.set(0)
-            withAnimation(.linear(duration: 0.08)) { chromeAlpha = 0 }
+            stageMotion.beginVertical(photoId: session.currentPhoto?.id)
+            chromeAlpha.set(0, duration: 0.08, reduce: reduceMotion)
         } else {
             drag.cancelSpring()
-            dy = 0
+            stageMotion.resetVerticalImmediate()
         }
     }
 
@@ -1323,10 +1194,12 @@ struct ReviewView: View {
                 drag.set(raw)
             }
         case .vertical:
-            dy = ReviewGestureEnd.displacement(raw: t.height, slop: slop)
-            guard !session.isOnSummary else { return }
-            let nowPast = abs(dy) > ReviewTokens.verticalThreshold
-            if nowPast != past { setPast(nowPast) }
+            stageMotion.updateVertical(
+                dy: ReviewGestureEnd.displacement(raw: t.height, slop: slop),
+                isSummary: session.isOnSummary,
+                reduce: reduceMotion,
+                cue: cueModel
+            )
         case .pan, .none:
             break
         }
@@ -1342,9 +1215,8 @@ struct ReviewView: View {
             drag.settle(from: drag.dx, velocity: 0, snappy: false, reduce: reduceMotion)
             releasePlayback(after: DarkroomMotion.long)
         case .vertical:
-            if past { setPast(false) }
-            withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { dy = 0 }
-            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+            stageMotion.settleVertical(velocity: 0, reduce: reduceMotion, cue: cueModel)
+            chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
             releasePlayback(after: DarkroomMotion.long)
         case .pan:
             break
@@ -1355,22 +1227,6 @@ struct ReviewView: View {
     private func pinchCancelledIfNeeded(size: CGSize, insets: EdgeInsets) {
         guard pinchBase != nil else { return }
         pinchEnded(size: size, insets: insets)
-    }
-
-    private func setPast(_ p: Bool) {
-        past = p
-        if p {
-            ReviewHaptics.cross()
-            withAnimation(.timingCurve(0.05, 0.7, 0.1, 1, duration: DarkroomMotion.short)) { pastAnim = 1 }
-            popScale = 1
-            withAnimation(.timingCurve(0.05, 0.7, 0.1, 1, duration: DarkroomMotion.short)) { popScale = ReviewTokens.popOvershoot }
-            DispatchQueue.main.asyncAfter(deadline: .now() + DarkroomMotion.short) {
-                withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { popScale = 1 }
-            }
-        } else {
-            ReviewHaptics.back()
-            withAnimation(.timingCurve(0.3, 0, 0.8, 0.15, duration: DarkroomMotion.micro)) { pastAnim = 0 }
-        }
     }
 
     private func releaseHorizontal(vx: CGFloat, size: CGSize) {
@@ -1415,16 +1271,14 @@ struct ReviewView: View {
     private func releaseVertical(vy: CGFloat, size: CGSize, insets: EdgeInsets) {
         if session.isOnSummary {
             axis = nil
-            withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { dy = 0 }
+            stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             return
         }
-        let release = ReviewMath.verticalRelease(dy: dy, vy: vy)
+        let release = ReviewMath.verticalRelease(dy: stageMotion.dy, vy: vy)
         guard release != .none, let photo = session.currentPhoto else {
-            if past { setPast(false) }
-            let rel = dy == 0 ? 0 : Double(-vy / dy)
-            withAnimation(reduceMotion ? nil : SpringToken.settle.animation(initialVelocity: rel)) { dy = 0 }
+            stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             axis = nil
-            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+            chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
             releasePlayback(after: DarkroomMotion.long)
             return
         }
@@ -1454,11 +1308,9 @@ struct ReviewView: View {
             case .allowed(_, let r):
                 refund = r
             case .insufficient(let needed, _, _):
-                if past { setPast(false) }
-                let rel = dy == 0 ? 0 : Double(-vy / dy)
-                withAnimation(reduceMotion ? nil : SpringToken.settle.animation(initialVelocity: rel)) { dy = 0 }
+                stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
                 axis = nil
-                withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+                chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
                 releasePlayback(after: DarkroomMotion.long)
                 entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
                 return
@@ -1469,15 +1321,16 @@ struct ReviewView: View {
 
         let now = Date()
         let kind: ExitKind = up ? .up : .down
+        let currentDy = stageMotion.dy
         let e = (entry?.pageId == ReviewPage.photo(photo).id) ? entry : nil
         let target = navTarget(kind, size: size, insets: insets)
         let flight = ExitFlight(
             page: .photo(photo),
             kind: kind,
-            startY: dy,
-            startScale: ReviewMath.dragScale(dy) * (e?.scale(now) ?? 1),
-            startSaturation: ReviewMath.dragSaturation(dy),
-            startBrightness: ReviewMath.dragBrightness(dy) * (e?.brightness(now) ?? 1),
+            startY: currentDy,
+            startScale: ReviewMath.dragScale(currentDy) * (e?.scale(now) ?? 1),
+            startSaturation: ReviewMath.dragSaturation(currentDy),
+            startBrightness: ReviewMath.dragBrightness(currentDy) * (e?.brightness(now) ?? 1),
             rise: up ? min(max(abs(vy) * 0.04, ReviewTokens.minFlingDistance), 3 * ReviewTokens.minFlingDistance) : 0,
             target: target,
             start: now
@@ -1489,7 +1342,7 @@ struct ReviewView: View {
         withTransaction(t) {
             if !reduceMotion {
                 flights.append(flight)
-                releaseCue = ReleaseCue(up: up, start: now)
+                cueModel.startReleaseFade(up: up, reduce: reduceMotion)
             }
             if up {
                 if session.scope == .favorites {
@@ -1508,9 +1361,10 @@ struct ReviewView: View {
                 decorateUndo(for: photo, trash: !up)
                 lastActed = (photo, kind, target)
             }
-            dy = 0; axis = nil
+            stageMotion.resetVerticalImmediate()
+            cueModel.resetPop()
+            axis = nil
             drag.set(0)
-            past = false; pastAnim = 0; popScale = 1
             if !reduceMotion, let next = session.pages.indices.contains(session.index) ? session.pages[session.index] : nil {
                 entry = EntryAnim(pageId: next.id, start: now)
             }
@@ -1518,7 +1372,7 @@ struct ReviewView: View {
         ReviewPrefs.recordSwipe()
         hideDetails()
         dismissTutorial()
-        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+        chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
         if playbackPinnedId == nil {
             playbackPinnedId = photo.id
             playback.pauseForGesture()
@@ -1529,9 +1383,6 @@ struct ReviewView: View {
         let life = ReviewTokens.exitDuration * (up ? 1 + (ReviewTokens.afterimages.map(\.0).max() ?? 0) : 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + life + 0.02) {
             flights.removeAll { $0.id == fid }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + ReviewTokens.releaseCueFade + 0.02) {
-            if let rc = releaseCue, rc.start == now { releaseCue = nil }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.62) {
             if let en = entry, en.start == now { entry = nil }
@@ -1571,25 +1422,26 @@ struct ReviewView: View {
                     cancelDetailsToggle()
                     if axis == .horizontal || axis == .vertical {
                         // 拖动中第二根手指落下：取消拖动，切到缩放。缩放本身不暂停。
-                        if past { setPast(false) }
                         drag.settle(from: drag.dx, velocity: 0, snappy: false, reduce: reduceMotion)
-                        withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { dy = 0 }
-                        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+                        stageMotion.settleVertical(velocity: 0, reduce: reduceMotion, cue: cueModel)
+                        chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
                         releasePlayback(after: DarkroomMotion.long)
                     }
-                    pinchBase = (zoom, zoomOffset)
-                    if zoom >= GestureTokensIOS.zoomRestMin { rawZoom = zoom }
+                    pinchBase = (stageMotion.zoom, stageMotion.zoomOffset)
+                    if stageMotion.zoom >= GestureTokensIOS.zoomRestMin { stageMotion.rawZoom = stageMotion.zoom }
                     axis = nil
                 }
                 guard let base = pinchBase else { return }
-                let raw = min(GestureTokensIOS.zoomMax, max(0.1, (base.zoom >= 1 ? base.zoom : rawZoom) * v.magnification))
-                rawZoom = raw
+                let raw = min(GestureTokensIOS.zoomMax, max(0.1, (base.zoom >= 1 ? base.zoom : stageMotion.rawZoom) * v.magnification))
                 let newZoom = GestureTokensIOS.pinchResistance(raw)
                 // 以捏合中心为锚：offset' = (offset − c)·k + c
                 let c = CGSize(width: v.startLocation.x - size.width / 2, height: v.startLocation.y - size.height / 2)
                 let k = newZoom / max(0.01, base.zoom)
-                zoomOffset = CGSize(width: (base.offset.width - c.width) * k + c.width, height: (base.offset.height - c.height) * k + c.height)
-                zoom = newZoom
+                stageMotion.setPinch(
+                    zoom: newZoom,
+                    rawZoom: raw,
+                    offset: CGSize(width: (base.offset.width - c.width) * k + c.width, height: (base.offset.height - c.height) * k + c.height)
+                )
             }
             .onEnded { _ in pinchEnded(size: size, insets: insets) }
     }
@@ -1598,21 +1450,20 @@ struct ReviewView: View {
         pinchBase = nil
         // 捏合期间单指拖动没被识别（两指对称张合，重心没动）：拖动的 onEnded 不会来清 pinched，下一次滑动会被整个吞掉
         if !dragLive { pinched = false }
-        if zoom < GestureTokensIOS.zoomRestMin {
-            withAnimation(reduceMotion ? nil : SpringToken.bouncy.animation()) { zoom = 1; zoomOffset = .zero }
-            rawZoom = 1
+        if stageMotion.zoom < GestureTokensIOS.zoomRestMin {
+            stageMotion.animateZoom(to: 1, offset: .zero, bouncy: true, reduce: reduceMotion)
         } else {
-            withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { zoomOffset = clampZoomOffset(zoomOffset, zoom, size: size, insets: insets) }
+            let clamped = clampZoomOffset(stageMotion.zoomOffset, stageMotion.zoom, size: size, insets: insets)
+            stageMotion.animateZoom(to: stageMotion.zoom, offset: clamped, bouncy: false, reduce: reduceMotion)
         }
     }
 
     private func doubleTap(at loc: CGPoint, size: CGSize, insets: EdgeInsets) {
         guard !compress.isRunning, session.currentPhoto != nil, !tutorialVisible else { return }
-        let target: CGFloat = zoom > 1.01 ? 1 : GestureTokensIOS.doubleTapScale
+        let target: CGFloat = stageMotion.zoom > 1.01 ? 1 : GestureTokensIOS.doubleTapScale
         let off: CGSize = target == 1 ? .zero : clampZoomOffset(
             CGSize(width: (loc.x - size.width / 2) * (1 - target), height: (loc.y - size.height / 2) * (1 - target)), target, size: size, insets: insets)
-        withAnimation(reduceMotion ? nil : SpringToken.settle.animation()) { zoom = target; zoomOffset = off }
-        rawZoom = target
+        stageMotion.animateZoom(to: target, offset: off, bouncy: false, reduce: reduceMotion)
     }
 
     /// 放大后没超出屏幕的那一轴不能拖，超出的拖到照片边缘为止。矩形与 photoPage 同一个安全区 fit。
@@ -1624,11 +1475,7 @@ struct ReviewView: View {
 
     private func resetZoom() {
         pinchBase = nil
-        if zoom != 1 || zoomOffset != .zero {
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { zoom = 1; zoomOffset = .zero }
-        }
-        rawZoom = 1
+        stageMotion.resetZoomImmediate()
     }
 
     private func dismissTutorial() {
@@ -2204,8 +2051,349 @@ private struct HorizontalFollow<Content: View>: View {
 /// 旧路径对照（-cpLegacy）：位移仍每帧重算页树。
 private struct LegacyDragPages<Content: View>: View {
     @ObservedObject var drag: ReviewDragModel
-    @ViewBuilder var content: (CGFloat) -> Content
-    var body: some View { content(drag.dx) }
+    @ObservedObject var motion: ReviewStageMotion
+    @ViewBuilder var content: (CGFloat, CGFloat, CGFloat, CGSize) -> Content
+    var body: some View { content(drag.dx, motion.dy, motion.zoom, motion.zoomOffset) }
+}
+
+private struct ReviewChromeAlphaHost<Content: View>: View {
+    @ObservedObject var model: ReviewChromeAlphaModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .opacity(model.alpha)
+            .animation(
+                model.duration > 0 ? .timingCurve(0.2, 0, 0, 1, duration: model.duration) : nil,
+                value: model.alpha
+            )
+    }
+}
+
+private struct ReviewGlowDimOverlay: View {
+    @ObservedObject var motion: ReviewStageMotion
+    let photoId: String
+
+    var body: some View {
+        if motion.activePhotoId == photoId && motion.dy > 0 {
+            let desaturate = CGFloat(max(0, min(1, 1 - ReviewMath.dragSaturation(motion.dy))))
+            if desaturate > 0.001 {
+                DarkroomColors.room.opacity(Double(desaturate) * 0.65).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// 单页运动宿主：局部订阅 `ReviewStageMotion`（竖拖 / 缩放），离场或入场动画期间自带局部 `TimelineView`，
+/// 静态 `page`、`video`、`raw` 作为已构造好的子视图传入，帧刷新不再触发 `ReviewView.body` 或 `EquatableBox`。
+private struct ReviewPageMotionHost<PageContent: View, VideoOverlay: View, RawOverlay: View>: View {
+    @ObservedObject var motion: ReviewStageMotion
+    let role: Int
+    let flight: ExitFlight?
+    let entry: EntryAnim?
+    let photo: PhotoItem?
+    let grayImage: UIImage?
+    let isSummary: Bool
+    let tutorialDim: Bool
+    let size: CGSize
+    let insets: EdgeInsets
+    let page: PageContent
+    let video: VideoOverlay
+    let raw: RawOverlay
+
+    var body: some View {
+        let needsTimeline = flight != nil || entry != nil
+        if needsTimeline {
+            TimelineView(.animation(paused: false)) { tl in
+                render(now: tl.date)
+            }
+        } else {
+            render(now: .distantPast)
+        }
+    }
+
+    private struct LayerState {
+        let sat: Double
+        let bright: Double
+        let corner: CGFloat
+        let scale: CGFloat
+        let y: CGFloat
+        let innerX: CGFloat
+        let alpha: Double
+        let lift: CGFloat
+        let activeDy: CGFloat
+        let pastAnim: CGFloat
+    }
+
+    private func computeState(now: Date) -> LayerState {
+        let isCur = role == 0 && flight == nil
+        let e = isCur ? entry : nil
+        if let f = flight {
+            let pose = f.pose(f.progress(now))
+            return LayerState(
+                sat: Double(pose.saturation),
+                bright: Double(pose.brightness),
+                corner: ReviewTokens.liftCorner,
+                scale: pose.scale,
+                y: pose.y,
+                innerX: pose.x,
+                alpha: Double(pose.alpha),
+                lift: 0,
+                activeDy: 0,
+                pastAnim: 0
+            )
+        } else if isCur {
+            let entryOffset = e?.offset(now) ?? .zero
+            let activeDy = motion.dy
+            let effectDy: CGFloat = (!isSummary) ? activeDy : 0
+            return LayerState(
+                sat: Double(ReviewMath.dragSaturation(effectDy) * (e?.saturation(now) ?? 1)) * (tutorialDim ? 0.6 : 1),
+                bright: Double(ReviewMath.dragBrightness(effectDy) * (e?.brightness(now) ?? 1)) * (tutorialDim ? 0.32 : 1),
+                corner: (e?.undoFrom != nil) ? ReviewTokens.liftCorner : ReviewTokens.liftCorner * ReviewMath.cueProgress(activeDy),
+                scale: ReviewMath.dragScale(activeDy) * (e?.scale(now) ?? 1) * (!isSummary ? motion.zoom : 1),
+                y: (isSummary ? max(-28, min(28, activeDy * 0.25)) : activeDy) + entryOffset.y + (isSummary ? 0 : motion.zoomOffset.height),
+                innerX: entryOffset.x + (isSummary ? 0 : motion.zoomOffset.width),
+                alpha: Double(e?.alpha(now) ?? 1),
+                lift: motion.verticalDragging ? ReviewMath.cueProgress(activeDy) : 0,
+                activeDy: activeDy,
+                pastAnim: motion.pastAnim
+            )
+        } else {
+            return LayerState(
+                sat: 1,
+                bright: 1,
+                corner: 0,
+                scale: 1,
+                y: 0,
+                innerX: 0,
+                alpha: 1,
+                lift: 0,
+                activeDy: 0,
+                pastAnim: 0
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func render(now: Date) -> some View {
+        let isCur = role == 0 && flight == nil
+        let state = computeState(now: now)
+        let desaturate = CGFloat(max(0, min(1, 1 - state.sat)))
+        let veil = max(0, 1 - state.bright)
+        let fitInfo: (fit: CGSize, centerShift: CGFloat, letterboxed: Bool)? = photo.map { p in
+            let fitted = ZoomClamp.fit(pixelWidth: p.asset.pixelWidth, pixelHeight: p.asset.pixelHeight, screen: size, top: insets.top, bottom: insets.bottom)
+            let box = CGSize(width: size.width, height: size.height - insets.top - insets.bottom)
+            let letterboxed = fitted.size.width < box.width - 1 || fitted.size.height < box.height - 1
+            return (fitted.size, fitted.centerShiftY, letterboxed)
+        }
+
+        page
+            .overlay {
+                if let fitInfo, desaturate > 0.001 {
+                    if let grayImage {
+                        Image(uiImage: grayImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: fitInfo.fit.width, height: fitInfo.fit.height)
+                            .clipped()
+                            .opacity(Double(desaturate))
+                            .offset(y: fitInfo.centerShift)
+                            .allowsHitTesting(false)
+                    } else {
+                        DarkroomColors.room
+                            .opacity(Double(desaturate) * 0.35)
+                            .frame(width: fitInfo.fit.width, height: fitInfo.fit.height)
+                            .offset(y: fitInfo.centerShift)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .overlay {
+                if isCur, !isSummary, let fitInfo, state.lift > 0.001 {
+                    Self.liftRimView(
+                        lift: state.lift,
+                        up: state.activeDy < 0,
+                        past: state.pastAnim,
+                        fullBleed: !fitInfo.letterboxed
+                    )
+                    .frame(width: fitInfo.fit.width, height: fitInfo.fit.height)
+                    .offset(y: fitInfo.centerShift)
+                }
+            }
+            .overlay { video }
+            .overlay {
+                if veil > 0.001 {
+                    Color.black.opacity(veil).allowsHitTesting(false)
+                }
+            }
+            // RAW 在色调层外面：下滑去色压暗不把它带灰。详情 / 教学 / 撤回胶囊出现时自己淡出。
+            .overlay(alignment: .bottomLeading) { raw }
+            .cornerRadius(state.corner)
+            .opacity(state.alpha)
+            .visualEffect { [scale = state.scale, innerX = state.innerX, y = state.y] view, _ in
+                view.scaleEffect(scale).offset(x: innerX, y: y)
+            }
+            .allowsHitTesting(flight == nil)
+    }
+
+    static func liftRimView(lift: CGFloat, up: Bool, past: CGFloat, fullBleed: Bool) -> some View {
+        let color = up ? DarkroomColors.amber.opacity(Double(0.2 + 0.35 * past))
+                       : DarkroomColors.paper.opacity(Double(0.06 + 0.02 * past))
+        return RoundedRectangle(cornerRadius: fullBleed ? ReviewTokens.liftCorner * lift : 0, style: .continuous)
+            .strokeBorder(color, lineWidth: 1)
+            .opacity(Double(lift))
+            .allowsHitTesting(false)
+    }
+}
+
+private struct ReviewRecedingHost<Content: View>: View {
+    let entry: EntryAnim
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        TimelineView(.animation(paused: false)) { tl in
+            let q = CGFloat(CubicBezier.decelerate(min(1, tl.date.timeIntervalSince(entry.start) / (ReviewTokens.undoFlight * 0.3))))
+            content()
+                .colorMultiply(Color(white: Double(1 - (1 - 0.35) * q)))
+                .scaleEffect(1 - (1 - 0.94) * q)
+        }
+    }
+}
+
+private struct ReviewAfterimagesHost: View {
+    let flight: ExitFlight
+    let image: UIImage?
+    let size: CGSize
+    let insets: EdgeInsets
+
+    var body: some View {
+        if let image {
+            TimelineView(.animation(paused: false)) { tl in
+                Self.render(flight: flight, image: image, size: size, insets: insets, now: tl.date)
+            }
+        }
+    }
+
+    static func render(flight f: ExitFlight, image img: UIImage, size: CGSize, insets: EdgeInsets, now: Date) -> some View {
+        guard case .photo(let p) = f.page else { return AnyView(EmptyView()) }
+        let box = CGSize(width: size.width, height: size.height - insets.top - insets.bottom)
+        let fit = ReviewMath.fitSize(pixelWidth: p.asset.pixelWidth, pixelHeight: p.asset.pixelHeight, in: box)
+        let glow = AfterimageGlow.shared.glow(for: fit)
+        let centerShift = (insets.top - insets.bottom) / 2
+        // 用不截断的进度：主体在 1 时已淡完，两层余影（晚 0.2 / 0.4）要走到各自的 1 才落地淡出
+        let t = f.rawProgress(now)
+        let corner = ReviewTokens.liftCorner
+        return AnyView(ZStack {
+            ForEach(Array(ReviewTokens.afterimages.enumerated().reversed()), id: \.offset) { _, a in
+                let pt = t - a.0
+                if pt > 0 {
+                    let pose = f.pose(pt)
+                    ZStack {
+                        if let glow {
+                            Image(uiImage: glow)
+                                .resizable()
+                                .frame(width: fit.width + 2 * AfterimageGlow.margin, height: fit.height + 2 * AfterimageGlow.margin)
+                        }
+                        RoundedRectangle(cornerRadius: corner + 0.5, style: .continuous)
+                            .stroke(DarkroomColors.amber.opacity(0.4), lineWidth: 1)
+                            .frame(width: fit.width + 1, height: fit.height + 1)
+                        Image(uiImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: fit.width, height: fit.height)
+                            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    }
+                    .offset(y: centerShift)
+                    .frame(width: size.width, height: size.height)
+                    .scaleEffect(pose.scale)
+                    .opacity(a.1 * Double(pose.alpha))
+                    .offset(x: pose.x, y: pose.y)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true))
+    }
+}
+
+private struct ReviewSwipeGlow: View {
+    @ObservedObject var motion: ReviewStageMotion
+    @ObservedObject var cue: ReviewCueModel
+    let isSummary: Bool
+    let size: CGSize
+
+    private func resolvedGlow() -> (up: Bool, alpha: CGFloat) {
+        let dragging = motion.verticalDragging && motion.dy != 0 && !isSummary
+        if dragging {
+            let up = motion.dy < 0
+            let pre = ReviewMath.cueProgress(motion.dy)
+            let alpha = up ? pre * ReviewTokens.upGlowPre + (1 - ReviewTokens.upGlowPre) * motion.pastAnim
+                           : pre * ReviewTokens.downVignettePre + (1 - ReviewTokens.downVignettePre) * motion.pastAnim
+            return (up, alpha)
+        }
+        if cue.releaseAlpha > 0.001 {
+            return (cue.releaseUp, cue.releaseAlpha)
+        }
+        return (true, 0)
+    }
+
+    var body: some View {
+        let glow = resolvedGlow()
+        if glow.alpha > 0.001 {
+            ZStack {
+                if glow.up {
+                    RadialGradient(
+                        stops: [
+                            .init(color: DarkroomColors.amber.opacity(0.55), location: 0),
+                            .init(color: DarkroomColors.amber.opacity(0.12), location: 0.55),
+                            .init(color: .clear, location: 0.75),
+                        ],
+                        center: .bottom, startRadius: 0, endRadius: size.width * 1.4
+                    )
+                } else {
+                    RadialGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.4),
+                            .init(color: .black.opacity(0.55), location: 1),
+                        ],
+                        center: UnitPoint(x: 0.5, y: 0.62), startRadius: 0, endRadius: max(size.width * 1.2, size.height * 0.7)
+                    )
+                }
+            }
+            .opacity(Double(min(1, max(0, glow.alpha))))
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct ReviewCueOverlay: View {
+    @ObservedObject var motion: ReviewStageMotion
+    @ObservedObject var cue: ReviewCueModel
+    let isSummary: Bool
+    let unfavorite: Bool
+    let insets: EdgeInsets
+
+    var body: some View {
+        let dragging = motion.verticalDragging && motion.dy != 0 && !isSummary
+        let releasing = !dragging && cue.releaseAlpha > 0.001
+        if dragging || releasing {
+            let up = releasing ? cue.releaseUp : (motion.dy < 0)
+            let past = releasing ? true : motion.past
+            let progress = ReviewMath.cueProgress(motion.dy)
+            let pop = releasing ? 1 : cue.popScale
+            VStack(spacing: 0) {
+                if up { Spacer(minLength: 0) }
+                ReviewCueView(up: up, past: past, progress: progress, unfavorite: up && unfavorite, popScale: pop)
+                if !up { Spacer(minLength: 0) }
+            }
+            .padding(.top, up ? 0 : insets.top + (past ? 24 : 16))
+            .padding(.bottom, up ? insets.bottom + (past ? 16 : 4) : 0)
+            .frame(maxWidth: .infinity)
+            .opacity(Double(releasing ? cue.releaseAlpha : 1))
+            .allowsHitTesting(false)
+        }
+    }
 }
 
 /// 会话首尾的「第一张 / 最后一张」。跟着位移走，不把清理页 body 拉进每一帧。

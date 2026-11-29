@@ -655,8 +655,17 @@ final class ReviewDragModel: ObservableObject {
 }
 
 @MainActor
-private final class ReviewDragLink: NSObject {
+final class ReviewDragLink: NSObject {
+    private final class Proxy: NSObject {
+        weak var owner: ReviewDragLink?
+        @objc func step() {
+            let owner = owner
+            MainActor.assumeIsolated { owner?.onFrame() }
+        }
+    }
+
     nonisolated(unsafe) private var link: CADisplayLink?
+    private var proxy: Proxy?
     private let onFrame: @MainActor () -> Void
 
     init(onFrame: @escaping @MainActor () -> Void) {
@@ -668,7 +677,10 @@ private final class ReviewDragLink: NSObject {
 
     func start() {
         guard link == nil else { return }
-        let display = CADisplayLink(target: self, selector: #selector(step))
+        let p = Proxy()
+        p.owner = self
+        proxy = p
+        let display = CADisplayLink(target: p, selector: #selector(Proxy.step))
         display.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         display.add(to: .main, forMode: .common)
         link = display
@@ -677,9 +689,375 @@ private final class ReviewDragLink: NSObject {
     func stop() {
         link?.invalidate()
         link = nil
+        proxy = nil
+    }
+}
+
+/// 清理页竖拖、缩放、门槛高亮与环境光去色状态：只让当前页的渲染叶视图与提示层订阅，
+/// 手指移动和 120Hz 弹回不触发 `ReviewView` 顶栏、进度条、撤回条和静态页内容重算。
+@MainActor
+final class ReviewStageMotion: ObservableObject {
+    @Published private(set) var dy: CGFloat = 0
+    @Published private(set) var verticalDragging = false
+    @Published private(set) var past = false
+    @Published private(set) var pastAnim: CGFloat = 0
+    @Published private(set) var zoom: CGFloat = 1
+    @Published private(set) var zoomOffset: CGSize = .zero
+
+    private(set) var activePhotoId: String?
+    var rawZoom: CGFloat = 1
+    var onZoomedChanged: ((Bool) -> Void)?
+    private var lastZoomedFlag = false
+
+    private struct VerticalSpring {
+        var from: CGFloat
+        var velocity: CGFloat
+        var start: CFTimeInterval
     }
 
-    @objc private func step() { onFrame() }
+    private struct PastTween {
+        var from: CGFloat
+        var to: CGFloat
+        var duration: Double
+        var accelerate: Bool
+        var start: CFTimeInterval
+    }
+
+    private struct ZoomSpring {
+        var fromZoom: CGFloat
+        var toZoom: CGFloat
+        var fromOffset: CGSize
+        var toOffset: CGSize
+        var bouncy: Bool
+        var start: CFTimeInterval
+    }
+
+    private var verticalSpring: VerticalSpring?
+    private var pastTween: PastTween?
+    private var zoomSpring: ZoomSpring?
+    private var link: ReviewDragLink?
+
+    func beginVertical(photoId: String?) {
+        verticalSpring = nil
+        activePhotoId = photoId
+        if !verticalDragging { verticalDragging = true }
+        syncLink()
+    }
+
+    func updateVertical(dy nextDy: CGFloat, isSummary: Bool, reduce: Bool, cue: ReviewCueModel) {
+        verticalSpring = nil
+        if !verticalDragging { verticalDragging = true }
+        if dy != nextDy { dy = nextDy }
+        let nowPast = ReviewStageMotionRules.isVerticalPast(
+            dy: nextDy,
+            threshold: ReviewTokens.verticalThreshold,
+            isSummary: isSummary
+        )
+        if !isSummary && nowPast != past {
+            setPast(nowPast, reduce: reduce, cue: cue)
+        }
+        syncLink()
+    }
+
+    func settleVertical(velocity: CGFloat, reduce: Bool, cue: ReviewCueModel) {
+        if verticalDragging { verticalDragging = false }
+        if past {
+            setPast(false, reduce: reduce, cue: cue)
+        }
+        if reduce || abs(dy) < 0.25 {
+            verticalSpring = nil
+            if dy != 0 { dy = 0 }
+            if !verticalDragging && pastAnim == 0 { activePhotoId = nil }
+            syncLink()
+            return
+        }
+        verticalSpring = VerticalSpring(from: dy, velocity: velocity, start: CACurrentMediaTime())
+        syncLink()
+    }
+
+    func resetVerticalImmediate() {
+        verticalSpring = nil
+        pastTween = nil
+        activePhotoId = nil
+        if dy != 0 { dy = 0 }
+        if verticalDragging { verticalDragging = false }
+        if past { past = false }
+        if pastAnim != 0 { pastAnim = 0 }
+        syncLink()
+    }
+
+    func setPinch(zoom nextZoom: CGFloat, rawZoom nextRaw: CGFloat, offset nextOffset: CGSize) {
+        zoomSpring = nil
+        rawZoom = nextRaw
+        if zoom != nextZoom { zoom = nextZoom }
+        if zoomOffset != nextOffset { zoomOffset = nextOffset }
+        syncZoomedFlag()
+        syncLink()
+    }
+
+    func setPan(offset nextOffset: CGSize) {
+        zoomSpring = nil
+        if zoomOffset != nextOffset { zoomOffset = nextOffset }
+        syncLink()
+    }
+
+    func animateZoom(to targetZoom: CGFloat, offset targetOffset: CGSize, bouncy: Bool, reduce: Bool) {
+        rawZoom = targetZoom
+        if reduce || (abs(zoom - targetZoom) < 0.0005 && abs(zoomOffset.width - targetOffset.width) < 0.25 && abs(zoomOffset.height - targetOffset.height) < 0.25) {
+            zoomSpring = nil
+            if zoom != targetZoom { zoom = targetZoom }
+            if zoomOffset != targetOffset { zoomOffset = targetOffset }
+            syncZoomedFlag()
+            syncLink()
+            return
+        }
+        zoomSpring = ZoomSpring(
+            fromZoom: zoom,
+            toZoom: targetZoom,
+            fromOffset: zoomOffset,
+            toOffset: targetOffset,
+            bouncy: bouncy,
+            start: CACurrentMediaTime()
+        )
+        syncZoomedFlag()
+        syncLink()
+    }
+
+    func resetZoomImmediate() {
+        zoomSpring = nil
+        rawZoom = 1
+        if zoom != 1 { zoom = 1 }
+        if zoomOffset != .zero { zoomOffset = .zero }
+        syncZoomedFlag()
+        syncLink()
+    }
+
+    func stop() {
+        verticalSpring = nil
+        pastTween = nil
+        zoomSpring = nil
+        link?.stop()
+        link = nil
+    }
+
+    private func setPast(_ nextPast: Bool, reduce: Bool, cue: ReviewCueModel) {
+        past = nextPast
+        if nextPast {
+            ReviewHaptics.cross()
+            cue.triggerPop(reduce: reduce)
+            if reduce {
+                pastTween = nil
+                pastAnim = 1
+            } else {
+                pastTween = PastTween(from: pastAnim, to: 1, duration: DarkroomMotion.short, accelerate: false, start: CACurrentMediaTime())
+            }
+        } else {
+            ReviewHaptics.back()
+            if reduce {
+                pastTween = nil
+                pastAnim = 0
+            } else {
+                pastTween = PastTween(from: pastAnim, to: 0, duration: DarkroomMotion.micro, accelerate: true, start: CACurrentMediaTime())
+            }
+        }
+    }
+
+    private func syncZoomedFlag() {
+        let z = ReviewStageMotionRules.isZoomed(zoom)
+        if z != lastZoomedFlag {
+            lastZoomedFlag = z
+            onZoomedChanged?(z)
+        }
+    }
+
+    private func syncLink() {
+        if verticalSpring != nil || pastTween != nil || zoomSpring != nil {
+            if link == nil {
+                link = ReviewDragLink { [weak self] in self?.tick() }
+            }
+            link?.start()
+        } else {
+            link?.stop()
+        }
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        if let s = verticalSpring {
+            let step = ScopePagerMath.springStep(
+                from: s.from,
+                to: 0,
+                initialVelocity: s.velocity,
+                elapsed: now - s.start,
+                dampingRatio: SpringToken.settle.damping,
+                stiffness: SpringToken.settle.stiffness
+            )
+            if step.settled {
+                verticalSpring = nil
+                if dy != 0 { dy = 0 }
+                if !verticalDragging && pastTween == nil { activePhotoId = nil }
+            } else if dy != step.x {
+                dy = step.x
+            }
+        }
+        if let pt = pastTween {
+            let p = min(1, max(0, (now - pt.start) / max(0.001, pt.duration)))
+            let eased = CGFloat(pt.accelerate ? CubicBezier.accelerate(p) : CubicBezier.decelerate(p))
+            let val = pt.from + (pt.to - pt.from) * eased
+            if p >= 1 {
+                pastTween = nil
+                if pastAnim != pt.to { pastAnim = pt.to }
+                if verticalSpring == nil && !verticalDragging && pt.to == 0 { activePhotoId = nil }
+            } else if pastAnim != val {
+                pastAnim = val
+            }
+        }
+        if let zs = zoomSpring {
+            let elapsed = now - zs.start
+            let token = zs.bouncy ? SpringToken.bouncy : SpringToken.settle
+            let zStep = ReviewStageMotionRules.unitlessSpringStep(
+                from: zs.fromZoom,
+                to: zs.toZoom,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            let xStep = ScopePagerMath.springStep(
+                from: zs.fromOffset.width,
+                to: zs.toOffset.width,
+                initialVelocity: 0,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            let yStep = ScopePagerMath.springStep(
+                from: zs.fromOffset.height,
+                to: zs.toOffset.height,
+                initialVelocity: 0,
+                elapsed: elapsed,
+                dampingRatio: token.damping,
+                stiffness: token.stiffness
+            )
+            if zStep.settled && xStep.settled && yStep.settled {
+                zoomSpring = nil
+                if zoom != zs.toZoom { zoom = zs.toZoom }
+                if zoomOffset != zs.toOffset { zoomOffset = zs.toOffset }
+            } else {
+                let nextOff = CGSize(width: xStep.x, height: yStep.x)
+                if zoom != zStep.value { zoom = zStep.value }
+                if zoomOffset != nextOff { zoomOffset = nextOff }
+            }
+            syncZoomedFlag()
+        }
+        syncLink()
+    }
+}
+
+/// 方向提示圆的过阈值弹出过冲（1.14 → 1）与松手淡出（266ms）：只刷新提示层自身，不惊动主页面。
+@MainActor
+final class ReviewCueModel: ObservableObject {
+    @Published private(set) var popScale: CGFloat = 1
+    @Published private(set) var releaseUp = true
+    @Published private(set) var releaseAlpha: CGFloat = 0
+
+    private var popStart: CFTimeInterval?
+    private var releaseFadeStart: CFTimeInterval?
+    private var link: ReviewDragLink?
+
+    func triggerPop(reduce: Bool) {
+        if reduce {
+            popStart = nil
+            if popScale != 1 { popScale = 1 }
+            syncLink()
+            return
+        }
+        popStart = CACurrentMediaTime()
+        if popScale != 1 { popScale = 1 }
+        syncLink()
+    }
+
+    func startReleaseFade(up: Bool, reduce: Bool) {
+        releaseUp = up
+        if reduce {
+            releaseFadeStart = nil
+            if releaseAlpha != 0 { releaseAlpha = 0 }
+            syncLink()
+            return
+        }
+        releaseAlpha = 1
+        releaseFadeStart = CACurrentMediaTime()
+        syncLink()
+    }
+
+    func resetPop() {
+        popStart = nil
+        if popScale != 1 { popScale = 1 }
+        syncLink()
+    }
+
+    func stop() {
+        popStart = nil
+        releaseFadeStart = nil
+        popScale = 1
+        releaseAlpha = 0
+        link?.stop()
+        link = nil
+    }
+
+    private func syncLink() {
+        if popStart != nil || releaseFadeStart != nil {
+            if link == nil {
+                link = ReviewDragLink { [weak self] in self?.tick() }
+            }
+            link?.start()
+        } else {
+            link?.stop()
+        }
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        if let start = popStart {
+            let step = ReviewStageMotionRules.cuePopStep(
+                elapsed: now - start,
+                riseDuration: DarkroomMotion.short,
+                overshoot: ReviewTokens.popOvershoot,
+                settleDamping: SpringToken.settle.damping,
+                settleStiffness: SpringToken.settle.stiffness
+            )
+            if step.settled {
+                popStart = nil
+                if popScale != 1 { popScale = 1 }
+            } else if popScale != step.scale {
+                popScale = step.scale
+            }
+        }
+        if let fadeStart = releaseFadeStart {
+            let step = ReviewStageMotionRules.releaseFadeAlpha(
+                elapsed: now - fadeStart,
+                duration: ReviewTokens.releaseCueFade
+            )
+            if step.finished {
+                releaseFadeStart = nil
+                if releaseAlpha != 0 { releaseAlpha = 0 }
+            } else if releaseAlpha != step.alpha {
+                releaseAlpha = step.alpha
+            }
+        }
+        syncLink()
+    }
+}
+
+/// 竖拖时顶部进度条显隐只由叶包装视图订阅，避免触发 `chrome()` 重算。
+@MainActor
+final class ReviewChromeAlphaModel: ObservableObject {
+    @Published private(set) var alpha: Double = 1
+    @Published private(set) var duration: Double = DarkroomMotion.short
+
+    func set(_ value: Double, duration: Double, reduce: Bool) {
+        self.duration = reduce ? 0 : duration
+        if alpha != value { alpha = value }
+    }
 }
 
 /// 复用同一组反馈生成器并在开始上下拖动时 prepare：每次过阈值临时 new 一个生成器要在主线程现起 Taptic 引擎，正好卡在拖动那一帧。
