@@ -151,7 +151,6 @@
     <string name="cancel">取消</string>
     <string name="trash_selected_prefix">已选择</string>
     <string name="trash_selected_suffix">项</string>
-    <string name="sel_sum_hint">点照片选中，再点取消</string>
     <string name="sel_sum_back">" · 回到相册"</string>
     <string name="dialog_delete_body">会释放 %1$s。删除后无法撤回，系统还会再请求一次授权。</string>
     <string name="delete">删除</string>

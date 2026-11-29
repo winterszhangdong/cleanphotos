@@ -465,7 +465,6 @@ struct PhotosView: View {
               scope == .all,
               viewMode == .dateGrouped,
               !unseenOnly,
-              !selecting,
               !library.isLoading,
               !library.isPartial,
               let candidate = inviteCandidate else {
@@ -546,7 +545,7 @@ struct PhotosView: View {
 
     private func leavePhotosPage() {
         let metrics = gridMetrics()
-        let bannerH = (!inviteDismissed && inviteCandidate != nil && !unseenOnly && !selecting && !library.isLoading && !library.isPartial) ? RandomDayInviteBanner.sliceHeight : 0
+        let bannerH = (!inviteDismissed && inviteCandidate != nil && !unseenOnly && !library.isLoading && !library.isPartial) ? RandomDayInviteBanner.sliceHeight : 0
         let allOffset = allRestoreOffset(metrics: gridMetrics(topBannerHeight: bannerH))
         let todayOffset = todayRestoreOffset(metrics: metrics)
         pager.prepareLeave(metrics: metrics, allOffset: allOffset, todayOffset: todayOffset)

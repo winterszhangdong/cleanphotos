@@ -212,3 +212,59 @@ enum EdgeSwipeBackRules {
         return maxShadowOpacity * Double(1 - p)
     }
 }
+
+/// 网格多选免长按拖选与垃圾桶全选的纯规则。
+enum GridDragSelectRules {
+    static let horizontalRatio: CGFloat = 1.5
+    static let activationSlop: CGFloat = 10
+    static let edgeZone: CGFloat = 64
+    static let maxAutoScrollStep: CGFloat = 14
+
+    enum DirectionDecision: Equatable {
+        case undecided
+        case horizontalSelect
+        case verticalScroll
+    }
+
+    static func decideDirection(dx: CGFloat, dy: CGFloat, slop: CGFloat = activationSlop) -> DirectionDecision {
+        if hypot(dx, dy) < slop { return .undecided }
+        let absX = abs(dx)
+        let absY = abs(dy)
+        return absX >= absY * horizontalRatio ? .horizontalSelect : .verticalScroll
+    }
+
+    static func applyRange(
+        base: Set<String>,
+        order: [String],
+        anchorIndex: Int,
+        currentIndex: Int,
+        selecting: Bool
+    ) -> Set<String> {
+        guard order.indices.contains(anchorIndex), order.indices.contains(currentIndex) else {
+            return base
+        }
+        let lo = min(anchorIndex, currentIndex)
+        let hi = max(anchorIndex, currentIndex)
+        var next = base
+        if selecting {
+            next.reserveCapacity(base.count + (hi - lo + 1))
+            for idx in lo...hi {
+                next.insert(order[idx])
+            }
+        } else {
+            for idx in lo...hi {
+                next.remove(order[idx])
+            }
+        }
+        return next
+    }
+
+    static func isAllSelected(selected: Set<String>, allIds: [String]) -> Bool {
+        !allIds.isEmpty && allIds.allSatisfy { selected.contains($0) }
+    }
+
+    static func toggleSelectAll(selected: Set<String>, allIds: [String]) -> Set<String> {
+        guard !allIds.isEmpty else { return [] }
+        return isAllSelected(selected: selected, allIds: allIds) ? [] : Set(allIds)
+    }
+}

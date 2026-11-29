@@ -192,6 +192,7 @@ final class RandomDayInviteCell: UICollectionViewCell, UIGestureRecognizerDelega
         currentMetaKey = ""
         onOpen = nil
         onDismiss = nil
+        setInteractive(true)
         for iv in slotImageViews {
             iv.image = nil
             iv.backgroundColor = DarkroomUIColors.tileFill
@@ -336,6 +337,13 @@ final class RandomDayInviteCell: UICollectionViewCell, UIGestureRecognizerDelega
             tokens[i]?.cancel()
             tokens[i] = nil
         }
+    }
+
+    /// 多选时卡片留在原位，只关掉点击。收起这 178pt 会把下面的照片墙整段顶上去。
+    func setInteractive(_ interactive: Bool) {
+        tapRecognizer.isEnabled = interactive
+        dismissButton.isEnabled = interactive
+        tapAccessibilityView.accessibilityElementsHidden = !interactive
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {

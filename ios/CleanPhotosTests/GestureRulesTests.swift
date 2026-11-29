@@ -192,4 +192,76 @@ final class GestureRulesTests: XCTestCase {
         XCTAssertEqual(EdgeSwipeBackRules.shadowOpacity(progress: 0.5), EdgeSwipeBackRules.maxShadowOpacity * 0.5, accuracy: 0.0001)
         XCTAssertEqual(EdgeSwipeBackRules.shadowOpacity(progress: 1), 0, accuracy: 0.0001)
     }
+
+    // MARK: - GridDragSelectRules
+
+    func testGridDragDirectionLocksHorizontalOnlyAboveRatioAndSlop() {
+        XCTAssertEqual(
+            GridDragSelectRules.decideDirection(dx: 6, dy: 4, slop: 10),
+            .undecided
+        )
+        XCTAssertEqual(
+            GridDragSelectRules.decideDirection(dx: 15, dy: 10, slop: 10),
+            .horizontalSelect
+        )
+        XCTAssertEqual(
+            GridDragSelectRules.decideDirection(dx: -18, dy: -12, slop: 10),
+            .horizontalSelect
+        )
+        XCTAssertEqual(
+            GridDragSelectRules.decideDirection(dx: 14, dy: 10, slop: 10),
+            .verticalScroll
+        )
+        XCTAssertEqual(
+            GridDragSelectRules.decideDirection(dx: 0, dy: 24, slop: 10),
+            .verticalScroll
+        )
+    }
+
+    func testGridDragApplyRangeSupportsAddRemoveReverseAndBounds() {
+        let order = ["a", "b", "c", "d", "e"]
+        let addRange = GridDragSelectRules.applyRange(
+            base: ["a"],
+            order: order,
+            anchorIndex: 1,
+            currentIndex: 3,
+            selecting: true
+        )
+        XCTAssertEqual(addRange, ["a", "b", "c", "d"])
+
+        let reverseRemove = GridDragSelectRules.applyRange(
+            base: ["a", "b", "c", "d"],
+            order: order,
+            anchorIndex: 3,
+            currentIndex: 1,
+            selecting: false
+        )
+        XCTAssertEqual(reverseRemove, ["a"])
+
+        let outOfBounds = GridDragSelectRules.applyRange(
+            base: ["a", "b"],
+            order: order,
+            anchorIndex: -1,
+            currentIndex: 2,
+            selecting: true
+        )
+        XCTAssertEqual(outOfBounds, ["a", "b"])
+    }
+
+    func testGridDragSelectAllToggle() {
+        let allIds = ["1", "2", "3"]
+        XCTAssertFalse(GridDragSelectRules.isAllSelected(selected: [], allIds: allIds))
+        XCTAssertFalse(GridDragSelectRules.isAllSelected(selected: ["1", "2"], allIds: allIds))
+        XCTAssertFalse(GridDragSelectRules.isAllSelected(selected: [], allIds: []))
+        XCTAssertTrue(GridDragSelectRules.isAllSelected(selected: ["1", "2", "3"], allIds: allIds))
+
+        XCTAssertEqual(
+            GridDragSelectRules.toggleSelectAll(selected: ["1"], allIds: allIds),
+            ["1", "2", "3"]
+        )
+        XCTAssertEqual(
+            GridDragSelectRules.toggleSelectAll(selected: ["1", "2", "3"], allIds: allIds),
+            []
+        )
+    }
 }

@@ -10,13 +10,12 @@ struct TrashGridCollectionView: UIViewRepresentable {
     let selected: Set<String>
     let totalBytes: Int64
     let oldestDays: Int?
-    let selectedBytes: Int64
     let locale: Locale
     let pipeline: ThumbnailPipeline
     let deleting: Bool
     let bytesProvider: (String) -> Int64
     let onTapItem: (PhotoItem) -> Void
-    let onLongPressItem: (PhotoItem) -> Void
+    let onSelectionChanged: (_ nextSelected: Set<String>, _ enterSelecting: Bool) -> Void
     let onEmptyTap: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -41,8 +40,8 @@ struct TrashGridCollectionView: UIViewRepresentable {
         cv.register(PhotoGridCell.self, forCellWithReuseIdentifier: PhotoGridCell.reuseIdentifier)
         cv.delegate = coordinator
         cv.prefetchDataSource = coordinator
-        coordinator.installLongPress(on: cv)
         coordinator.collectionView = cv
+        coordinator.installGestures(on: cv)
         coordinator.configureDataSource(cv)
         coordinator.applySnapshot(from: self)
         return cv
@@ -67,8 +66,16 @@ struct TrashGridCollectionView: UIViewRepresentable {
 
         enum RowItem: Hashable {
             case freeCard
-            case selectionSummary
+            case selectionSpacer
             case photo(String)
+        }
+
+        private final class AutoScrollProxy: NSObject {
+            weak var owner: Coordinator?
+            @objc func tick() {
+                let owner = owner
+                MainActor.assumeIsolated { owner?.tickAutoScroll() }
+            }
         }
 
         var parent: TrashGridCollectionView
@@ -82,10 +89,26 @@ struct TrashGridCollectionView: UIViewRepresentable {
         private var currentSelected: Set<String> = []
         private var currentTotalBytes: Int64 = -1
         private var currentOldestDays: Int?
-        private var currentSelectedBytes: Int64 = -1
         private var currentLocaleId = ""
         private var didInitialOffset = false
+        private var lastFreeCardHeight: CGFloat = 140
+        private var pendingOffsetDelta: CGFloat?
+        private var suppressTapUntil: CFTimeInterval = 0
         private var rawResolveTask: Task<Void, Never>?
+
+        private var longPressRecognizer: UILongPressGestureRecognizer?
+        private var dragSelectPanRecognizer: GridDragSelectPanRecognizer?
+        private weak var activeDragRecognizer: UIGestureRecognizer?
+        private var dragActive = false
+        private var dragAnchorIndex: Int?
+        private var dragLastId: String?
+        private var dragBaseSelection: Set<String> = []
+        private var dragSelectAdd = true
+        private var lastEmittedSelection: Set<String>?
+        private var longPressStartInWindow: CGPoint = .zero
+        private var longPressMovedPastSlop = false
+        nonisolated(unsafe) private var autoScrollLink: CADisplayLink?
+        private var autoScrollProxy: AutoScrollProxy?
 
         init(parent: TrashGridCollectionView) {
             self.parent = parent
@@ -93,30 +116,246 @@ struct TrashGridCollectionView: UIViewRepresentable {
         }
 
         func teardown() {
+            stopAutoScroll()
+            autoScrollLink?.invalidate()
             rawResolveTask?.cancel()
             rawResolveTask = nil
             prefetch.reset()
         }
 
-        func installLongPress(on cv: UICollectionView) {
-            let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-            gesture.minimumPressDuration = DarkroomMotion.gridLongPress
-            gesture.delegate = self
-            cv.addGestureRecognizer(gesture)
+        func installGestures(on cv: UICollectionView) {
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            longPress.minimumPressDuration = DarkroomMotion.gridLongPress
+            longPress.allowableMovement = GridDragSelectRules.activationSlop
+            longPress.cancelsTouchesInView = true
+            longPress.delegate = self
+            cv.addGestureRecognizer(longPress)
+            longPressRecognizer = longPress
+
+            let swipe = GridDragSelectPanRecognizer(target: self, action: #selector(handleSwipeSelect(_:)))
+            swipe.targetScrollView = cv
+            swipe.isSwipeSelectEnabled = { [weak self] in
+                guard let self else { return false }
+                return self.parent.selecting
+                    && !self.parent.deleting
+                    && (!self.dragActive || self.activeDragRecognizer === self.dragSelectPanRecognizer)
+            }
+            swipe.canBeginAt = { [weak self] point in
+                self?.photoHit(at: point, strictVertical: true) != nil
+            }
+            cv.addGestureRecognizer(swipe)
+            dragSelectPanRecognizer = swipe
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard !parent.deleting, let cv = collectionView, !cv.isDecelerating,
-                  let indexPath = cv.indexPathForItem(at: gestureRecognizer.location(in: cv)) else { return false }
-            return photo(at: indexPath) != nil
+            guard gestureRecognizer === longPressRecognizer,
+                  !parent.deleting,
+                  !dragActive,
+                  let cv = collectionView,
+                  !cv.isDecelerating else { return false }
+            return photoHit(at: gestureRecognizer.location(in: cv), strictVertical: true) != nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
         }
 
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard gesture.state == .began, let cv = collectionView,
-                  let indexPath = cv.indexPathForItem(at: gesture.location(in: cv)),
-                  let item = photo(at: indexPath) else { return }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            parent.onLongPressItem(item)
+            switch gesture.state {
+            case .began:
+                guard !parent.deleting, !dragActive, let cv = collectionView, !cv.isDecelerating,
+                      let hit = photoHit(at: gesture.location(in: cv), strictVertical: true) else {
+                    gesture.isEnabled = false
+                    gesture.isEnabled = true
+                    return
+                }
+                longPressStartInWindow = gesture.location(in: nil)
+                longPressMovedPastSlop = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                beginDragSelect(recognizer: gesture, anchor: hit.item, anchorIdx: hit.index, add: true, initialPoint: nil)
+            case .changed:
+                guard dragActive, activeDragRecognizer === gesture, let cv = collectionView else { return }
+                if !longPressMovedPastSlop {
+                    let cur = gesture.location(in: nil)
+                    if hypot(cur.x - longPressStartInWindow.x, cur.y - longPressStartInWindow.y) > GridDragSelectRules.activationSlop {
+                        longPressMovedPastSlop = true
+                    } else {
+                        return
+                    }
+                }
+                updateDragSelection(at: gesture.location(in: cv))
+            case .ended, .cancelled, .failed:
+                if activeDragRecognizer === gesture {
+                    finishDragSelect()
+                }
+            default:
+                break
+            }
+        }
+
+        @objc private func handleSwipeSelect(_ gesture: GridDragSelectPanRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard !parent.deleting, parent.selecting, !dragActive,
+                      let cv = collectionView, !cv.isDecelerating,
+                      let hit = photoHit(at: gesture.startPointInView, strictVertical: true) else {
+                    gesture.isEnabled = false
+                    gesture.isEnabled = true
+                    return
+                }
+                longPressMovedPastSlop = true
+                let add = !parent.selected.contains(hit.item.id)
+                UISelectionFeedbackGenerator().selectionChanged()
+                beginDragSelect(
+                    recognizer: gesture,
+                    anchor: hit.item,
+                    anchorIdx: hit.index,
+                    add: add,
+                    initialPoint: gesture.location(in: cv)
+                )
+            case .changed:
+                guard dragActive, activeDragRecognizer === gesture, let cv = collectionView else { return }
+                updateDragSelection(at: gesture.location(in: cv))
+            case .ended, .cancelled, .failed:
+                if activeDragRecognizer === gesture {
+                    finishDragSelect()
+                }
+            default:
+                break
+            }
+        }
+
+        private func beginDragSelect(
+            recognizer: UIGestureRecognizer,
+            anchor: PhotoItem,
+            anchorIdx: Int,
+            add: Bool,
+            initialPoint: CGPoint?
+        ) {
+            guard let cv = collectionView else { return }
+            if recognizer === longPressRecognizer {
+                dragSelectPanRecognizer?.isEnabled = false
+                dragSelectPanRecognizer?.isEnabled = true
+            } else {
+                longPressRecognizer?.isEnabled = false
+                longPressRecognizer?.isEnabled = true
+            }
+            dragActive = true
+            activeDragRecognizer = recognizer
+            dragAnchorIndex = anchorIdx
+            dragLastId = anchor.id
+            dragBaseSelection = parent.selecting ? parent.selected : []
+            dragSelectAdd = add
+            suppressTapUntil = .greatestFiniteMagnitude
+            cv.panGestureRecognizer.isEnabled = false
+            cv.panGestureRecognizer.isEnabled = true
+            cv.isScrollEnabled = false
+            let initialSel = add ? dragBaseSelection.union([anchor.id]) : dragBaseSelection.subtracting([anchor.id])
+            lastEmittedSelection = initialSel
+            parent.onSelectionChanged(initialSel, true)
+            startAutoScroll()
+            if let initialPoint {
+                updateDragSelection(at: initialPoint)
+            }
+        }
+
+        private func updateDragSelection(at contentPoint: CGPoint) {
+            guard dragActive, longPressMovedPastSlop,
+                  let anchorIdx = dragAnchorIndex,
+                  let hit = photoHit(at: contentPoint, strictVertical: false),
+                  hit.item.id != dragLastId else { return }
+            dragLastId = hit.item.id
+            let next = GridDragSelectRules.applyRange(
+                base: dragBaseSelection,
+                order: currentOrder,
+                anchorIndex: anchorIdx,
+                currentIndex: hit.index,
+                selecting: dragSelectAdd
+            )
+            let current = lastEmittedSelection ?? parent.selected
+            if next != current {
+                lastEmittedSelection = next
+                UISelectionFeedbackGenerator().selectionChanged()
+                parent.onSelectionChanged(next, true)
+            }
+        }
+
+        private func finishDragSelect() {
+            guard dragActive else { return }
+            dragActive = false
+            activeDragRecognizer = nil
+            dragAnchorIndex = nil
+            dragLastId = nil
+            dragBaseSelection.removeAll(keepingCapacity: false)
+            lastEmittedSelection = nil
+            longPressMovedPastSlop = false
+            stopAutoScroll()
+            collectionView?.isScrollEnabled = true
+            suppressTapUntil = CACurrentMediaTime() + 0.3
+        }
+
+        private func startAutoScroll() {
+            stopAutoScroll()
+            let proxy = AutoScrollProxy()
+            proxy.owner = self
+            autoScrollProxy = proxy
+            let link = CADisplayLink(target: proxy, selector: #selector(AutoScrollProxy.tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            autoScrollLink = link
+        }
+
+        private func stopAutoScroll() {
+            autoScrollLink?.invalidate()
+            autoScrollLink = nil
+            autoScrollProxy = nil
+        }
+
+        private func tickAutoScroll() {
+            guard dragActive, longPressMovedPastSlop,
+                  let cv = collectionView,
+                  let recognizer = activeDragRecognizer else { return }
+            let ptInContent = recognizer.location(in: cv)
+            let viewY = ptInContent.y - cv.contentOffset.y
+            let edge = GridDragSelectRules.edgeZone
+            let maxStep = GridDragSelectRules.maxAutoScrollStep
+            let top = DarkroomDimens.headerHeight + DarkroomDimens.selSumHeight
+            let bottom = cv.bounds.height - cv.safeAreaInsets.bottom - DarkroomDimens.navHeight
+            var step: CGFloat = 0
+            if viewY < top + edge {
+                let t = min(1, max(0, (top + edge - viewY) / edge))
+                step = -maxStep * t
+            } else if viewY > bottom - edge {
+                let t = min(1, max(0, (viewY - (bottom - edge)) / edge))
+                step = maxStep * t
+            }
+            guard step != 0 else { return }
+            let minY = -cv.contentInset.top
+            let maxY = max(minY, cv.contentSize.height + cv.contentInset.bottom - cv.bounds.height)
+            let nextY = min(maxY, max(minY, cv.contentOffset.y + step))
+            guard abs(nextY - cv.contentOffset.y) > 0.01 else { return }
+            cv.contentOffset.y = nextY
+            updateDragSelection(at: recognizer.location(in: cv))
+        }
+
+        private func photoHit(at contentPoint: CGPoint, strictVertical: Bool) -> (index: Int, item: PhotoItem)? {
+            guard let cv = collectionView else { return nil }
+            if let ip = cv.indexPathForItem(at: contentPoint),
+               ip.section == Section.grid.rawValue,
+               let item = photo(at: ip) {
+                return (ip.item, item)
+            }
+            guard !strictVertical else { return nil }
+            let probe = DarkroomDimens.gridGap + 1
+            for delta in [CGPoint(x: -probe, y: 0), CGPoint(x: probe, y: 0), CGPoint(x: 0, y: -probe), CGPoint(x: 0, y: probe)] {
+                let pt = CGPoint(x: contentPoint.x + delta.x, y: contentPoint.y + delta.y)
+                if let ip = cv.indexPathForItem(at: pt),
+                   ip.section == Section.grid.rawValue,
+                   let item = photo(at: ip) {
+                    return (ip.item, item)
+                }
+            }
+            return nil
         }
 
         private func photo(at indexPath: IndexPath) -> PhotoItem? {
@@ -129,9 +368,10 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 guard let section = Section(rawValue: sectionIndex) else { return nil }
                 switch section {
                 case .top:
+                    let selecting = self?.parent.selecting == true
                     let size = NSCollectionLayoutSize(
                         widthDimension: .fractionalWidth(1.0),
-                        heightDimension: .estimated(self?.parent.selecting == true ? 40 : 140)
+                        heightDimension: selecting ? .absolute(DarkroomDimens.selSumHeight) : .estimated(140)
                     )
                     let item = NSCollectionLayoutItem(layoutSize: size)
                     let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [item])
@@ -167,7 +407,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
             dataSource = UICollectionViewDiffableDataSource<Section, RowItem>(collectionView: cv) { [weak self] cv, indexPath, row in
                 guard let self else { return UICollectionViewCell() }
                 switch row {
-                case .freeCard, .selectionSummary:
+                case .freeCard, .selectionSpacer:
                     let cell = cv.dequeueReusableCell(withReuseIdentifier: Self.headerReuseId, for: indexPath)
                     self.configureHeaderCell(cell)
                     return cell
@@ -193,9 +433,12 @@ struct TrashGridCollectionView: UIViewRepresentable {
                 || newParent.deleting != parent.deleting
                 || newParent.totalBytes != currentTotalBytes
                 || newParent.oldestDays != currentOldestDays
-                || newParent.selectedBytes != currentSelectedBytes
                 || newParent.locale.identifier != currentLocaleId
             let oldSelected = currentSelected
+
+            if !currentSelecting, let attr = cv.layoutAttributesForItem(at: IndexPath(item: 0, section: Section.top.rawValue)) {
+                lastFreeCardHeight = attr.frame.height
+            }
 
             parent = newParent
 
@@ -205,6 +448,12 @@ struct TrashGridCollectionView: UIViewRepresentable {
             }
 
             if orderChanged || selectingChanged {
+                if selectingChanged && cv.contentOffset.y > -cv.contentInset.top + 0.5 {
+                    let delta = lastFreeCardHeight - DarkroomDimens.selSumHeight
+                    pendingOffsetDelta = newParent.selecting ? -delta : delta
+                } else {
+                    pendingOffsetDelta = nil
+                }
                 applySnapshot(from: newParent)
                 return
             }
@@ -226,7 +475,6 @@ struct TrashGridCollectionView: UIViewRepresentable {
             if headerChanged {
                 currentTotalBytes = newParent.totalBytes
                 currentOldestDays = newParent.oldestDays
-                currentSelectedBytes = newParent.selectedBytes
                 currentLocaleId = newParent.locale.identifier
                 if let headerCell = cv.cellForItem(at: IndexPath(item: 0, section: Section.top.rawValue)) {
                     configureHeaderCell(headerCell)
@@ -244,12 +492,11 @@ struct TrashGridCollectionView: UIViewRepresentable {
             currentSelected = source.selected
             currentTotalBytes = source.totalBytes
             currentOldestDays = source.oldestDays
-            currentSelectedBytes = source.selectedBytes
             currentLocaleId = source.locale.identifier
 
             var snapshot = NSDiffableDataSourceSnapshot<Section, RowItem>()
             snapshot.appendSections([.top, .grid])
-            snapshot.appendItems([source.selecting ? .selectionSummary : .freeCard], toSection: .top)
+            snapshot.appendItems([source.selecting ? .selectionSpacer : .freeCard], toSection: .top)
             snapshot.appendItems(currentOrder.map { .photo($0) }, toSection: .grid)
             dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
                 guard let self, let cv = self.collectionView else { return }
@@ -261,6 +508,17 @@ struct TrashGridCollectionView: UIViewRepresentable {
                     self.configureHeaderCell(headerCell)
                 }
                 cv.collectionViewLayout.invalidateLayout()
+                if let delta = self.pendingOffsetDelta {
+                    self.pendingOffsetDelta = nil
+                    cv.layoutIfNeeded()
+                    let minY = -cv.contentInset.top
+                    let maxY = max(minY, cv.contentSize.height + cv.contentInset.bottom - cv.bounds.height)
+                    let targetY = min(maxY, max(minY, cv.contentOffset.y + delta))
+                    cv.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+                }
+                if !self.currentSelecting, let attr = cv.layoutAttributesForItem(at: IndexPath(item: 0, section: Section.top.rawValue)) {
+                    self.lastFreeCardHeight = attr.frame.height
+                }
                 self.reconfigureVisibleTiles(in: cv)
                 self.prefetch.warmInitial(
                     self.parent.items.map(\.asset),
@@ -275,18 +533,18 @@ struct TrashGridCollectionView: UIViewRepresentable {
         private func configureHeaderCell(_ cell: UICollectionViewCell) {
             let p = parent
             cell.backgroundConfiguration = .clear()
+            if p.selecting {
+                cell.contentConfiguration = nil
+                return
+            }
             cell.contentConfiguration = UIHostingConfiguration {
-                if p.selecting {
-                    TrashSelectionSummaryView(selectedBytes: p.selectedBytes, locale: p.locale)
-                } else {
-                    TrashFreeCardView(
-                        bytes: p.totalBytes,
-                        enabled: !p.deleting,
-                        oldestDays: p.oldestDays,
-                        locale: p.locale,
-                        onEmpty: p.onEmptyTap
-                    )
-                }
+                TrashFreeCardView(
+                    bytes: p.totalBytes,
+                    enabled: !p.deleting,
+                    oldestDays: p.oldestDays,
+                    locale: p.locale,
+                    onEmpty: p.onEmptyTap
+                )
             }
             .margins(.all, 0)
         }
@@ -345,6 +603,7 @@ struct TrashGridCollectionView: UIViewRepresentable {
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             collectionView.deselectItem(at: indexPath, animated: false)
+            guard CACurrentMediaTime() >= suppressTapUntil else { return }
             if let item = photo(at: indexPath) { parent.onTapItem(item) }
         }
 
@@ -466,23 +725,35 @@ struct TrashFreeCardView: View {
 
 struct TrashSelectionSummaryView: View {
     let selectedBytes: Int64
+    let allSelected: Bool
+    let enabled: Bool
     let locale: Locale
+    let onToggleSelectAll: () -> Void
 
     var body: some View {
-        HStack {
-            Text(L10n.string("sel_sum_hint", locale: locale))
-                .font(Font.custom("NotoSansSC-Regular", size: 12))
-                .foregroundStyle(DarkroomColors.dim)
-            Spacer()
+        HStack(spacing: 8) {
             (Text(FileSizeFormatter.format(selectedBytes))
                 .foregroundColor(DarkroomColors.paper)
                 .font(DarkroomFonts.plexMono(size: 12, weight: .medium))
              + Text(L10n.string("sel_sum_back", locale: locale))
                 .foregroundColor(DarkroomColors.dim)
                 .font(DarkroomFonts.plexMono(size: 12)))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onToggleSelectAll) {
+                Text(L10n.string(allSelected ? "deselect_all" : "select_all", locale: locale))
+                    .font(Font.custom("NotoSansSC-Medium", size: 13))
+                    .foregroundStyle(enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText)
+                    .padding(.leading, DarkroomDimens.screenSide)
+                    .frame(minWidth: DarkroomDimens.minTouch, minHeight: DarkroomDimens.selSumHeight, alignment: .trailing)
+            }
+            .buttonStyle(DarkroomButtonStyle())
+            .disabled(!enabled)
+            .accessibilityIdentifier("trash-select-all")
         }
         .padding(.horizontal, DarkroomDimens.screenSide)
-        .frame(height: 40 - DarkroomDimens.gridGap)
-        .padding(.bottom, DarkroomDimens.gridGap)
+        .frame(height: DarkroomDimens.selSumHeight)
+        .background(DarkroomColors.room)
     }
 }

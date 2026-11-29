@@ -4,44 +4,93 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.Composable
 import com.winters.cleanphotos.core.design.Dimens
+import com.winters.cleanphotos.core.design.GestureTokens
 import com.winters.cleanphotos.core.design.GridScrollClock
 import com.winters.cleanphotos.core.design.SCROLL_SETTLE_TAP_GUARD_MS
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+internal enum class GridDragDecision {
+    Undecided,
+    HorizontalSelect,
+    VerticalScroll,
+}
+
 /**
- * 照片网格的点按 / 长按 / 拖选，统一放在网格外层一个 pointerInput 里（缩略图自身不再挂点击，
+ * 多选态下免长按拖选与垂直滚动的方向锁：
+ * 超过 [slop] 后，只有明确偏向水平（|dx| ≥ |dy| × [horizontalRatio]）才锁进拖选；
+ * 垂直或略斜的拇指滚动一律让给列表。
+ */
+internal fun decideGridSelectionDrag(
+    dx: Float,
+    dy: Float,
+    slop: Float,
+    horizontalRatio: Float = GestureTokens.DRAG_SELECT_HORIZONTAL_RATIO,
+): GridDragDecision {
+    if (hypot(dx, dy) < slop) return GridDragDecision.Undecided
+    return if (abs(dx) >= abs(dy) * horizontalRatio) {
+        GridDragDecision.HorizontalSelect
+    } else {
+        GridDragDecision.VerticalScroll
+    }
+}
+
+/** 区间拖选：按起手格是否已选决定整段为加选（[add] = true）或减选（[add] = false）。 */
+internal fun applyDragSelectRange(
+    base: Set<Long>,
+    range: Collection<Long>,
+    add: Boolean,
+): Set<Long> = if (add) base + range else base - range.toSet()
+
+/**
+ * 照片 / 垃圾桶网格的点按 / 长按 / 拖选，统一放在网格外层一个 pointerInput 里（缩略图自身不再挂点击，
  * 否则长按松手时缩略图的 clickable 会再触发一次点按）。
  *
  * - 长按超时前抬起、且没被列表滚动消费：点按 [onTap]。
- * - 长按到时（手指没移出触摸阈值）：[onLongPress]（返回 false 表示没开始多选，到此为止），之后不松手拖动时在 Initial 阶段消费移动（列表不再滚动），
- *   每次移动按手指下的格子回调 [onDrag]；手指进入上下 [Dimens.DragSelectEdge] 内时按距离自动滚动。
+ * - 已在多选态（[selecting] = true）且起手落在静止照片格上，若横向滑动先过 [GestureTokens.DragSelectSlop]
+ *   且满足水平方向锁（`|dx| >= |dy| * 1.5`），则无需长按直接调用 [onDragStart] 进入区间拖选。
+ * - 长按到时（手指没移出触摸阈值）：[onLongPress]（返回 false 表示没开始多选，到此为止），之后移动超过阈值时
+ *   按手指下的格子回调 [onDrag]；手指进入上下 [Dimens.DragSelectEdge] 内时按距离自动滚动。
+ *
+ * 注意：`pointerInput` 只能以 [state] 为 key，不能把 [selecting] 放进 key，否则长按进入多选的瞬间会重置手势。
  */
 @Composable
 fun Modifier.photoGridGestures(
     state: LazyGridState,
+    selecting: Boolean,
     onTap: (Long) -> Unit,
     onLongPress: (Long) -> Boolean,
+    onDragStart: (Long) -> Boolean = { false },
     onDrag: (anchorId: Long, currentId: Long) -> Unit,
+    onDragEnd: () -> Unit = {},
     hitRects: PhotoHitRects? = null,
+    topEdgeInsetPx: () -> Float = { 0f },
 ): Modifier {
+    val isSelectingNow = rememberUpdatedState(selecting)
     val tap = rememberUpdatedState(onTap)
     val long = rememberUpdatedState(onLongPress)
+    val dragStart = rememberUpdatedState(onDragStart)
     val drag = rememberUpdatedState(onDrag)
+    val dragEnd = rememberUpdatedState(onDragEnd)
+    val topInset = rememberUpdatedState(topEdgeInsetPx)
     return pointerInput(state) {
         val edge = Dimens.DragSelectEdge.toPx()
         val maxStep = Dimens.DragSelectMaxStep.toPx()
+        val longPressSlop = viewConfiguration.touchSlop
+        val dragSlop = maxOf(longPressSlop, GestureTokens.DragSelectSlop.toPx())
         coroutineScope {
             val scope = this
             awaitEachGesture {
@@ -49,51 +98,96 @@ fun Modifier.photoGridGestures(
                 val hitId = photoAt(state, down.position, hitRects)
                 val indexAtDown = state.firstVisibleItemIndex
                 val offsetAtDown = state.firstVisibleItemScrollOffset
-                // 长按超时前：抬起 = 点按；移出阈值或被滚动消费 = 放弃
+                val scrollingAtDown = state.isScrollInProgress
+                val wasSelecting = isSelectingNow.value
                 var tapped = false
+                var swipeStartPos: Offset? = null
                 val beforeTimeout = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
-                        if (!change.pressed) {
-                            tapped = !change.isConsumed
-                            return@withTimeoutOrNull true
+                    if (wasSelecting && hitId != null && !scrollingAtDown) {
+                        while (true) {
+                            // Initial 阶段先于 LazyVerticalGrid 垂直滚动消费水平起手，避免快划斜一点就被列表抢走。
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (!change.pressed) {
+                                tapped = !change.isConsumed
+                                return@withTimeoutOrNull true
+                            }
+                            if (change.isConsumed) return@withTimeoutOrNull false
+                            val d = change.position - down.position
+                            when (decideGridSelectionDrag(d.x, d.y, dragSlop)) {
+                                GridDragDecision.Undecided -> Unit
+                                GridDragDecision.HorizontalSelect -> {
+                                    change.consume()
+                                    swipeStartPos = change.position
+                                    return@withTimeoutOrNull false
+                                }
+                                GridDragDecision.VerticalScroll -> {
+                                    GridScrollClock.mark()
+                                    return@withTimeoutOrNull false
+                                }
+                            }
                         }
-                        if (change.isConsumed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                            GridScrollClock.mark()
-                            return@withTimeoutOrNull false
+                        @Suppress("UNREACHABLE_CODE") false
+                    } else {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (!change.pressed) {
+                                tapped = !change.isConsumed
+                                return@withTimeoutOrNull true
+                            }
+                            if (change.isConsumed || (change.position - down.position).getDistance() > longPressSlop) {
+                                GridScrollClock.mark()
+                                return@withTimeoutOrNull false
+                            }
                         }
+                        @Suppress("UNREACHABLE_CODE") false
                     }
-                    @Suppress("UNREACHABLE_CODE") false
                 }
-                if (beforeTimeout != null) {
-                    // 按下到抬起之间列表动过、或仍在滑：当作甩动误触，不开清理页
-                    val scrolled = state.isScrollInProgress ||
+                val isSwipeSelect = swipeStartPos != null
+                if (beforeTimeout != null && !isSwipeSelect) {
+                    // 按下到抬起之间列表动过、或仍在滑：当作甩动误触，不开清理页/预览
+                    val scrolled = scrollingAtDown ||
+                        state.isScrollInProgress ||
                         state.firstVisibleItemIndex != indexAtDown ||
                         state.firstVisibleItemScrollOffset != offsetAtDown
-                    if (tapped && hitId != null && !scrolled && GridScrollClock.settled(SCROLL_SETTLE_TAP_GUARD_MS)) tap.value(hitId)
+                    val canTap = if (wasSelecting) !scrolled else !scrolled && GridScrollClock.settled(SCROLL_SETTLE_TAP_GUARD_MS)
+                    if (tapped && hitId != null && canTap) tap.value(hitId)
                     return@awaitEachGesture
                 }
                 val anchor = hitId ?: return@awaitEachGesture
-                // 长按没生效（列表还没停稳、批量处理中）：不接管后续拖动，也不拿旧起点拖选
-                if (!long.value(anchor)) return@awaitEachGesture
-                var pointer = down.position
+                val started = if (isSwipeSelect) {
+                    dragStart.value(anchor)
+                } else {
+                    !scrollingAtDown && long.value(anchor)
+                }
+                if (!started) return@awaitEachGesture
+
+                var pointer = swipeStartPos ?: down.position
                 var lastId = anchor
+                // 长按刚进入多选（例如垃圾桶顶部卡片收起）时，手指未移动前不做范围扩散。
+                var movedPastSlop = isSwipeSelect
                 fun reselect() {
+                    if (!movedPastSlop) return
                     val id = photoAt(state, pointer, hitRects) ?: return
                     if (id != lastId) {
                         lastId = id
                         drag.value(anchor, id)
                     }
                 }
+                if (isSwipeSelect) {
+                    reselect()
+                }
                 var scroller: Job? = null
                 try {
                     scroller = scope.launch {
                         while (isActive) {
                             withFrameNanos { }
+                            if (!movedPastSlop) continue
+                            val top = topInset.value()
                             val h = size.height.toFloat()
                             val step = when {
-                                pointer.y < edge -> -maxStep * ((edge - pointer.y) / edge).coerceIn(0f, 1f)
+                                pointer.y < top + edge -> -maxStep * ((top + edge - pointer.y) / edge).coerceIn(0f, 1f)
                                 pointer.y > h - edge -> maxStep * ((pointer.y - (h - edge)) / edge).coerceIn(0f, 1f)
                                 else -> 0f
                             }
@@ -105,14 +199,18 @@ fun Modifier.photoGridGestures(
                     }
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
                         if (!change.pressed) break
                         pointer = change.position
+                        if (!movedPastSlop && (pointer - down.position).getDistance() > longPressSlop) {
+                            movedPastSlop = true
+                        }
                         reselect()
                     }
                 } finally {
                     scroller?.cancel()
+                    dragEnd.value()
                 }
             }
         }

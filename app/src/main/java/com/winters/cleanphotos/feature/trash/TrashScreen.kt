@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,9 +49,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +104,11 @@ fun TrashScreen(
     selectedBytes: Long,
     onPhotoClick: (PhotoItem) -> Unit,
     onToggleSelection: (PhotoItem) -> Unit,
+    onLongPressPhoto: (Long) -> Boolean,
+    onStartSwipeSelect: (Long) -> Boolean,
+    onDragSelect: (Long, Long) -> Unit,
+    onDragSelectEnd: () -> Unit,
+    onToggleSelectAll: () -> Unit,
     onEnterSelectionMode: () -> Unit,
     onExitSelectionMode: () -> Unit,
     onBatchRestore: () -> Unit,
@@ -117,6 +127,7 @@ fun TrashScreen(
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val density = LocalDensity.current
     val isPreview = uiState.screenMode == TrashScreenMode.Preview
     val isSelection = uiState.screenMode == TrashScreenMode.Selection
 
@@ -244,12 +255,35 @@ fun TrashScreen(
                                         }
                                     },
                                     onToggleSelection = onToggleSelection,
+                                    onLongPressPhoto = onLongPressPhoto,
+                                    onStartSwipeSelect = onStartSwipeSelect,
+                                    onDragSelect = onDragSelect,
+                                    onDragSelectEnd = onDragSelectEnd,
+                                    topEdgeInsetPx = if (isSelection) {
+                                        { with(density) { Dimens.SelSumHeight.toPx() } }
+                                    } else {
+                                        { 0f }
+                                    },
                                     state = gridState,
                                     header = {
-                                        if (isSelection) SelectionSummary(selectedBytes) else FreeCard(uiState.totalBytes, uiState.oldestDays, onShowEmptyTrashConfirm)
+                                        if (isSelection) {
+                                            Spacer(Modifier.height(Dimens.SelSumHeight - Dimens.GridGap))
+                                        } else {
+                                            FreeCard(uiState.totalBytes, uiState.oldestDays, onShowEmptyTrashConfirm)
+                                        }
                                     },
                                 )
                             }
+                        }
+                        if (isSelection && uiState.dissolving == null && uiState.photos.isNotEmpty()) {
+                            val allSelected = uiState.photos.all { it.id in uiState.selectedPhotoIds }
+                            SelectionSummary(
+                                selectedBytes = selectedBytes,
+                                allSelected = allSelected,
+                                enabled = !uiState.isProcessingAction,
+                                onToggleSelectAll = onToggleSelectAll,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
                         }
                     }
                 }
@@ -401,23 +435,26 @@ private fun SelectionBar(selectedCount: Int, onExit: () -> Unit, onBatchRestore:
     }
 }
 
-/** .sel-sum：40dp，左提示，右「9.6 MB · 回到相册」。 */
+/** .sel-sum：48dp 吸顶条，左「9.6 MB · 回到相册」，右「全选 / 取消全选」。 */
 @Composable
-private fun SelectionSummary(selectedBytes: Long) {
-  // 固定高度的一行：大字号时缩放封顶；右侧大小先量（始终完整），左侧提示只在放不下时省略（1.0 时排版不变）
+private fun SelectionSummary(
+    selectedBytes: Long,
+    allSelected: Boolean,
+    enabled: Boolean,
+    onToggleSelectAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+  // 固定高度的一行：大字号时缩放封顶；右侧全选/取消全选始终完整，左侧大小只在放不下时省略
   CappedFontScale(FontScaleCaps.HEADER) {
     Row(
-        Modifier.fillMaxWidth().height(Dimens.SelSumHeight - Dimens.GridGap).padding(horizontal = Dimens.ScreenSide),
+        modifier
+            .fillMaxWidth()
+            .height(Dimens.SelSumHeight)
+            .background(DarkroomColors.Room)
+            .blockTouchesBelow()
+            .padding(start = Dimens.ScreenSide),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            stringResource(R.string.sel_sum_hint),
-            style = DarkroomText.SelSum,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
         val selectedSize = FileSizeFormatter.format(selectedBytes, currentLocale())
         val backLabel = stringResource(R.string.sel_sum_back)
         Text(
@@ -430,7 +467,25 @@ private fun SelectionSummary(selectedBytes: Long) {
             style = DarkroomText.SelSumMono,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
         )
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .defaultMinSize(minWidth = Dimens.MinTouch)
+                .plainClickable(enabled = enabled, onClick = onToggleSelectAll)
+                .padding(horizontal = Dimens.ScreenSide)
+                .alpha(if (enabled) 1f else 0.3f),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Text(
+                stringResource(if (allSelected) R.string.deselect_all else R.string.select_all),
+                style = DarkroomText.Button13,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
   }
 }

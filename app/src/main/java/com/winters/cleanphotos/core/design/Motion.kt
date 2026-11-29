@@ -240,6 +240,9 @@ object GestureTokens {
     const val HORIZONTAL_FLING_VELOCITY_DP = 600f
     /** 方向判定主轴比例。 */
     const val DIRECTION_RATIO = 1.2f
+    /** 网格多选免长按横划启动：水平位移比例（|dx| ≥ |dy| × 1.5）与最小起手位移。 */
+    const val DRAG_SELECT_HORIZONTAL_RATIO = 1.5f
+    val DragSelectSlop = 10.dp
     /** 会话首尾阻尼：L = 屏宽 × 0.3，系数 0.55。 */
     const val EDGE_RESISTANCE_LENGTH_FRACTION = 0.3f
     const val EDGE_RESISTANCE_FACTOR = 0.55f

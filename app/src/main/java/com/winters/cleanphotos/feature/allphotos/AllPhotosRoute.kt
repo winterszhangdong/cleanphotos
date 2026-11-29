@@ -159,7 +159,9 @@ fun AllPhotosRoute(
         selectionActions = remember(viewModel) {
             PhotoSelectionActions(
                 onLongPress = viewModel::onLongPressPhoto,
+                onSwipeStart = viewModel::onStartSwipeSelect,
                 onDrag = viewModel::onDragSelect,
+                onDragEnd = viewModel::onDragSelectEnd,
                 onToggle = viewModel::onToggleSelection,
                 onToggleDay = viewModel::onToggleDay,
                 onExit = viewModel::onExitSelection,

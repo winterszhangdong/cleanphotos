@@ -152,7 +152,6 @@
     <string name="cancel">Cancel</string>
     <string name="trash_selected_prefix"></string>
     <string name="trash_selected_suffix">selected</string>
-    <string name="sel_sum_hint">Tap to select, tap again to clear</string>
     <string name="sel_sum_back">" · back to library"</string>
     <string name="dialog_delete_body">This frees %1$s. It can\'t be undone, and the system will ask for permission once more.</string>
     <string name="delete">Delete</string>

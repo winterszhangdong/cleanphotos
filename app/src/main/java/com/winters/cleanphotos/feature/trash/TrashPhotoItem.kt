@@ -4,12 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.core.graphics.drawable.toDrawable
 import coil.imageLoader
 import coil.memory.MemoryCache
@@ -32,6 +39,7 @@ import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.isRawFileName
 import com.winters.cleanphotos.domain.model.photoMarkLine
+import com.winters.cleanphotos.feature.allphotos.PhotoHitRects
 
 /** 垃圾桶缩略图降饱和压暗：saturate(0.7) brightness(0.86)。 */
 private const val TRASH_SATURATION = 0.7f
@@ -51,7 +59,14 @@ fun TrashPhotoItem(
     /** 清空溶解进度（0..1，已过曲线）；null 表示不在溶解。 */
     dissolveProgress: (() -> Float)? = null,
     tier: ApiTier = ApiTier.Current,
+    hitRects: PhotoHitRects? = null,
+    onLongPress: ((Long) -> Boolean)? = null,
 ) {
+    if (hitRects != null) {
+        DisposableEffect(photo.id) {
+            onDispose { hitRects.remove(photo.id) }
+        }
+    }
     val pickState = animateSelectPick(isSelected, label = "trash-pick")
     val pick = pickState.value
     val saturation = TRASH_SATURATION + (1f - TRASH_SATURATION) * pick
@@ -84,10 +99,20 @@ fun TrashPhotoItem(
         overlayBadge = showSize,
         modifier = modifier
             .then(if (dissolveProgress != null) Modifier.dissolveLayer(dissolveProgress, tier) else Modifier)
-            .then(if (isSelectionMode) Modifier.background(DarkroomColors.Room) else Modifier),
+            .then(if (isSelectionMode) Modifier.background(DarkroomColors.Room) else Modifier)
+            .then(if (hitRects != null) Modifier.onGloballyPositioned { hitRects.put(photo.id, it.boundsInRoot()) } else Modifier)
+            .then(
+                if (hitRects != null && dissolveProgress == null) {
+                    Modifier.semantics {
+                        onClick { if (isSelectionMode) onToggleSelection(photo) else onPhotoClick(photo); true }
+                        if (onLongPress != null) onLongClick { onLongPress(photo.id) }
+                        if (isSelectionMode) selected = isSelected
+                    }
+                } else Modifier
+            ),
         colorFilter = saturateBrightness(saturation, brightness),
         imageModifier = Modifier.selectedShrink { pickState.value },
-        onClick = if (dissolveProgress != null) null else ({ if (isSelectionMode) onToggleSelection(photo) else onPhotoClick(photo) }),
+        onClick = if (dissolveProgress != null || hitRects != null) null else ({ if (isSelectionMode) onToggleSelection(photo) else onPhotoClick(photo) }),
     ) {
         // 视频右下角是时长；再叠文件大小会盖住它。showSize 已经排除了没大小的格子。
         if (showSize) {

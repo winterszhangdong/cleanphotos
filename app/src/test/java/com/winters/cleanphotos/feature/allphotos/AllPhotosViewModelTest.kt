@@ -193,6 +193,77 @@ class AllPhotosViewModelTest {
     }
 
     @Test
+    fun `多选外直接横滑_不进入多选模式`() = runTest(testDispatcher) {
+        fakePhotoRepository.setPhotos(TestPhotoData.createTestPhotos(4))
+        val vm = createViewModel(); advanceUntilIdle()
+        val order = vm.uiState.value.sections.flatMap { it.photos }.map { it.id }
+
+        assertFalse(vm.onStartSwipeSelect(order[0]))
+        assertFalse(vm.selection.value.isSelecting)
+    }
+
+    @Test
+    fun `多选态直接横滑_从未选格起拖加选并支持回拉`() = runTest(testDispatcher) {
+        fakePhotoRepository.setPhotos(TestPhotoData.createTestPhotos(8))
+        val vm = createViewModel(); advanceUntilIdle()
+        val order = vm.uiState.value.sections.flatMap { it.photos }.map { it.id }
+
+        vm.onLongPressPhoto(order[6])
+        assertTrue(vm.onStartSwipeSelect(order[1]))
+        vm.onDragSelect(order[1], order[3])
+        assertEquals(setOf(order[6], order[1], order[2], order[3]), vm.selection.value.selectedIds)
+
+        // 往回拖到起拖格，拖前已选的 order[6] 保留
+        vm.onDragSelect(order[1], order[1])
+        assertEquals(setOf(order[6], order[1]), vm.selection.value.selectedIds)
+
+        vm.onDragSelectEnd()
+        assertTrue(vm.selection.value.isSelecting)
+        assertEquals(setOf(order[6], order[1]), vm.selection.value.selectedIds)
+    }
+
+    @Test
+    fun `多选态直接横滑_从已选格起拖反选并支持拖空后回拉恢复`() = runTest(testDispatcher) {
+        fakePhotoRepository.setPhotos(TestPhotoData.createTestPhotos(6))
+        val vm = createViewModel(); advanceUntilIdle()
+        val order = vm.uiState.value.sections.flatMap { it.photos }.map { it.id }
+
+        vm.onLongPressPhoto(order[1])
+        vm.onDragSelect(order[1], order[3])
+        assertEquals(setOf(order[1], order[2], order[3]), vm.selection.value.selectedIds)
+
+        assertTrue(vm.onStartSwipeSelect(order[1]))
+        vm.onDragSelect(order[1], order[3])
+        assertEquals(emptySet<Long>(), vm.selection.value.selectedIds)
+        assertTrue("拖选中临时为空仍需保持多选态以支持回拉", vm.selection.value.isSelecting)
+
+        // 回拉缩窄反选区间，order[3] 恢复选中
+        vm.onDragSelect(order[1], order[2])
+        assertEquals(setOf(order[3]), vm.selection.value.selectedIds)
+
+        vm.onDragSelectEnd()
+        assertTrue(vm.selection.value.isSelecting)
+        assertEquals(setOf(order[3]), vm.selection.value.selectedIds)
+    }
+
+    @Test
+    fun `多选态直接横滑_全部反选后松手退出多选模式`() = runTest(testDispatcher) {
+        fakePhotoRepository.setPhotos(TestPhotoData.createTestPhotos(4))
+        val vm = createViewModel(); advanceUntilIdle()
+        val order = vm.uiState.value.sections.flatMap { it.photos }.map { it.id }
+
+        vm.onLongPressPhoto(order[1])
+        vm.onDragSelect(order[1], order[2])
+        assertTrue(vm.onStartSwipeSelect(order[1]))
+        vm.onDragSelect(order[1], order[2])
+        assertTrue(vm.selection.value.isSelecting)
+
+        vm.onDragSelectEnd()
+        assertFalse(vm.selection.value.isSelecting)
+        assertEquals(emptySet<Long>(), vm.selection.value.selectedIds)
+    }
+
+    @Test
     fun `长按没生效或退出多选后_旧起点的拖选回调被忽略`() = runTest(testDispatcher) {
         fakePhotoRepository.setPhotos(TestPhotoData.createTestPhotos(8))
         val vm = createViewModel(); advanceUntilIdle()

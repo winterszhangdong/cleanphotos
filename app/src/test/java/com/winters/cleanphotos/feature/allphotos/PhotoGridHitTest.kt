@@ -54,4 +54,48 @@ class PhotoGridHitTest {
         assertEquals(7L, hits.hit(Offset(10f, 20f)))
         assertNull(hits.hit(Offset(10f, 200f)))
     }
+
+    @Test fun `拖选方向判定_未过阈值保持未决定`() {
+        assertEquals(
+            GridDragDecision.Undecided,
+            decideGridSelectionDrag(dx = 6f, dy = 4f, slop = 10f),
+        )
+    }
+
+    @Test fun `拖选方向判定_水平位移达斜向一点五倍锁定拖选`() {
+        assertEquals(
+            GridDragDecision.HorizontalSelect,
+            decideGridSelectionDrag(dx = 15f, dy = 10f, slop = 10f),
+        )
+        assertEquals(
+            GridDragDecision.HorizontalSelect,
+            decideGridSelectionDrag(dx = -18f, dy = -12f, slop = 10f),
+        )
+    }
+
+    @Test fun `拖选方向判定_纵向或微斜滚动让给列表滚动`() {
+        assertEquals(
+            GridDragDecision.VerticalScroll,
+            decideGridSelectionDrag(dx = 14f, dy = 10f, slop = 10f),
+        )
+        assertEquals(
+            GridDragDecision.VerticalScroll,
+            decideGridSelectionDrag(dx = 0f, dy = 24f, slop = 10f),
+        )
+    }
+
+    @Test fun `拖选区间计算_按首格状态合并或剔除并支持回拉`() {
+        val base = setOf(1L, 3L, 5L)
+        // 未选中格起拖：增加区间；往回拖时保留拖选前已选
+        val expanded = applyDragSelectRange(base = setOf(1L), range = listOf(2L, 3L, 4L), add = true)
+        assertEquals(setOf(1L, 2L, 3L, 4L), expanded)
+        val narrowedAdd = applyDragSelectRange(base = setOf(1L), range = listOf(2L), add = true)
+        assertEquals(setOf(1L, 2L), narrowedAdd)
+
+        // 已选中格起拖：反选区间；往回拖时恢复未在当前区间里的项
+        val removed = applyDragSelectRange(base = base, range = listOf(3L, 5L), add = false)
+        assertEquals(setOf(1L), removed)
+        val narrowedRemove = applyDragSelectRange(base = base, range = listOf(3L), add = false)
+        assertEquals(setOf(1L, 5L), narrowedRemove)
+    }
 }

@@ -59,6 +59,7 @@ internal fun RandomDayInviteCard(
     banner: RandomDayInviteBanner,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val locale = currentLocale()
@@ -102,11 +103,18 @@ internal fun RandomDayInviteCard(
                 .clip(cardShape)
                 .background(DarkroomColors.Tray)
                 .border(Dimens.Hairline, DarkroomColors.Rim, cardShape)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = openCd
-                }
-                .plainClickable(onClick = onOpen),
+                .then(
+                    if (interactive) {
+                        Modifier
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = openCd
+                            }
+                            .plainClickable(onClick = onOpen)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Column(
                 modifier = Modifier
@@ -173,16 +181,23 @@ internal fun RandomDayInviteCard(
                 MiniInviteFilmStrip(coverItems = banner.coverItems)
             }
 
-            // 右上 44×44 关闭按钮（拦截点按不穿透外层卡片）
+            // 右上 44×44 关闭按钮。多选时仍占位，只是不响应，避免卡片高度一变整面墙上跳。
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(Dimens.InviteDismissSize)
-                    .clearAndSetSemantics {
-                        role = Role.Button
-                        contentDescription = dismissCd
-                    }
-                    .plainClickable(onClick = onDismiss),
+                    .then(
+                        if (interactive) {
+                            Modifier
+                                .clearAndSetSemantics {
+                                    role = Role.Button
+                                    contentDescription = dismissCd
+                                }
+                                .plainClickable(onClick = onDismiss)
+                        } else {
+                            Modifier
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

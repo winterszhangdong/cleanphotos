@@ -142,8 +142,8 @@ object Dimens {
      * 四列格子大约 90dp，这条只占底部一截。
      */
     val TileBadgeScrimHeight = 28.dp
-    /** .sel-sum 高 40。 */
-    val SelSumHeight = 40.dp
+    /** .sel-sum 高 48（右侧全选 / 取消全选至少 48dp 热区）。 */
+    val SelSumHeight = 48.dp
     /** .tile .ck：22，距右上 8，图标 14，暗室色外环 2。 */
     val CheckBadge = 22.dp
     val CheckInset = 8.dp

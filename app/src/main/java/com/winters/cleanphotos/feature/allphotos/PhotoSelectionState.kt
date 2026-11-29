@@ -9,16 +9,17 @@ import com.winters.cleanphotos.domain.model.BatchActionType
 data class BatchUndo(val seq: Long, val action: BatchAction, val title: UiText, val deadlineUptimeMillis: Long)
 
 /**
- * 照片页多选状态。选中集合非空即为多选模式；取消到一张不剩就退出。
+ * 照片页多选状态。选中集合非空或正在免长按减选拖选期间为多选模式；手指松开后若仍为空则退出。
  */
 data class PhotoSelectionState(
     val selectedIds: Set<Long> = emptySet(),
     /** 选中的全部已收藏：「收藏」按钮变成空心琥珀「取消收藏」。 */
     val allSelectedFavorite: Boolean = false,
     val isProcessing: Boolean = false,
+    val isDragSelecting: Boolean = false,
     val undo: BatchUndo? = null,
 ) {
-    val isSelecting: Boolean get() = selectedIds.isNotEmpty()
+    val isSelecting: Boolean get() = selectedIds.isNotEmpty() || isDragSelecting
     val count: Int get() = selectedIds.size
 }
 

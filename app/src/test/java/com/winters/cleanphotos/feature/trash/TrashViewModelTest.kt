@@ -938,4 +938,84 @@ class TrashViewModelTest {
         assertEquals(UiText.Res(R.string.msg_trash_emptied), viewModel.uiState.value.actionMessage)
         assertEquals(photos.sumOf { it.size!! }, viewModel.uiState.value.justFreedBytes)
     }
+
+    @Test
+    fun `长按垃圾桶缩略图进入多选并支持拖选与回拉`() = runTest(testDispatcher) {
+        val photos = TestPhotoData.createTestPhotos(5).map { it.copy(isTrashed = true) }
+        fakePhotoRepository.setTrashedPhotos(photos)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        val order = viewModel.uiState.value.photos.map { it.id }
+
+        assertTrue(viewModel.onLongPressPhoto(order[1]))
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+        assertEquals(setOf(order[1]), viewModel.uiState.value.selectedPhotoIds)
+
+        viewModel.onDragSelect(order[1], order[3])
+        assertEquals(setOf(order[1], order[2], order[3]), viewModel.uiState.value.selectedPhotoIds)
+
+        viewModel.onDragSelect(order[1], order[1])
+        assertEquals(setOf(order[1]), viewModel.uiState.value.selectedPhotoIds)
+        viewModel.onDragSelectEnd()
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+    }
+
+    @Test
+    fun `垃圾桶多选直接横滑_未选加选与已选反选并保持在多选模式`() = runTest(testDispatcher) {
+        val photos = TestPhotoData.createTestPhotos(4).map { it.copy(isTrashed = true) }
+        fakePhotoRepository.setTrashedPhotos(photos)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        val order = viewModel.uiState.value.photos.map { it.id }
+
+        assertFalse(viewModel.onStartSwipeSelect(order[0]))
+        viewModel.onEnterSelectionMode()
+        assertTrue(viewModel.onStartSwipeSelect(order[0]))
+        viewModel.onDragSelect(order[0], order[2])
+        assertEquals(setOf(order[0], order[1], order[2]), viewModel.uiState.value.selectedPhotoIds)
+        viewModel.onDragSelectEnd()
+
+        // 从已选格起拖反选全部：松手后仍留在 Selection 模式
+        assertTrue(viewModel.onStartSwipeSelect(order[0]))
+        viewModel.onDragSelect(order[0], order[2])
+        assertEquals(emptySet<Long>(), viewModel.uiState.value.selectedPhotoIds)
+        viewModel.onDragSelectEnd()
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+        assertEquals(emptySet<Long>(), viewModel.uiState.value.selectedPhotoIds)
+    }
+
+    @Test
+    fun `垃圾桶多选全选与取消全选保持多选状态`() = runTest(testDispatcher) {
+        val photos = TestPhotoData.createTestPhotos(3).map { it.copy(isTrashed = true) }
+        fakePhotoRepository.setTrashedPhotos(photos)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        val allIds = viewModel.uiState.value.photos.map { it.id }.toSet()
+
+        viewModel.onEnterSelectionMode()
+        viewModel.onToggleSelectAll()
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+        assertEquals(allIds, viewModel.uiState.value.selectedPhotoIds)
+
+        viewModel.onToggleSelectAll()
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+        assertEquals(emptySet<Long>(), viewModel.uiState.value.selectedPhotoIds)
+    }
+
+    @Test
+    fun `垃圾桶多选时照片从外部全部消失后退回网格`() = runTest(testDispatcher) {
+        val photos = TestPhotoData.createTestPhotos(2).map { it.copy(isTrashed = true) }
+        fakePhotoRepository.setTrashedPhotos(photos)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        val order = viewModel.uiState.value.photos.map { it.id }
+
+        viewModel.onLongPressPhoto(order[0])
+        assertEquals(TrashScreenMode.Selection, viewModel.uiState.value.screenMode)
+
+        fakePhotoRepository.setTrashedPhotos(emptyList())
+        advanceUntilIdle()
+        assertEquals(TrashScreenMode.Grid, viewModel.uiState.value.screenMode)
+        assertEquals(emptySet<Long>(), viewModel.uiState.value.selectedPhotoIds)
+    }
 }

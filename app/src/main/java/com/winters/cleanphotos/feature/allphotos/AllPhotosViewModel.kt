@@ -85,6 +85,8 @@ class AllPhotosViewModel @Inject constructor(
     private var dragBase: Set<Long> = emptySet()
     /** 本次拖选的起点；长按没生效（处理中 / 不在列表）时为 null，拖动回调直接忽略。 */
     private var dragAnchor: Long? = null
+    /** true = 拖选加选；false = 拖选减选（多选态下从已选照片横划起手）。 */
+    private var dragSelectAdd: Boolean = true
     private var undoSeq = 0L
 
     /** 排序、范围、「只看没看过」、视图都不持久化，进入页面时为默认值。 */
@@ -175,6 +177,9 @@ class AllPhotosViewModel @Inject constructor(
                     pruneExpanded(listed.built)
                     gridPhotos = DayExpand.gridPhotos(listed.page.sections, expandedDay[listed.scope])
                     // 列表变了（照片被移走、范围切换）：选中集合只保留还在完整列表里的；一张不剩即退出多选
+                    if (listed.selectableById.isEmpty() && _selection.value.isDragSelecting) {
+                        _selection.value = _selection.value.copy(isDragSelecting = false)
+                    }
                     updateSelection(_selection.value.selectedIds)
                     val now = _uiState.value
                     _uiState.value = listed.state.copy(
@@ -258,7 +263,12 @@ class AllPhotosViewModel @Inject constructor(
     }
 
     fun onScopeChanged(scope: LibraryScope) {
-        if (scope == LibraryScope.Similar) updateSelection(emptySet())
+        if (scope == LibraryScope.Similar) {
+            dragBase = emptySet()
+            dragAnchor = null
+            _selection.value = _selection.value.copy(isDragSelecting = false)
+            updateSelection(emptySet())
+        }
         _scope.value = scope
     }
 
@@ -325,27 +335,56 @@ class AllPhotosViewModel @Inject constructor(
      */
     fun onLongPressPhoto(photoId: Long): Boolean {
         if (_scope.value == LibraryScope.Similar || gridPhotos.none { it.id == photoId } || _selection.value.isProcessing) {
+            dragBase = emptySet()
             dragAnchor = null
             return false
         }
         dragBase = _selection.value.selectedIds
         dragAnchor = photoId
+        dragSelectAdd = true
         updateSelection(dragBase + photoId)
         return true
     }
 
-    /** 长按后不松手拖动：选中 = 长按前已选 ∪ 起点到当前格（按列表顺序）。 */
+    /** 多选态下无需长按横向划选：起手未选则整段加选，起手已选则整段减选。 */
+    fun onStartSwipeSelect(photoId: Long): Boolean {
+        if (!_selection.value.isSelecting || _scope.value == LibraryScope.Similar || gridPhotos.none { it.id == photoId } || _selection.value.isProcessing) {
+            dragBase = emptySet()
+            dragAnchor = null
+            return false
+        }
+        dragBase = _selection.value.selectedIds
+        dragAnchor = photoId
+        dragSelectAdd = photoId !in dragBase
+        _selection.value = _selection.value.copy(isDragSelecting = true)
+        updateSelection(applyDragSelectRange(dragBase, listOf(photoId), add = dragSelectAdd))
+        return true
+    }
+
+    /** 拖动选中区间：选中 = 起手前已选 ∪/∖ 起点到当前格（按列表顺序）。 */
     fun onDragSelect(anchorId: Long, currentId: Long) {
         if (_scope.value == LibraryScope.Similar || anchorId != dragAnchor || _selection.value.isProcessing) return
         val from = gridPhotos.indexOfFirst { it.id == anchorId }
         val to = gridPhotos.indexOfFirst { it.id == currentId }
         if (from < 0 || to < 0) return
         val range = gridPhotos.subList(minOf(from, to), maxOf(from, to) + 1).map { it.id }
-        updateSelection(dragBase + range)
+        updateSelection(applyDragSelectRange(dragBase, range, add = dragSelectAdd))
+    }
+
+    /** 拖选松手：若减选把集合清空且未滑回，松手后退出多选。 */
+    fun onDragSelectEnd() {
+        dragBase = emptySet()
+        dragAnchor = null
+        if (_selection.value.isDragSelecting) {
+            _selection.value = _selection.value.copy(isDragSelecting = false)
+        }
     }
 
     /** 多选中点一格：切换选中；取消到一张不剩退出多选。 */
     fun onToggleSelection(photoId: Long) {
+        if (_selection.value.isDragSelecting) {
+            _selection.value = _selection.value.copy(isDragSelecting = false)
+        }
         val current = _selection.value.selectedIds
         updateSelection(if (photoId in current) current - photoId else current + photoId)
     }
@@ -354,12 +393,18 @@ class AllPhotosViewModel @Inject constructor(
     fun onToggleDay(dayKey: String) {
         val ids = _uiState.value.sections.firstOrNull { it.dayKey == dayKey }?.selectableIds ?: return
         if (ids.isEmpty()) return
+        if (_selection.value.isDragSelecting) {
+            _selection.value = _selection.value.copy(isDragSelecting = false)
+        }
         val current = _selection.value.selectedIds
         updateSelection(if (current.containsAll(ids)) current - ids.toSet() else current + ids)
     }
 
     /** 返回键 / 顶栏 ✕。 */
     fun onExitSelection() {
+        dragBase = emptySet()
+        dragAnchor = null
+        _selection.value = _selection.value.copy(isDragSelecting = false)
         updateSelection(emptySet())
     }
 
@@ -394,7 +439,7 @@ class AllPhotosViewModel @Inject constructor(
 
     private fun runBatch(block: suspend (List<PhotoItem>) -> Pair<com.winters.cleanphotos.domain.model.BatchAction, PhotoOperationResult>) {
         val state = _selection.value
-        if (!state.isSelecting || state.isProcessing) return
+        if (state.selectedIds.isEmpty() || state.isProcessing) return
         val selected = selectablePhotos.filter { it.id in state.selectedIds }
         _selection.value = state.copy(isProcessing = true)
         viewModelScope.launch {
@@ -427,12 +472,12 @@ class AllPhotosViewModel @Inject constructor(
 
     private fun updateSelection(ids: Set<Long>) {
         val kept = ids.filterTo(LinkedHashSet()) { it in selectableById }
-        if (kept.isEmpty()) {
+        val current = _selection.value
+        if (kept.isEmpty() && !current.isDragSelecting) {
             // 退出多选：拖选起点和起点集合一起作废，下次长按重新开始
             dragBase = emptySet()
             dragAnchor = null
         }
-        val current = _selection.value
         _selection.value = current.copy(
             selectedIds = kept,
             allSelectedFavorite = kept.isNotEmpty() && kept.all { selectableById.getValue(it).isFavorite },

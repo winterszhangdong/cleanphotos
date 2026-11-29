@@ -24,6 +24,7 @@ import com.winters.cleanphotos.domain.usecase.ObserveTotalFreedBytesUseCase
 import com.winters.cleanphotos.domain.usecase.LocateMotionPhotoVideoUseCase
 import com.winters.cleanphotos.domain.usecase.SumPhotoBytesUseCase
 import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
+import com.winters.cleanphotos.feature.allphotos.applyDragSelectRange
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
@@ -80,6 +81,9 @@ class TrashViewModel @Inject constructor(
     private var writePermissionRequested = false
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
+    private var dragBase: Set<Long> = emptySet()
+    private var dragAnchor: Long? = null
+    private var dragSelectAdd: Boolean = true
 
     init {
         loadTrashedPhotos()
@@ -145,6 +149,7 @@ class TrashViewModel @Inject constructor(
                     // 预览中的这张已经不在列表里（系统相册删掉、或外部清空）：空了就退出；还有别的就停在原位置的下一张
                     val missing = previewing && currentId != null && currentId !in ids
                     val previewGone = previewing && photos.isEmpty()
+                    val selectionGone = now.screenMode == TrashScreenMode.Selection && photos.isEmpty()
                     val next = if (missing && !previewGone) {
                         previewPhotoAfterRemoval(now.photos, currentId, photos).also { retarget = it }
                     } else {
@@ -153,7 +158,7 @@ class TrashViewModel @Inject constructor(
                     now.copy(
                         photos = photos,
                         selectedPhotoIds = now.selectedPhotoIds.filterTo(HashSet()) { it in ids },
-                        screenMode = if (previewGone) TrashScreenMode.Grid else now.screenMode,
+                        screenMode = if (previewGone || selectionGone) TrashScreenMode.Grid else now.screenMode,
                         previewPhotoId = when {
                             previewGone -> null
                             next != null -> next.id
@@ -161,6 +166,10 @@ class TrashViewModel @Inject constructor(
                         },
                         playback = if (previewGone || next != null) null else now.playback,
                     )
+                }
+                if (photos.isEmpty()) {
+                    dragBase = emptySet()
+                    dragAnchor = null
                 }
                 retarget?.let { publishPlayback(it) }
             }
@@ -183,6 +192,8 @@ class TrashViewModel @Inject constructor(
 
     /** 点击"选择"按钮：进入多选模式 */
     fun onEnterSelectionMode() {
+        dragBase = emptySet()
+        dragAnchor = null
         _uiState.value = _uiState.value.copy(
             screenMode = TrashScreenMode.Selection,
             selectedPhotoIds = emptySet()
@@ -201,6 +212,74 @@ class TrashViewModel @Inject constructor(
 
     // ========== 多选模式操作 ==========
 
+    /** 长按缩略图：进入多选并选中它（已在多选中则加选），同时作为拖选起点。 */
+    fun onLongPressPhoto(photoId: Long): Boolean {
+        val state = _uiState.value
+        if (state.screenMode == TrashScreenMode.Preview ||
+            state.isProcessingAction ||
+            state.dissolving != null ||
+            state.showEmptyTrashConfirmDialog ||
+            state.photos.none { it.id == photoId }
+        ) {
+            dragBase = emptySet()
+            dragAnchor = null
+            return false
+        }
+        dragBase = if (state.screenMode == TrashScreenMode.Selection) state.selectedPhotoIds else emptySet()
+        dragAnchor = photoId
+        dragSelectAdd = true
+        _uiState.value = state.copy(
+            screenMode = TrashScreenMode.Selection,
+            selectedPhotoIds = dragBase + photoId,
+        )
+        return true
+    }
+
+    /** 多选态下无需长按横向划选：起手未选则整段加选，起手已选则整段减选。 */
+    fun onStartSwipeSelect(photoId: Long): Boolean {
+        val state = _uiState.value
+        if (state.screenMode != TrashScreenMode.Selection ||
+            state.isProcessingAction ||
+            state.dissolving != null ||
+            state.showEmptyTrashConfirmDialog ||
+            state.photos.none { it.id == photoId }
+        ) {
+            dragBase = emptySet()
+            dragAnchor = null
+            return false
+        }
+        dragBase = state.selectedPhotoIds
+        dragAnchor = photoId
+        dragSelectAdd = photoId !in dragBase
+        _uiState.value = state.copy(
+            selectedPhotoIds = applyDragSelectRange(dragBase, listOf(photoId), add = dragSelectAdd),
+        )
+        return true
+    }
+
+    /** 拖动区间多选：按起手时的加/减选模式覆盖起点到当前格。 */
+    fun onDragSelect(anchorId: Long, currentId: Long) {
+        val state = _uiState.value
+        if (state.screenMode != TrashScreenMode.Selection ||
+            anchorId != dragAnchor ||
+            state.isProcessingAction ||
+            state.dissolving != null
+        ) return
+        val from = state.photos.indexOfFirst { it.id == anchorId }
+        val to = state.photos.indexOfFirst { it.id == currentId }
+        if (from < 0 || to < 0) return
+        val range = state.photos.subList(minOf(from, to), maxOf(from, to) + 1).map { it.id }
+        _uiState.value = state.copy(
+            selectedPhotoIds = applyDragSelectRange(dragBase, range, add = dragSelectAdd),
+        )
+    }
+
+    /** 拖选松手：清理本次拖选快照，保持在多选模式。 */
+    fun onDragSelectEnd() {
+        dragBase = emptySet()
+        dragAnchor = null
+    }
+
     /** 多选模式：点击缩略图切换选中状态 */
     fun onTogglePhotoSelection(photo: PhotoItem) {
         val state = _uiState.value
@@ -214,8 +293,23 @@ class TrashViewModel @Inject constructor(
         _uiState.value = state.copy(selectedPhotoIds = newSelected)
     }
 
+    /** 多选模式：全选 / 取消全选，保持在多选模式。 */
+    fun onToggleSelectAll() {
+        val state = _uiState.value
+        if (state.screenMode != TrashScreenMode.Selection || state.isProcessingAction || state.photos.isEmpty()) return
+        dragBase = emptySet()
+        dragAnchor = null
+        val allIds = state.photos.mapTo(LinkedHashSet()) { it.id }
+        val allSelected = state.selectedPhotoIds.containsAll(allIds)
+        _uiState.value = state.copy(
+            selectedPhotoIds = if (allSelected) emptySet() else allIds,
+        )
+    }
+
     /** 退出多选模式 */
     fun onExitSelectionMode() {
+        dragBase = emptySet()
+        dragAnchor = null
         _uiState.value = _uiState.value.copy(
             screenMode = TrashScreenMode.Grid,
             selectedPhotoIds = emptySet()
@@ -514,6 +608,8 @@ class TrashViewModel @Inject constructor(
 
     /** 全部批次结束后，只按原始快照里仍然留在垃圾桶的照片判断是不是清空。 */
     private suspend fun finishPermanentDelete(original: List<PhotoItem>, originalBytes: Long) {
+        dragBase = emptySet()
+        dragAnchor = null
         val still = observeTrashedPhotosUseCase().first().mapTo(HashSet()) { it.id }
         if (original.none { it.id in still }) {
             writePermissionRequested = false
@@ -617,6 +713,8 @@ class TrashViewModel @Inject constructor(
 
     /** 批量恢复成功：退出多选，回到网格 */
     private suspend fun handleBatchRestoreSuccess() {
+        dragBase = emptySet()
+        dragAnchor = null
         refreshPhotoLists()
         _uiState.value = _uiState.value.copy(
             screenMode = TrashScreenMode.Grid,
@@ -635,6 +733,8 @@ class TrashViewModel @Inject constructor(
      * 4. 存在残留：显示失败提示
      */
     private suspend fun handleEmptyTrashSuccess(snapshot: TrashDissolve) {
+        dragBase = emptySet()
+        dragAnchor = null
         // 先挂上溶解快照再刷新：否则刷新后列表先变空，空状态会闪一帧（P5 录屏 13-sheet 第 9 格）
         _uiState.value = _uiState.value.copy(dissolving = snapshot, justFreedBytes = snapshot.totalBytes)
         refreshPhotoLists()

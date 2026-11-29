@@ -15,6 +15,7 @@ enum DarkroomDimens {
     static let toolIcon: CGFloat = 18
     static let headerHeight: CGFloat = 84
     static let headerBottomPadding: CGFloat = 12
+    static let selSumHeight: CGFloat = 48
     /// 照片页顶栏（收藏 / 垃圾桶仍用上面的 84）。Android `HeaderHeight` / `HeaderBottomPadding`。
     static let photosHeaderHeight: CGFloat = 56
     static let photosHeaderBottom: CGFloat = 8

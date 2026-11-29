@@ -132,7 +132,7 @@ dHash（9×8 亮度 → 64 位、汉明距离）
 操作状态流转
 AppTrashStateDataSource 编码与解析（encodeEntry / parseEntry）
 AppTrashStateDataSource CRUD（upsert / remove / removeEntries / removeMissingEntries）
-清理页手势与舞台（ReviewGestureMathTest：阈值、方向锁定、松手判定、拖动缩放与去色、进入页亮度、越界阻尼只在会话首尾；ReviewStageStateTest：三页构成、跨天 CLOCK_TICK、离场与撤回位姿、小结页拖动、翻页钉住视频宿主）
+清理页手势与舞台（ReviewGestureMathTest：阈值、方向锁定、松手判定、拖动缩放与去色、进入页亮度、越界阻尼只在会话首尾；ReviewStageStateTest：三页构成、跨天 CLOCK_TICK、离场与撤回位姿、小结页拖动、翻页钉住视频宿主；PhotoGridHitTest：坐标命中与拖选方向锁 / 区间合并剔除）
 垃圾桶预览 PhotoPager 的轮播过渡参数（pageScale、pageAlpha、zIndex）、切页位置连续性、任意图片比例验证和稳定请求键（PhotoPagerLayoutTest，清理页不用 PhotoPager）
 视频时长格式（DurationFormatter：m:ss / h:mm:ss）
 RAW 扩展名与左下角一行（RawFileTest：dng / CR3 大小写、jpeg / heic / 无扩展名不是；RAW、动态、大小按有的用「 · 」连起来；`isHeavyStill` 把 RAW，以及不知道边长或长边超过 4096 的 PNG 当重图，长边不超过 4096 的 PNG 不是；`glanceKind` 区分原图、RAW 内嵌预览和系统缩略图；`stillFrame` 优先已经解好的更清楚图；`sharpStillSize` 是屏幕边长的 3 倍，至少 1）
@@ -152,9 +152,10 @@ iOS 压缩计划与编排（VideoCompressPlanTests、ReviewLedgerTests：尺寸�
 覆盖对象：
 
 ```text
-AllPhotosViewModel
+AllPhotosViewModel（含多选态直接横滑加选/反选与拖空松手退出）
 ReviewViewModel（当前页视频 / 动态照片 / 普通照片的 PlaybackTarget；读失败当成静态图；静音在这次进入里保持）
-TrashViewModel（预览视频与动态照片的 PlaybackTarget；切到普通照片后清空；退出预览仍保持静音）
+TrashViewModel（长按多选、直接横滑加选/反选、全选与取消全选保持多选、预览视频与动态照片的 PlaybackTarget；切到普通照片后清空；退出预览仍保持静音）
+iOS 领域纯函数（GestureRulesTests：含 GridDragSelectRules 方向锁、区间加减选与全选切换）
 SimilarViewModel（默认标记、改标记且扫描不覆盖、移走并记下仍留下的、已处理记录、都留下、全部移走、撤回、失败不出胶囊、撤回过期、start 只哈希一次、出过结果后后台重跑不回到比对中、对比页动态照片标在当前张、换张清掉、识别中换走不写到新张、读失败不当成动态照片）
 ```
 
@@ -3805,6 +3806,7 @@ App 在核心流程中崩溃
 - 「全部」一天 30 张：30 张都在 `photos` 里，`overflow` 为空，`selectableIds` 为 30。拖选和「全选」都是 30。批量移入垃圾桶传入这 30 张。
 - 那年今天仍只露出 8 张。拖选只覆盖屏幕上露出的格子。没展开时不含 overflow；展开后可以拖到这些格子。收起不清除已选。
 - 顶栏「已选 N」用 `selection.count`。
+- 「全部 · 日期分组」顶部还有随机一天引导卡时进入多选：卡片留在原位，其下照片的滚动位置不变。多选中点卡片和关闭都不生效。退出多选后这两处恢复。引导已关闭时，进入多选本来就不会动这块高度。
 
 ### 按天展开
 

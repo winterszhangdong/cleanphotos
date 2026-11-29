@@ -258,8 +258,8 @@ fun AllPhotosScreen(
     clearLeave.all = false
     clearLeave.today = false
     val activeInviteBanner = inviteBanner?.takeIf { it.coverItems.any { item -> item != null } }
+    // 多选不撤掉引导卡。撤掉会让整面墙按卡片高度上跳，长按第一张时手指底下的格子会挪走。
     val inviteVisibleInAllDateGrouped = uiState.viewMode == AllPhotosViewMode.DateGrouped &&
-        !selecting &&
         !uiState.unseenOnly &&
         !uiState.isLoading &&
         activeInviteBanner != null
@@ -635,7 +635,7 @@ fun AllPhotosScreen(
             SelectionActionBar(
                 visible = selecting,
                 allFavorite = selection.allSelectedFavorite,
-                enabled = !selection.isProcessing,
+                enabled = !selection.isProcessing && selection.selectedIds.isNotEmpty(),
                 onFavorite = selectionActions.onFavorite,
                 onMoveToTrash = selectionActions.onMoveToTrash,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -1022,14 +1022,25 @@ private fun PhotoList(
                 }
                 .photoGridGestures(
                     state = gridState,
-                    onTap = tapsSettled.whenSettled { id -> if (selecting) actions.onToggle(id) else onPhotoClick(id) },
+                    selecting = selecting,
+                    onTap = { id -> if (selecting) actions.onToggle(id) else openPhoto(id) },
                     onLongPress = { id ->
-                        val started = tapsSettled() && actions.onLongPress(id)
+                        val started = (selecting || tapsSettled()) && actions.onLongPress(id)
                         if (started) Haptics.longPress(view)
                         started
                     },
-                    onDrag = actions.onDrag,
+                    onDragStart = { id ->
+                        val started = actions.onSwipeStart(id)
+                        if (started) Haptics.hoverTick(view)
+                        started
+                    },
+                    onDrag = { anchor, current ->
+                        actions.onDrag(anchor, current)
+                        Haptics.hoverTick(view)
+                    },
+                    onDragEnd = actions.onDragEnd,
                     hitRects = hitRects,
+                    topEdgeInsetPx = { with(density) { topPadding.toPx() } },
                 ),
             horizontalArrangement = Arrangement.spacedBy(Dimens.GridGap),
             contentPadding = PaddingValues(top = topPadding, bottom = dockListBottomPadding()),
@@ -1045,6 +1056,7 @@ private fun PhotoList(
                         banner = banner,
                         onOpen = { onInviteOpen(banner) },
                         onDismiss = onInviteDismiss,
+                        interactive = !selecting,
                     )
                 }
             }

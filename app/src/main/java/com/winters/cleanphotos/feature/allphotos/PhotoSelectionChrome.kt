@@ -51,7 +51,10 @@ import com.winters.cleanphotos.domain.model.BatchActionType
 data class PhotoSelectionActions(
     /** 返回是否开始了多选拖选。 */
     val onLongPress: (Long) -> Boolean,
+    /** 已在多选中无需长按直接横向划选，返回是否开始拖选。 */
+    val onSwipeStart: (Long) -> Boolean = { false },
     val onDrag: (anchorId: Long, currentId: Long) -> Unit,
+    val onDragEnd: () -> Unit = {},
     val onToggle: (Long) -> Unit,
     val onToggleDay: (String) -> Unit,
     val onExit: () -> Unit,
@@ -61,7 +64,7 @@ data class PhotoSelectionActions(
     val onUndoExpired: (Long) -> Unit,
 ) {
     companion object {
-        val None = PhotoSelectionActions({ false }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {})
+        val None = PhotoSelectionActions({ false }, { false }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {})
     }
 }
 

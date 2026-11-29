@@ -86,7 +86,6 @@ struct TrashView: View {
                     selected: selected,
                     totalBytes: pendingDelete?.bytes ?? library.trashBytes,
                     oldestDays: oldestDaysNow(),
-                    selectedBytes: selectedBytes,
                     locale: loc,
                     pipeline: library.thumbnails,
                     deleting: pendingDelete != nil,
@@ -99,10 +98,12 @@ struct TrashView: View {
                             previewId = item.id
                         }
                     },
-                    onLongPressItem: { item in
+                    onSelectionChanged: { nextSelected, enterSelecting in
                         guard pendingDelete == nil else { return }
-                        selected.insert(item.id)
-                        selecting = true
+                        selected = nextSelected
+                        if selecting != enterSelecting {
+                            selecting = enterSelecting
+                        }
                     },
                     onEmptyTap: {
                         if pendingDelete == nil { confirmEmpty = true }
@@ -113,6 +114,15 @@ struct TrashView: View {
 
             VStack(spacing: 0) {
                 header
+                if selecting && !library.trashItems.isEmpty && dissolve == nil {
+                    TrashSelectionSummaryView(
+                        selectedBytes: selectedBytes,
+                        allSelected: allSelected,
+                        enabled: pendingDelete == nil,
+                        locale: loc,
+                        onToggleSelectAll: toggleSelectAll
+                    )
+                }
                 Spacer()
             }
 
@@ -136,6 +146,15 @@ struct TrashView: View {
         .animation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short), value: toast)
         .environment(\.locale, loc)
         .onChange(of: confirmEmpty) { _, v in dimTabBar = v }
+        .onChange(of: library.trashItems.map(\.id)) { _, ids in
+            let valid = Set(ids)
+            let pruned = selected.intersection(valid)
+            if pruned != selected { selected = pruned }
+            if ids.isEmpty && selecting {
+                selecting = false
+                selected = []
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .cleanphotosHarnessTrashPreview)) { _ in
             if previewId == nil { previewId = library.trashItems.first?.id }
         }
@@ -170,6 +189,15 @@ struct TrashView: View {
 
     private var selectedBytes: Int64 {
         selected.reduce(Int64(0)) { $0 + bytes(of: $1) }
+    }
+
+    private var allSelected: Bool {
+        GridDragSelectRules.isAllSelected(selected: selected, allIds: library.trashItems.map(\.id))
+    }
+
+    private func toggleSelectAll() {
+        guard pendingDelete == nil else { return }
+        selected = GridDragSelectRules.toggleSelectAll(selected: selected, allIds: library.trashItems.map(\.id))
     }
 
     /// 最早一张移入已满 30 个 24 小时日时返回整天数，否则 nil（副文字保持 free_sub）。

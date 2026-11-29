@@ -166,6 +166,23 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         return g
     }()
 
+    private lazy var dragSelectPanRecognizer: GridDragSelectPanRecognizer = {
+        let g = GridDragSelectPanRecognizer(target: self, action: #selector(handleSwipeSelect(_:)))
+        g.targetScrollView = collectionView
+        g.isSwipeSelectEnabled = { [weak self] in
+            guard let self else { return false }
+            return self.config.selecting
+                && !self.config.isLoading
+                && !self.config.menuOpen
+                && !self.config.showLanguageSheet
+                && (!self.dragActive || self.activeDragRecognizer === self.dragSelectPanRecognizer)
+        }
+        g.canBeginAt = { [weak self] point in
+            self?.photoItem(at: point, strictVertical: true) != nil
+        }
+        return g
+    }()
+
     private final class AutoScrollProxy: NSObject {
         weak var owner: PhotosGridView?
         @objc func tick() {
@@ -175,9 +192,12 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     private var dragActive = false
+    private weak var activeDragRecognizer: UIGestureRecognizer?
     private var dragAnchorIndex: Int?
     private var dragLastId: String?
     private var dragBaseSelection: Set<String> = []
+    private var dragSelectAdd = true
+    private var lastEmittedSelection: Set<String>?
     nonisolated(unsafe) private var autoScrollLink: CADisplayLink?
     private var autoScrollProxy: AutoScrollProxy?
 
@@ -220,6 +240,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         collectionView.delegate = self
         collectionView.prefetchDataSource = self
         collectionView.addGestureRecognizer(longPressRecognizer)
+        collectionView.addGestureRecognizer(dragSelectPanRecognizer)
 
         addSubview(collectionView)
     }
@@ -418,7 +439,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             return "\(year.id)[\(days)]"
         }.joined(separator: ";")
         let flatSig = "\(cfg.page.flat.first?.id ?? "")-\(cfg.page.flat.last?.id ?? "")-\(cfg.page.flat.count)"
-        let inviteSig = (cfg.scope == .all && !cfg.immersive && !cfg.selecting) ? (cfg.randomDayInvite?.candidate.dayKey ?? "") : ""
+        let inviteSig = (cfg.scope == .all && !cfg.immersive) ? (cfg.randomDayInvite?.candidate.dayKey ?? "") : ""
         return "\(cfg.scope.rawValue)|\(cfg.immersive)|\(cfg.expandedDayId ?? "")|\(cfg.page.visibleCount)|\(cfg.chromeHeight)|\(inviteSig)|\(flatSig)|\(groupSig)"
     }
 
@@ -457,7 +478,8 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
                 }
             }
         } else {
-            if config.scope == .all, !config.selecting, let invite = config.randomDayInvite {
+            // 多选不撤掉引导卡。撤掉会让整面墙按卡片高度上跳，长按第一张时手指底下的格子会挪走。
+            if config.scope == .all, let invite = config.randomDayInvite {
                 nextStartRows.append(0)
                 nextSections.append(.randomDayInvite(invite))
                 specs.append(.init(kind: .banner(height: RandomDayInviteBanner.sliceHeight)))
@@ -609,6 +631,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
             case .randomDayInvite(let banner):
                 if let cell = collectionView.cellForItem(at: ip) as? RandomDayInviteCell {
                     cell.updateMeta(banner: config.randomDayInvite ?? banner, chinese: config.chinese, locale: config.locale)
+                    cell.setInteractive(!config.selecting)
                 }
             case .year:
                 break
@@ -649,12 +672,14 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
                 locale: config.locale,
                 pipeline: pipeline
             )
+            cell.setInteractive(!config.selecting)
             cell.onOpen = { [weak self] in
-                guard let self, self.tapsAllowed() else { return }
+                guard let self, !self.config.selecting, self.tapsAllowed() else { return }
                 self.onTapRandomDayInvite?()
             }
             cell.onDismiss = { [weak self] in
-                self?.onDismissRandomDayInvite?()
+                guard let self, !self.config.selecting else { return }
+                self.onDismissRandomDayInvite?()
             }
             return cell
         case .year(let year):
@@ -898,7 +923,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         prefetch.stopCaching(assets)
     }
 
-    // MARK: Long Press Drag-Select + Edge Auto-Scroll
+    // MARK: Long Press & Swipe Drag-Select + Edge Auto-Scroll
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         false
@@ -907,7 +932,8 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
         switch g.state {
         case .began:
-            guard !config.isLoading, !config.menuOpen, !config.showLanguageSheet,
+            guard !dragActive,
+                  !config.isLoading, !config.menuOpen, !config.showLanguageSheet,
                   !collectionView.isDecelerating,
                   config.selecting || tapsAllowed(),
                   let hit = photoItem(at: g.location(in: collectionView), strictVertical: true),
@@ -917,25 +943,84 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
                 return
             }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            dragActive = true
-            dragAnchorIndex = anchorIdx
-            dragLastId = hit.id
-            dragBaseSelection = config.selecting ? config.selected : []
-            suppressTapUntil = .greatestFiniteMagnitude
-            collectionView.panGestureRecognizer.isEnabled = false
-            collectionView.panGestureRecognizer.isEnabled = true
-            collectionView.isScrollEnabled = false
-            onDragSelectActiveChanged?(true)
-            let initialSel = dragBaseSelection.union([hit.id])
-            onSelectionChanged?(initialSel, true)
-            startAutoScroll()
+            beginDragSelect(recognizer: g, anchor: hit, anchorIdx: anchorIdx, add: true, initialPoint: nil)
         case .changed:
-            guard dragActive else { return }
+            guard dragActive, activeDragRecognizer === g else { return }
             updateDragSelection(at: g.location(in: collectionView))
         case .ended, .cancelled, .failed:
-            finishDragSelect()
+            if activeDragRecognizer === g {
+                finishDragSelect()
+            }
         default:
             break
+        }
+    }
+
+    @objc private func handleSwipeSelect(_ g: GridDragSelectPanRecognizer) {
+        switch g.state {
+        case .began:
+            guard !dragActive,
+                  config.selecting,
+                  !config.isLoading, !config.menuOpen, !config.showLanguageSheet,
+                  !collectionView.isDecelerating,
+                  let hit = photoItem(at: g.startPointInView, strictVertical: true),
+                  let anchorIdx = photoIndexById[hit.id] else {
+                g.isEnabled = false
+                g.isEnabled = true
+                return
+            }
+            let add = !config.selected.contains(hit.id)
+            UISelectionFeedbackGenerator().selectionChanged()
+            beginDragSelect(
+                recognizer: g,
+                anchor: hit,
+                anchorIdx: anchorIdx,
+                add: add,
+                initialPoint: g.location(in: collectionView)
+            )
+        case .changed:
+            guard dragActive, activeDragRecognizer === g else { return }
+            updateDragSelection(at: g.location(in: collectionView))
+        case .ended, .cancelled, .failed:
+            if activeDragRecognizer === g {
+                finishDragSelect()
+            }
+        default:
+            break
+        }
+    }
+
+    private func beginDragSelect(
+        recognizer: UIGestureRecognizer,
+        anchor: PhotoItem,
+        anchorIdx: Int,
+        add: Bool,
+        initialPoint: CGPoint?
+    ) {
+        if recognizer === longPressRecognizer {
+            dragSelectPanRecognizer.isEnabled = false
+            dragSelectPanRecognizer.isEnabled = true
+        } else {
+            longPressRecognizer.isEnabled = false
+            longPressRecognizer.isEnabled = true
+        }
+        dragActive = true
+        activeDragRecognizer = recognizer
+        dragAnchorIndex = anchorIdx
+        dragLastId = anchor.id
+        dragBaseSelection = config.selecting ? config.selected : []
+        dragSelectAdd = add
+        suppressTapUntil = .greatestFiniteMagnitude
+        collectionView.panGestureRecognizer.isEnabled = false
+        collectionView.panGestureRecognizer.isEnabled = true
+        collectionView.isScrollEnabled = false
+        onDragSelectActiveChanged?(true)
+        let initialSel = add ? dragBaseSelection.union([anchor.id]) : dragBaseSelection.subtracting([anchor.id])
+        lastEmittedSelection = initialSel
+        onSelectionChanged?(initialSel, true)
+        startAutoScroll()
+        if let initialPoint {
+            updateDragSelection(at: initialPoint)
         }
     }
 
@@ -948,11 +1033,19 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         let lo = min(anchorIdx, toIdx)
         let hi = max(anchorIdx, toIdx)
         var next = dragBaseSelection
-        next.reserveCapacity(dragBaseSelection.count + (hi - lo + 1))
-        for idx in lo...hi {
-            next.insert(drawnOrder[idx].id)
+        if dragSelectAdd {
+            next.reserveCapacity(dragBaseSelection.count + (hi - lo + 1))
+            for idx in lo...hi {
+                next.insert(drawnOrder[idx].id)
+            }
+        } else {
+            for idx in lo...hi {
+                next.remove(drawnOrder[idx].id)
+            }
         }
-        if next != config.selected {
+        let current = lastEmittedSelection ?? config.selected
+        if next != current {
+            lastEmittedSelection = next
             UISelectionFeedbackGenerator().selectionChanged()
             onSelectionChanged?(next, true)
         }
@@ -960,14 +1053,21 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
 
     private func finishDragSelect() {
         guard dragActive else { return }
+        let finalSelected = lastEmittedSelection ?? config.selected
+        let shouldExit = config.selecting && finalSelected.isEmpty
         dragActive = false
+        activeDragRecognizer = nil
         dragAnchorIndex = nil
         dragLastId = nil
         dragBaseSelection.removeAll(keepingCapacity: false)
+        lastEmittedSelection = nil
         stopAutoScroll()
         collectionView.isScrollEnabled = true
         suppressTapUntil = CACurrentMediaTime() + 0.3
         onDragSelectActiveChanged?(false)
+        if shouldExit {
+            onSelectionChanged?([], false)
+        }
     }
 
     private func startAutoScroll() {
@@ -988,10 +1088,10 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     private func tickAutoScroll() {
-        guard dragActive else { return }
-        let inSelf = longPressRecognizer.location(in: self)
-        let edge: CGFloat = 64
-        let maxStep: CGFloat = 14
+        guard dragActive, let recognizer = activeDragRecognizer else { return }
+        let inSelf = recognizer.location(in: self)
+        let edge = GridDragSelectRules.edgeZone
+        let maxStep = GridDragSelectRules.maxAutoScrollStep
         let top = safeAreaInsets.top + config.pinY
         let bottom = bounds.height - safeAreaInsets.bottom
         var step: CGFloat = 0
@@ -1009,7 +1109,7 @@ final class PhotosGridView: UIView, UICollectionViewDataSource, UICollectionView
         programmaticScroll = true
         collectionView.contentOffset.y = nextY
         programmaticScroll = false
-        updateDragSelection(at: longPressRecognizer.location(in: collectionView))
+        updateDragSelection(at: recognizer.location(in: collectionView))
     }
 
     private func photoItem(at contentPoint: CGPoint, strictVertical: Bool) -> PhotoItem? {
