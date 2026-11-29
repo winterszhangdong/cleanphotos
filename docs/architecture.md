@@ -486,7 +486,7 @@ ReviewTutorial        首次教学
 * 清理页不用 `HorizontalPager`，也不用 `ui/photopager`。三页放在同一个 Box 里，每页用 `key(page.key)` 保持同一个组合节点，角色变化（下一张 → 当前 → 离场）不重建图片请求。
 * 左右翻页松手决定翻页后，`ReviewStageState` 先在本地切到目标页，再用 `onPageSettled` 通知 ViewModel；ViewModel 的序列异步重建，本地用单调序号判断是否要采用 ViewModel 的页（见 `docs/interaction.md`「快速连续滑动」）。
 * `ReviewViewModel` 在当前页变化时算出 `PlaybackTarget?` 和本次进入的静音状态，放进 `ReviewUiState`。视频立刻给出地址；图片先清空再异步识别，识别完若已不是当前页则丢弃。读失败打日志并当成静态图。ExoPlayer 留在 `ReviewScreen`。离场飞行和左右翻页都用 `playbackPinnedKey` 把播放器留在离开的那一页（左右滑时这一页会变成 Previous / Next，弹簧落定前继续画定格帧）。离场主体结束或横向弹簧落定后再交给新的当前页。没钉住时，只有 `engine.media` 和 `uiState.playback` 是同一个目标、并且地址就是这一页，才把 TextureView 挂上去。
-* 压缩挂在进程级控制器和前台服务上，不跟清理页 ViewModel 一起取消。API 35+ 的前台服务类型是 `mediaProcessing`，API 34 是 `dataSync`，更低版本是普通前台服务。清单声明 `FOREGROUND_SERVICE` 以及 34/35 的类型权限。轨道信息在开压时用提取器读，不进网格的 `PhotoItem` 查询。成功后账本原位换成新视频。
+* 压缩挂在进程级控制器和前台服务上，不跟清理页 ViewModel 一起取消。API 35+ 的前台服务类型是 `mediaProcessing`，API 34 是 `dataSync`，更低版本是普通前台服务。清单声明 `FOREGROUND_SERVICE` 以及 34/35 的类型权限，另有 `POST_NOTIFICATIONS`（13+ 在压缩确认后申请，见权限设计）。轨道信息在开压时用提取器读，不进网格的 `PhotoItem` 查询。成功后账本原位换成新视频。
 * iOS 清理页左右位移在 `ReviewDragModel`，不写在 `ReviewView` 的 `@State` 上。手指移动和落定弹簧只让 `HorizontalFollow` 改已经画好的图层（`visualEffect` 平移 + 邻页亮度），进度条和顶栏不跟着重算。翻页先换下标，再用 `ReviewPageShift` 把位移接上，弹簧收回 0。返回钮的模糊在进入清理页时建好并 `isHidden`，点开详情只改透明度；文件名和大小在翻到这张时预取。单击抬手后再等 120ms 才切换详情或播放控件。这 120ms 里若认成双击或开始拖动就取消。已经出现之后，双击仍把这一下无动画撤回去。安卓仍等系统双击超时。
 * iOS 图库还在分批读取时，照片页和收藏页先不进入清理，避免会话停在首屏那一批。
 
@@ -605,6 +605,8 @@ Android 8–10 永久删除（maxSdkVersion 29，配合 `requestLegacyExternalSt
 ```
 
 清空垃圾桶时 `MediaStoreTrashDataSource` 若缺这项权限，返回 `Failure(WritePermissionRequired)`；`TrashViewModel` 发出 `RequestWritePermission`，同意后重试一次，拒绝则提示错误。Android 11+ 走 `createDeleteRequest`。targetSdk 36 下 `createDeleteRequest`、`createWriteRequest`、`createFavoriteRequest` 每次最多 2000 个 URI，多出来的下一次系统确认再交，不能丢掉。用户拒绝当前这批删除后，后面的不再请求，已经删掉的前批保留，未确认的仍在垃圾桶；释放空间只累计刷新后确实消失的照片。直接 `ContentResolver.delete`（Android 8–10）没有这道 2000 上限。
+
+Android 13 及以上，压缩确认后若还没允许也还没拒绝过，清理页弹出系统 `POST_NOTIFICATIONS` 询问。允许或拒绝都开始压缩。允许后进度通知走 `NotificationManager.notify`；拒绝后不再 `notify`，前台服务仍 `startForeground`，页内百分比和取消还在，离开清理页后通知栏没有这条。已经允许或已经拒绝不再问。12 及以下没有这项运行时权限。
 
 权限状态必须在首页处理。
 

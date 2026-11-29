@@ -72,6 +72,14 @@ class PermissionPolicyTest {
     }
 
     @Test
+    fun compressNotificationAsksOnlyBeforeTheFirstDecision() {
+        assertFalse(shouldAskCompressNotification(32, granted = false, deniedBefore = false))
+        assertTrue(shouldAskCompressNotification(33, granted = false, deniedBefore = false))
+        assertFalse(shouldAskCompressNotification(33, granted = true, deniedBefore = false))
+        assertFalse(shouldAskCompressNotification(36, granted = false, deniedBefore = true))
+    }
+
+    @Test
     fun videoReadableWithVideoPermissionOrPartialOrLegacyStorage() {
         val video = Manifest.permission.READ_MEDIA_VIDEO
         val partial = Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED

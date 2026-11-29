@@ -39,7 +39,7 @@
 
 ## 权限
 
-应用只申请读取照片和视频（Android 13+ 为 `READ_MEDIA_IMAGES` 和 `READ_MEDIA_VIDEO`，Android 14+ 另有部分访问的 `READ_MEDIA_VISUAL_USER_SELECTED`，Android 12L 及以下为 `READ_EXTERNAL_STORAGE`）。Android 10+ 会附带可选的 `ACCESS_MEDIA_LOCATION`，仅用于在离线内置地名表（`places_v1.bin`）中为「随机一天」查找城市/县区名，拒绝后静默不显示地名。Android 8–10 上第一次清空垃圾桶时会额外申请 `WRITE_EXTERNAL_STORAGE`，这些版本删除照片需要它；Android 11+ 改用系统删除确认弹窗。清单未声明 `INTERNET`，也没有任何统计。收藏、垃圾桶和整理记录写在本机 DataStore，照片文件留在系统相册里，直到清空垃圾桶。详见 [隐私说明](PRIVACY.md)。
+应用只申请读取照片和视频（Android 13+ 为 `READ_MEDIA_IMAGES` 和 `READ_MEDIA_VIDEO`，Android 14+ 另有部分访问的 `READ_MEDIA_VISUAL_USER_SELECTED`，Android 12L 及以下为 `READ_EXTERNAL_STORAGE`）。Android 10+ 会附带可选的 `ACCESS_MEDIA_LOCATION`，仅用于在离线内置地名表（`places_v1.bin`）中为「随机一天」查找城市/县区名，拒绝后静默不显示地名。Android 8–10 上第一次清空垃圾桶时会额外申请 `WRITE_EXTERNAL_STORAGE`，这些版本删除照片需要它；Android 11+ 改用系统删除确认弹窗。Android 13 及以上，确认压缩后若还没允许也还没拒绝过，会再问一次系统通知权限，用来在离开清理页后于通知栏显示进度和取消。拒绝也照常开始：人还在这一页时百分比和取消都在，离开后通知栏里没有这条。已经允许或已经拒绝，以后不再问。划掉询问不算拒绝，下次确认还会问。Android 12 及以下不询问。清单未声明 `INTERNET`，也没有任何统计。收藏、垃圾桶和整理记录写在本机 DataStore，照片文件留在系统相册里，直到清空垃圾桶。详见 [隐私说明](PRIVACY.md)。
 
 ## 从源码构建
 

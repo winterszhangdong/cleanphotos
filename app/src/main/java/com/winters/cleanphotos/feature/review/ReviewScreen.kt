@@ -4,10 +4,13 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import com.winters.cleanphotos.core.text.asString
 import com.winters.cleanphotos.R
 import androidx.compose.ui.res.stringResource
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -96,6 +99,7 @@ import com.winters.cleanphotos.core.media.PlaybackCenterButton
 import com.winters.cleanphotos.core.media.PlaybackProgressRow
 import com.winters.cleanphotos.core.media.PlaybackSurface
 import com.winters.cleanphotos.core.media.rememberPlaybackEngine
+import com.winters.cleanphotos.core.permission.PermissionChecker
 import com.winters.cleanphotos.domain.model.DetailsMode
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoActionType
@@ -142,6 +146,14 @@ fun ReviewScreen(
     val view = LocalView.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var pendingCompressId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        val id = pendingCompressId ?: return@rememberLauncherForActivityResult
+        pendingCompressId = null
+        onCompress(id)
+    }
     val stage = remember { ReviewStageState(scope) }
     val engine = rememberPlaybackEngine()
     var manualDetails by remember { mutableStateOf(false) }
@@ -652,7 +664,15 @@ fun ReviewScreen(
                         onDismiss = { askCompress = false },
                         onConfirm = {
                             askCompress = false
-                            onCompress(currentPhoto.id)
+                            val id = currentPhoto.id
+                            // 还没问过才弹系统通知。允许、拒绝，或系统不再弹出，都接着开始压缩。
+                            if (PermissionChecker.shouldAskCompressNotification(context)) {
+                                pendingCompressId = id
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                pendingCompressId = null
+                                onCompress(id)
+                            }
                         },
                     )
                 }

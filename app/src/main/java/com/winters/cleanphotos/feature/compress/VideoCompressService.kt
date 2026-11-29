@@ -1,14 +1,18 @@
 package com.winters.cleanphotos.feature.compress
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.ApiTier
 import dagger.hilt.android.AndroidEntryPoint
@@ -36,6 +40,13 @@ class VideoCompressService : Service() {
     fun showProgress(percent: Int) {
         if (percent == shownPercent) return
         shownPercent = percent
+        // 13 及以上没允许通知时，这次更新不会进通知栏。不能无检查地 notify，Lint 会让构建失败。
+        // 进程仍由 startForeground 保住，页内百分比照常走。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(percent))
     }

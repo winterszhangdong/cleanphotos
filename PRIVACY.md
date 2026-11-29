@@ -15,6 +15,7 @@ CleanPhotos works entirely on your device.
   - `READ_MEDIA_VISUAL_USER_SELECTED` (Android 14+) so you can grant access to selected photos only.
   - `ACCESS_MEDIA_LOCATION` (optional, Android 10+) to read embedded photo/video coordinates strictly on-device and look up city/county names in the bundled offline index (`places_v1.bin`) for the "Random day" feature. If denied, "Random day" simply omits place names; locations never leave the device.
   - `WRITE_EXTERNAL_STORAGE` (Android 8–10 only), requested when you first empty the trash, so the app can delete the photos you confirmed. Android 11+ shows the system delete confirmation instead.
+  - `POST_NOTIFICATIONS` (Android 13+), requested the first time you confirm a video compress, so progress and cancel can appear in the notification shade after you leave the page. Denying it does not stop the compress; the app simply does not post that notification. Later compresses do not ask again. Android 12 and below has no such prompt.
 - **What is stored, on the device only** (Jetpack DataStore, `cleanphotos_preferences`):
   - IDs of photos you favorited, moved to the in-app trash (with the time moved), or have seen;
   - whether the first-use tutorial was shown, whether the one-time Random Day invite card was dismissed (`has_seen_random_day_invite`), and a count of successful up and down swipes (the screen no longer uses it to draw hints);
@@ -38,6 +39,7 @@ Questions: open an issue at <https://github.com/winterszhangdong/cleanphotos/iss
   - `READ_MEDIA_VISUAL_USER_SELECTED`（Android 14+），可以只授权部分照片；
   - `ACCESS_MEDIA_LOCATION`（可选，Android 10+），仅在本地读取照片和视频内置经纬度，并通过离线安装包内的地名表（`places_v1.bin`）在「随机一天」展示城市/县区名；拒绝该权限仅隐藏地名、不阻塞使用，App 没有联网权限，不会上传或共享任何位置；
   - `WRITE_EXTERNAL_STORAGE`（仅 Android 8–10），第一次清空垃圾桶时申请，用于删除你确认过的照片。Android 11+ 改用系统删除确认。
+  - `POST_NOTIFICATIONS`（Android 13+），第一次确认压缩视频时申请，用来在离开清理页后于通知栏显示进度和取消。拒绝不停止压缩，只是不发这条通知。已经允许或已经拒绝，以后不再问。Android 12 及以下没有这次询问。
 - **只存在本机的数据**（Jetpack DataStore，`cleanphotos_preferences`）：
   - 你收藏、移入 App 内垃圾桶（含移入时间）和看过的照片 ID；
   - 是否看过首次教学、是否已关闭「随机一天」一次性首页引导卡（`has_seen_random_day_invite`），以及累计成功上下滑的次数（界面不再用它画提示）；

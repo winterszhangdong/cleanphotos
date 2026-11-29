@@ -1,9 +1,12 @@
 package com.winters.cleanphotos.core.permission
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 object PermissionChecker {
@@ -41,6 +44,22 @@ object PermissionChecker {
     fun hasLegacyWritePermission(context: Context): Boolean =
         legacyWritePermission?.let { granted(context, it) } ?: true
 
+    /**
+     * 压缩确认之后要不要弹出系统通知询问。
+     * 12 及以下没有这项权限。已经允许，或系统记得已经拒绝过，都不再问。
+     * 还没问过才问。划掉对话框不算拒绝，下次确认还会问。
+     */
+    fun shouldAskCompressNotification(context: Context): Boolean {
+        val activity = context.findActivity()
+        val deniedBefore = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        return shouldAskCompressNotification(
+            sdkInt = Build.VERSION.SDK_INT,
+            granted = granted(context, Manifest.permission.POST_NOTIFICATIONS),
+            deniedBefore = deniedBefore,
+        )
+    }
+
     /** 「只选部分照片」只在 Android 14+ 出现。 */
     val supportsPartialAccess: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
@@ -72,6 +91,12 @@ internal fun isVideoReadable(sdkInt: Int, isGranted: (String) -> Boolean): Boole
     return isGranted(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
+internal fun shouldAskCompressNotification(sdkInt: Int, granted: Boolean, deniedBefore: Boolean): Boolean {
+    if (sdkInt < Build.VERSION_CODES.TIRAMISU) return false
+    if (granted || deniedBefore) return false
+    return true
+}
+
 internal fun isMediaLocationGranted(sdkInt: Int, isGranted: (String) -> Boolean): Boolean =
     if (sdkInt >= Build.VERSION_CODES.Q) isGranted(Manifest.permission.ACCESS_MEDIA_LOCATION) else true
 
@@ -94,6 +119,12 @@ internal fun permissionsToRequest(sdkInt: Int): Array<String> =
         )
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private fun requiredPermission(sdkInt: Int): String =
     if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
