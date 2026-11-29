@@ -287,8 +287,7 @@ final class ReviewSessionModel: ObservableObject {
         }
         var summaries: [String: DaySummary] = [:]
         if let summaryDay {
-            var monthCache: [String: (days: [MonthDayState], done: Int, withPhotos: Int)] = [:]
-            summaries[summaryDay] = buildSummary(summaryDay, library: library, monthCache: &monthCache)
+            summaries[summaryDay] = buildSummary(summaryDay, library: library)
         }
         pages = ReviewPageList(keys: core.pages, photos: photosById, summaries: summaries)
         lastPublishedRevision = core.pagesRevision
@@ -296,7 +295,7 @@ final class ReviewSessionModel: ObservableObject {
         currentKey = core.currentKey
     }
 
-    private func buildSummary(_ day: String, library: PhotoLibraryService?, monthCache: inout [String: (days: [MonthDayState], done: Int, withPhotos: Int)]) -> DaySummary {
+    private func buildSummary(_ day: String, library: PhotoLibraryService?) -> DaySummary {
         let ledger = core.ledger
         var tally = DayTally.of(ledger, day: day)
         // 只读内存已缓存的大小，不在翻页/处理时阻塞主线程查 PHAssetResource
@@ -308,11 +307,9 @@ final class ReviewSessionModel: ObservableObject {
         let seen = library?.seen.seenIds ?? []
         let unseen = nextPhotos.filter { !seen.contains($0.id) && !ledger.viewed.contains($0.id) }.count
         let monthKey = String(day.prefix(7))
-        let month: (days: [MonthDayState], done: Int, withPhotos: Int)
-        if let m = monthCache[monthKey] { month = m } else {
-            var byDay: [String: [String]] = [:]
-            var processed = Set<String>()
-            if let monthBucket = monthIndex?[monthKey] {
+        var byDay: [String: [String]] = [:]
+        var processed = Set<String>()
+        if let monthBucket = monthIndex?[monthKey] {
                 for (dayKey, ids) in monthBucket {
                     var validIds: [String] = []
                     for id in ids {
@@ -337,10 +334,8 @@ final class ReviewSessionModel: ObservableObject {
                     }
                 }
             }
-            month = MonthProgressBuilder.build(monthOf: day, photosByDay: byDay, processed: processed,
+        let month = MonthProgressBuilder.build(monthOf: day, photosByDay: byDay, processed: processed,
                                                seen: seen.union(ledger.viewed), today: Self.dayKey(Date()))
-            monthCache[monthKey] = month
-        }
         let date = ledger.photosOfDay(day).first.flatMap { photosById[$0.id]?.creationDate } ?? Date()
         return DaySummary(dayId: day, date: date, tally: tally, month: month.days, monthDone: month.done,
                           monthWithPhotos: month.withPhotos, nextDayId: nextDay, nextDayCoverId: nextPhotos.first?.id,

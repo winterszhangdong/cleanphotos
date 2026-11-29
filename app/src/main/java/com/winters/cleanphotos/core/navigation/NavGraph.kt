@@ -280,9 +280,7 @@ fun NavGraph(
 
                     composable(NavRoutes.TRASH) { e ->
                         DockEntry(e, this) { _ ->
-                            TrashRoute(
-                                onNavigateBack = { e.ifCurrent { navController.popBackStack() } },
-                            )
+                            TrashRoute()
                         }
                     }
                 }

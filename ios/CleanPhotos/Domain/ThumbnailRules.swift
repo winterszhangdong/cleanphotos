@@ -26,13 +26,6 @@ enum ThumbnailCacheKey {
     }
 }
 
-/// 滑动预取窗口的增量差集：只对新增资产开缓存，只对移出窗口资产停缓存。
-enum ThumbnailWindowDiff {
-    static func delta(previous: Set<String>, next: Set<String>) -> (start: Set<String>, stop: Set<String>) {
-        (next.subtracting(previous), previous.subtracting(next))
-    }
-}
-
 /// 解码后缩略图几何尺寸规则：按短边缩放到目标像素（永不放大），长边超过 `maxAspect` 时居中裁切以封顶单张内存。
 enum ThumbnailSizeRule {
     struct DecodedGeometry: Equatable {

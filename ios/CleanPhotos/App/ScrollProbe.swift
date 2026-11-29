@@ -19,14 +19,9 @@ final class ScrollProbe: NSObject {
     private var lastEvent: CFTimeInterval = 0
     private var expected: Double = 1.0 / 120
 
-    private var tileKVO = 0
-    private var tileLayout = 0
-    private var convertSec = 0.0
     private var offsetCB = 0
-    private var geoCB = 0
     private var ingestCB = 0
     private var ingestSec = 0.0
-    private var tasks = 0
     private var thumbMain = 0
     private var thumbDegraded = 0
     private var thumbFinal = 0
@@ -40,47 +35,14 @@ final class ScrollProbe: NSObject {
     private var maxInterval = 0.0
     private var movingMax = 0.0
     private var movingIntervals: [Double] = []
-    private var sumTileKVO = 0
-    private var sumTileLayout = 0
-    private var sumConvert = 0.0
     private var sumOffset = 0
-    private var sumGeo = 0
-    private var sumIngestN = 0
     private var sumIngest = 0.0
-    private var sumTasks = 0
     private var sumThumb = 0
-    private var dropTileKVO = 0
-    private var dropTileLayout = 0
-    private var dropConvert = 0.0
     private var dropOffset = 0
-    private var dropGeo = 0
     private var dropIngest = 0.0
-    private var dropTasks = 0
     private var dropThumb = 0
     private var sessionStart: CFTimeInterval = 0
-    private var aliveSinks = 0
     private var open = false
-
-    func sinkAlive(_ delta: Int) {
-        guard Self.enabled else { return }
-        aliveSinks += delta
-    }
-
-    /// 格子在滚动偏移变化时做的坐标转换。
-    func tileFromOffset(convert seconds: Double) {
-        guard Self.enabled else { return }
-        arm()
-        tileKVO += 1
-        convertSec += seconds
-    }
-
-    /// 格子布局时做的坐标转换（新格子出现，不是每帧）。
-    func tileFromLayout(convert seconds: Double) {
-        guard Self.enabled else { return }
-        arm()
-        tileLayout += 1
-        convertSec += seconds
-    }
 
     func offsetCallback() {
         guard Self.enabled else { return }
@@ -88,23 +50,11 @@ final class ScrollProbe: NSObject {
         offsetCB += 1
     }
 
-    func geometry() {
-        guard Self.enabled else { return }
-        arm()
-        geoCB += 1
-    }
-
     func ingest(_ seconds: Double) {
         guard Self.enabled else { return }
         arm()
         ingestCB += 1
         ingestSec += seconds
-    }
-
-    func taskSpawn() {
-        guard Self.enabled else { return }
-        arm()
-        tasks += 1
     }
 
     nonisolated static func thumb(main: Bool, degraded: Bool) {
@@ -139,22 +89,11 @@ final class ScrollProbe: NSObject {
             maxInterval = 0
             movingMax = 0
             movingIntervals.removeAll(keepingCapacity: true)
-            sumTileKVO = 0
-            sumTileLayout = 0
-            sumConvert = 0
             sumOffset = 0
-            sumGeo = 0
-            sumIngestN = 0
             sumIngest = 0
-            sumTasks = 0
             sumThumb = 0
-            dropTileKVO = 0
-            dropTileLayout = 0
-            dropConvert = 0
             dropOffset = 0
-            dropGeo = 0
             dropIngest = 0
-            dropTasks = 0
             dropThumb = 0
         }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -171,7 +110,7 @@ final class ScrollProbe: NSObject {
             let exp = l.targetTimestamp - l.timestamp
             if exp > 0 { expected = exp }
             let dropped = iv > exp * 1.5
-            let moving = tileKVO > 0 || offsetCB > 0
+            let moving = offsetCB > 0
             frames += 1
             if iv > maxInterval { maxInterval = iv }
             if moving {
@@ -179,14 +118,8 @@ final class ScrollProbe: NSObject {
                 movingIntervals.append(iv)
                 if iv > movingMax { movingMax = iv }
             }
-            sumTileKVO += tileKVO
-            sumTileLayout += tileLayout
-            sumConvert += convertSec
             sumOffset += offsetCB
-            sumGeo += geoCB
-            sumIngestN += ingestCB
             sumIngest += ingestSec
-            sumTasks += tasks
             let thumbs = thumbDegraded + thumbFinal
             sumThumb += thumbs
             if dropped {
@@ -196,24 +129,14 @@ final class ScrollProbe: NSObject {
                     movingDrops += 1
                     movingHitch += iv - exp
                 }
-                dropTileKVO += tileKVO
-                dropTileLayout += tileLayout
-                dropConvert += convertSec
                 dropOffset += offsetCB
-                dropGeo += geoCB
                 dropIngest += ingestSec
-                dropTasks += tasks
                 dropThumb += thumbs
             }
         }
-        tileKVO = 0
-        tileLayout = 0
-        convertSec = 0
         offsetCB = 0
-        geoCB = 0
         ingestCB = 0
         ingestSec = 0
-        tasks = 0
         thumbMain = 0
         thumbDegraded = 0
         thumbFinal = 0
@@ -234,7 +157,7 @@ final class ScrollProbe: NSObject {
         let sorted = movingIntervals.sorted()
         let p95 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
         let line = String(
-            format: "[cpscroll] page=%@ frames=%d moving=%d dur=%.2fs hz=%.0f drops=%d movingDrops=%d hitchMs=%.1f movingHitchMs=%.1f movingRatio=%.1fms/s maxMs=%.1f movingMaxMs=%.1f movingP95Ms=%.1f sinks=%d tileKVO=%.1f tileKVODrop=%.1f tileLayout=%.2f convertUs=%.0f offset=%.2f geo=%.2f geoDrop=%.2f ingestUs=%.0f ingestDropUs=%.0f tasks=%.2f tasksDrop=%.2f thumbs=%.2f thumbsDrop=%.2f",
+            format: "[cpscroll] page=%@ frames=%d moving=%d dur=%.2fs hz=%.0f drops=%d movingDrops=%d hitchMs=%.1f movingHitchMs=%.1f movingRatio=%.1fms/s maxMs=%.1f movingMaxMs=%.1f movingP95Ms=%.1f offset=%.2f ingestUs=%.0f ingestDropUs=%.0f thumbs=%.2f thumbsDrop=%.2f",
             page,
             frames,
             movingFrames,
@@ -248,18 +171,9 @@ final class ScrollProbe: NSObject {
             maxInterval * 1000,
             movingMax * 1000,
             p95 * 1000,
-            aliveSinks,
-            Double(sumTileKVO) / n,
-            Double(dropTileKVO) / d,
-            Double(sumTileLayout) / n,
-            sumConvert / n * 1_000_000,
             Double(sumOffset) / n,
-            Double(sumGeo) / n,
-            Double(dropGeo) / d,
             sumIngest / n * 1_000_000,
             dropIngest / d * 1_000_000,
-            Double(sumTasks) / n,
-            Double(dropTasks) / d,
             Double(sumThumb) / n,
             Double(dropThumb) / d
         )

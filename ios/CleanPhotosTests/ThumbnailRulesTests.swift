@@ -22,20 +22,6 @@ final class ThumbnailRulesTests: XCTestCase {
         XCTAssertEqual(normal100, ThumbnailCacheKey.make(assetId: "asset-1", pixelSide: 100, style: .normal))
     }
 
-    func testWindowDiffComputesAddedAndEvictedAssetIds() {
-        let d1 = ThumbnailWindowDiff.delta(previous: ["a", "b", "c"], next: ["b", "c", "d", "e"])
-        XCTAssertEqual(d1.start, ["d", "e"])
-        XCTAssertEqual(d1.stop, ["a"])
-
-        let d2 = ThumbnailWindowDiff.delta(previous: ["a", "b"], next: ["a", "b"])
-        XCTAssertTrue(d2.start.isEmpty)
-        XCTAssertTrue(d2.stop.isEmpty)
-
-        let d3 = ThumbnailWindowDiff.delta(previous: [], next: ["x", "y"])
-        XCTAssertEqual(d3.start, ["x", "y"])
-        XCTAssertTrue(d3.stop.isEmpty)
-    }
-
     func testTrashPrefersSameSizeColorCacheBeforeSmallerPhotosCache() {
         XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: 300, style: .trashed), [400, 300])
         XCTAssertEqual(ThumbnailCacheKey.normalFallbackSides(pixelSide: 400, placeholderPixelSide: 300, style: .normal), [300])

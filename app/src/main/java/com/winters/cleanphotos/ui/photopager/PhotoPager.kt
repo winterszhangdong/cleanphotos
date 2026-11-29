@@ -40,7 +40,6 @@ private val PhotoPagerBackgroundColor = Color.Black
  * @param zoomScale zoom 缩放倍率，只有当前页使用
  * @param zoomOffsetX zoom 平移 X，只有当前页使用
  * @param zoomOffsetY zoom 平移 Y，只有当前页使用
- * @param onImageLoadFailed 图片加载失败回调
  */
 @Composable
 fun PhotoPager(
@@ -52,8 +51,6 @@ fun PhotoPager(
     zoomScale: Float = 1f,
     zoomOffsetX: Float = 0f,
     zoomOffsetY: Float = 0f,
-    onImageLoadFailed: () -> Unit = {},
-    backgroundPhotoOverride: PhotoItem? = null,
     contentScale: ContentScale = ContentScale.Fit,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     backgroundColor: Color = PhotoPagerBackgroundColor,
@@ -79,7 +76,7 @@ fun PhotoPager(
     // 合成当前页的最终缩放：外部垂直缩小 * zoom 缩放
     val currentPageScale = scale * zoomScale
 
-    val pages = remember(photos, currentIndex, offsetX, offsetY, currentPageScale, zoomOffsetX, zoomOffsetY, screenSizePx, backgroundPhotoOverride) {
+    val pages = remember(photos, currentIndex, offsetX, offsetY, currentPageScale, zoomOffsetX, zoomOffsetY, screenSizePx) {
         buildPhotoPagerPages(
             photos = photos,
             currentIndex = currentIndex,
@@ -89,7 +86,6 @@ fun PhotoPager(
             zoomOffsetX = zoomOffsetX,
             zoomOffsetY = zoomOffsetY,
             screenSizePx = screenSizePx,
-            backgroundPhotoOverride = backgroundPhotoOverride
         )
     }
 
@@ -101,11 +97,6 @@ fun PhotoPager(
     ) {
         pages.forEach { page ->
             key(page.photo.id) {
-                val failureCallback: () -> Unit = if (page.reportLoadFailure) {
-                    onImageLoadFailed
-                } else {
-                    { }
-                }
                 // page wrapper：负责横向位移、pageScale、pageAlpha、parallax、zIndex
                 Box(
                     modifier = Modifier
@@ -128,8 +119,7 @@ fun PhotoPager(
                         zoomOffsetY = page.zoomOffsetY,
                         contentScale = contentScale,
                         colorFilter = colorFilter,
-                        onImageLoadFailed = failureCallback,
-                        videoOverlay = if (page.photo.id == videoHostId && page.role != PhotoPagerRole.Background) videoOverlay else null,
+                        videoOverlay = if (page.photo.id == videoHostId) videoOverlay else null,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

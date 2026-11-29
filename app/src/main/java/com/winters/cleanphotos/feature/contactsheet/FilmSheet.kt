@@ -41,12 +41,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.DevelopProfiles
@@ -57,9 +56,7 @@ import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.design.develop
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.rememberDevelopState
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.feature.allphotos.PhotoHitRects
 import kotlinx.coroutines.withTimeoutOrNull
@@ -286,16 +283,7 @@ private fun FilmFrame(
         }
     }
     DisposableEffect(photo.id) { onDispose { hits.remove(photo.id) } }
-    val context = LocalContext.current
-    val model = remember(photo.id) {
-        ImageRequest.Builder(context)
-            .data(GridThumb(photo.uri))
-            .memoryCacheKey(photoThumbKey(photo.id))
-            .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-            .allowRgb565(true)
-            .crossfade(false)
-            .build()
-    }
+    val model = rememberThumbModel(photo)
     Box(
         modifier
             .size(cellW, frameH + FilmGeometry.Band * 2)

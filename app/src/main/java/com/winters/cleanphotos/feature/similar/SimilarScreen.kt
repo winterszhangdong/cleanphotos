@@ -36,13 +36,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import coil.request.ImageRequest
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomText
@@ -61,11 +60,9 @@ import com.winters.cleanphotos.core.design.SkeletonBlock
 import com.winters.cleanphotos.core.design.UndoBar
 import com.winters.cleanphotos.core.design.UndoCapsuleContent
 import com.winters.cleanphotos.core.design.glassBlur
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.skeletonColor
 import com.winters.cleanphotos.core.design.skeletonFill
 import com.winters.cleanphotos.core.design.plainClickable
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.core.text.asString
 import com.winters.cleanphotos.core.util.DayDisplay
@@ -305,16 +302,7 @@ internal fun SimilarThumb(
     developDelayMs: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val model = remember(photo.id, photo.uri) {
-        ImageRequest.Builder(context)
-            .data(GridThumb(photo.uri))
-            .memoryCacheKey(photoThumbKey(photo.id))
-            .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-            .allowRgb565(true)
-            .crossfade(false)
-            .build()
-    }
+    val model = rememberThumbModel(photo)
     Box(modifier.width(Dimens.SimilarThumb)) {
         PhotoTile(
             model = model,

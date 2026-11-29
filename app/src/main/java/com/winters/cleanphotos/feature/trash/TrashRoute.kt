@@ -12,7 +12,6 @@ import com.winters.cleanphotos.core.permission.PermissionChecker
 
 @Composable
 fun TrashRoute(
-    onNavigateBack: () -> Unit,
     viewModel: TrashViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -68,7 +67,6 @@ fun TrashRoute(
         onConfirmEmptyTrash = viewModel::onConfirmEmptyTrash,
         onDismissError = viewModel::dismissError,
         onDismissActionMessage = viewModel::dismissActionMessage,
-        onNavigateBack = onNavigateBack,
         onRetry = viewModel::retryLoad,
         onDissolveFinished = viewModel::onDissolveFinished,
     )

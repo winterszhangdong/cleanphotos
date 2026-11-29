@@ -43,11 +43,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import coil.request.ImageRequest
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.core.design.DayHeaderRow
 import com.winters.cleanphotos.core.design.DelayedSpec
 import com.winters.cleanphotos.core.design.DevelopProfile
@@ -64,7 +62,6 @@ import com.winters.cleanphotos.core.design.SelectionCheck
 import com.winters.cleanphotos.core.design.animateSelectPick
 import com.winters.cleanphotos.core.design.selectedShrink
 import com.winters.cleanphotos.core.design.YearDivider
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.navigation.sharedPhoto
 import com.winters.cleanphotos.core.util.DayDisplay
 import com.winters.cleanphotos.domain.model.MediaType
@@ -327,17 +324,7 @@ internal fun LazyGridScope.photoDaySections(
                         onDispose { hitRects.remove(photo.id) }
                     }
                 }
-                val context = LocalContext.current
-                // 系统缩略图（GridThumb）+ 固定内存键（清理页占位）+ RGB_565；显影已负责过渡，关掉 Crossfade
-                val model = remember(photo.id, photo.uri) {
-                    ImageRequest.Builder(context)
-                        .data(GridThumb(photo.uri))
-                        .memoryCacheKey(photoThumbKey(photo.id))
-                        .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-                        .allowRgb565(true)
-                        .crossfade(false)
-                        .build()
-                }
+                val model = rememberThumbModel(photo)
                 // 绑定时定一次：只有首屏才显影；滚动 / 再次进入直接出图（命中内存缓存更是瞬间）
                 val onFirstScreen = remember { firstScreen() }
                 val tileDevelop = if (onFirstScreen) develop else null

@@ -25,6 +25,7 @@ import androidx.compose.ui.zIndex
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomText
+import com.winters.cleanphotos.core.design.DialogButton
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.plainClickable
 
@@ -55,27 +56,9 @@ internal fun CompressConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit)
                 modifier = Modifier.padding(top = 8.dp),
             )
             Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                CompressDialogButton(stringResource(R.string.cancel), DarkroomColors.Paper, null, onDismiss)
-                CompressDialogButton(stringResource(R.string.compress_action), DarkroomColors.Room, DarkroomColors.Paper, onConfirm)
+                DialogButton(stringResource(R.string.cancel), DarkroomColors.Paper, null, onDismiss)
+                DialogButton(stringResource(R.string.compress_action), DarkroomColors.Room, DarkroomColors.Paper, onConfirm)
             }
         }
     }
-}
-
-@Composable
-private fun CompressDialogButton(
-    text: String,
-    color: androidx.compose.ui.graphics.Color,
-    fill: androidx.compose.ui.graphics.Color?,
-    onClick: () -> Unit,
-) {
-    Box(
-        Modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .then(if (fill != null) Modifier.background(fill) else Modifier)
-            .plainClickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = DarkroomText.Button14.copy(color = color)) }
 }

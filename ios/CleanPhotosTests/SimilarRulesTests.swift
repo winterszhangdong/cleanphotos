@@ -84,16 +84,18 @@ final class SimilarRulesTests: XCTestCase {
         XCTAssertNil(SimilarRules.handledKey(remainingIds: ["only"]))
         XCTAssertEqual(SimilarRules.handledKey(remainingIds: ["b", "a"]), "a,b")
 
-        XCTAssertTrue(SimilarRules.isSuppressed(groupIds: ["b", "a"], handledKeys: ["a,b"]))
-        XCTAssertTrue(SimilarRules.isSuppressed(groupIds: ["a", "b"], handledKeys: ["a,b,c"]))
-        XCTAssertFalse(SimilarRules.isSuppressed(groupIds: ["a", "b", "c"], handledKeys: ["a,b"]))
-        XCTAssertFalse(SimilarRules.isSuppressed(groupIds: ["a", "b"], handledKeys: [] as [String]))
+        let ab = SimilarRules.parseHandledKeys(["a,b"])
+        let abc = SimilarRules.parseHandledKeys(["a,b,c"])
+        XCTAssertTrue(SimilarRules.isSuppressed(groupIds: ["b", "a"], handledSets: ab))
+        XCTAssertTrue(SimilarRules.isSuppressed(groupIds: ["a", "b"], handledSets: abc))
+        XCTAssertFalse(SimilarRules.isSuppressed(groupIds: ["a", "b", "c"], handledSets: ab))
+        XCTAssertFalse(SimilarRules.isSuppressed(groupIds: ["a", "b"], handledSets: SimilarRules.parseHandledKeys([] as [String])))
 
         let photos = [ref("a", 0), ref("b", 1), ref("c", 2)]
         let groups = SimilarRules.group(photos, hashes: hashes(("a", 0), ("b", 0), ("c", 0)))
-        let visible = groups.filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledKeys: ["a,b,c"]) }
+        let visible = groups.filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledSets: abc) }
         XCTAssertTrue(visible.isEmpty)
-        let keptPair = groups.filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledKeys: ["a,b"]) }
+        let keptPair = groups.filter { !SimilarRules.isSuppressed(groupIds: $0.ids, handledSets: ab) }
         XCTAssertEqual(keptPair.map(\.ids), [["a", "b", "c"]])
     }
 

@@ -81,6 +81,7 @@ import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.design.OdometerText
 import com.winters.cleanphotos.core.design.blockTouchesBelow
 import com.winters.cleanphotos.core.design.plainClickable
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.domain.model.AlbumRules
 import com.winters.cleanphotos.domain.model.PhotoAlbum

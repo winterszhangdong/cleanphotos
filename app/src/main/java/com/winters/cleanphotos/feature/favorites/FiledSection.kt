@@ -23,7 +23,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.res.stringResource
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.domain.model.isRawFileName
@@ -33,15 +33,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import coil.request.ImageRequest
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.PhotoTile
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.plainClickable
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.core.util.DayDisplay
 import com.winters.cleanphotos.domain.model.DayKey
@@ -108,16 +105,7 @@ internal fun LazyGridScope.filedDaysSection(
         if (expanded == day.dayKey) {
             day.photos.forEach { photo ->
                 item(key = "filed-${photo.id}", contentType = "photo") {
-                    val context = LocalContext.current
-                    val model = remember(photo.id) {
-                        ImageRequest.Builder(context)
-                            .data(GridThumb(photo.uri))
-                            .memoryCacheKey(photoThumbKey(photo.id))
-                            .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-                            .allowRgb565(true)
-                            .crossfade(false)
-                            .build()
-                    }
+                    val model = rememberThumbModel(photo)
                     PhotoTile(
                         model = model,
                         contentDescription = photo.displayName,

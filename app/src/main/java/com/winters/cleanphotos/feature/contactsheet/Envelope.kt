@@ -51,7 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -66,7 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomIcons
@@ -78,9 +77,7 @@ import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.design.OdometerText
 import com.winters.cleanphotos.core.design.blockTouchesBelow
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.plainClickable
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.domain.model.PhotoAlbum
 import com.winters.cleanphotos.domain.model.PhotoItem
 
@@ -514,24 +511,6 @@ internal fun Print(photo: PhotoItem, modifier: Modifier = Modifier, size: Dp = E
             .padding(EnvelopeGeometry.PrintBorder),
     ) {
         AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-    }
-}
-
-/**
- * 袋子 / 面板行里小相片的取图请求：走系统缩略图（按显示尺寸解码、RGB565），和胶片格子共用内存缓存 key，
- * 已经解码过的直接命中；不交叉淡入，滚动列表时不额外动画。
- */
-@Composable
-internal fun rememberThumbModel(photo: PhotoItem): ImageRequest {
-    val context = LocalContext.current
-    return remember(photo.id) {
-        ImageRequest.Builder(context)
-            .data(GridThumb(photo.uri))
-            .memoryCacheKey(photoThumbKey(photo.id))
-            .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-            .allowRgb565(true)
-            .crossfade(false)
-            .build()
     }
 }
 

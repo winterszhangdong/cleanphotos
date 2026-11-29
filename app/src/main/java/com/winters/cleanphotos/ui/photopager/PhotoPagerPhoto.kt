@@ -51,7 +51,6 @@ import com.winters.cleanphotos.domain.model.PhotoItem
  * @param scale 缩放比例（垂直缩小 * zoom 缩放合成值）
  * @param zoomOffsetX zoom 平移 X
  * @param zoomOffsetY zoom 平移 Y
- * @param onImageLoadFailed 图片加载失败回调
  */
 @Composable
 fun PhotoPagerPhoto(
@@ -62,7 +61,6 @@ fun PhotoPagerPhoto(
     zoomOffsetY: Float = 0f,
     contentScale: ContentScale = ContentScale.Fit,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
-    onImageLoadFailed: () -> Unit = {},
     videoOverlay: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -116,10 +114,7 @@ fun PhotoPagerPhoto(
                     hasImageLoadError = false
                 },
                 onError = {
-                    if (!hasImageLoadError) {
-                        hasImageLoadError = true
-                        onImageLoadFailed()
-                    }
+                    hasImageLoadError = true
                 }
             )
             if (videoOverlay != null) {

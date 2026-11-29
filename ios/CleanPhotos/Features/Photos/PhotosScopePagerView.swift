@@ -465,11 +465,6 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         slots[scope]?.gridView?.simulateDragSelect(steps: steps)
     }
 
-    func isActiveListMoving() -> Bool {
-        guard let scope = props?.currentScope else { return false }
-        return slots[scope]?.gridView?.isListMoving() ?? false
-    }
-
     // MARK: Container Layout
 
     private func layoutContainerSubviews() {

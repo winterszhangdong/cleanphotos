@@ -17,10 +17,3 @@ struct SelectionCheck: View {
         .allowsHitTesting(false)
     }
 }
-
-extension AnyTransition {
-    /// 淡入 + 0.6→1 缩放 160ms 标准曲线。
-    static var selectPop: AnyTransition {
-        .scale(scale: 0.6).combined(with: .opacity)
-    }
-}

@@ -65,36 +65,19 @@ class AppFavoriteStateDataSource @Inject constructor(
      * 同一 photoId 重复写入时覆盖旧值。
      */
     suspend fun upsertEntry(photoId: Long, favoritedAt: Long) {
-        dataStore.edit { preferences ->
-            val currentSet = preferences[ENTRIES_KEY] ?: emptySet()
-            // 移除同一 photoId 的旧条目
-            val filtered = currentSet.filterNot { it.startsWith("$photoId$ENTRY_SEPARATOR") }.toSet()
-            preferences[ENTRIES_KEY] = filtered + encodeEntry(photoId, favoritedAt)
-        }
+        upsertEntries(mapOf(photoId to favoritedAt))
     }
 
-    /**
-     * 批量新增或更新收藏条目（photoId → favoritedAt），一次写入。
-     */
+    /** 批量新增或更新收藏条目（photoId → favoritedAt），一次写入。 */
     suspend fun upsertEntries(entries: Map<Long, Long>) {
         if (entries.isEmpty()) return
-        dataStore.edit { preferences ->
-            val currentSet = preferences[ENTRIES_KEY] ?: emptySet()
-            val filtered = currentSet.filterNot { parseEntry(it).photoId in entries }.toSet()
-            preferences[ENTRIES_KEY] = filtered + entries.map { (id, at) -> encodeEntry(id, at) }
-        }
+        dataStore.edit { upsertIn(it, entries) }
     }
 
-    /**
-     * 批量删除收藏条目。
-     */
+    /** 批量删除收藏条目。 */
     suspend fun removeEntries(photoIds: Set<Long>) {
         if (photoIds.isEmpty()) return
-        dataStore.edit { preferences ->
-            val currentSet = preferences[ENTRIES_KEY] ?: return@edit
-            val filtered = currentSet.filterNot { parseEntry(it).photoId in photoIds }.toSet()
-            preferences[ENTRIES_KEY] = filtered
-        }
+        dataStore.edit { removeIn(it, photoIds) }
     }
 
     /**

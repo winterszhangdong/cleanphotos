@@ -22,7 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -33,15 +33,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.Dimens
-import com.winters.cleanphotos.core.design.photoThumbKey
 import com.winters.cleanphotos.core.design.plainClickable
-import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.core.util.DayDisplay
 import com.winters.cleanphotos.domain.model.PhotoItem
@@ -277,7 +274,6 @@ private fun MiniFilmSlot(
     modifier: Modifier = Modifier,
 ) {
     val slotShape = RoundedCornerShape(Dimens.InviteSlotCorner)
-    val context = LocalContext.current
     Box(
         modifier = modifier
             .clip(slotShape)
@@ -285,13 +281,7 @@ private fun MiniFilmSlot(
     ) {
         if (photo != null) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(GridThumb(photo.uri))
-                    .memoryCacheKey(photoThumbKey(photo.id))
-                    .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-                    .allowRgb565(true)
-                    .crossfade(false)
-                    .build(),
+                model = rememberThumbModel(photo),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

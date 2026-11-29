@@ -99,25 +99,13 @@ MotionPhoto：图片文件里的一段 MP4，按 offset / length 截取
 playbackMuted：这次进入该页的静音，默认 true。不进 DataStore，不进 SavedStateHandle
 ```
 
-## PlaybackPolicy
-
-```kotlin
-enum class PlaybackKind { Video, MotionPhoto }
-
-data class PlaybackPolicy(
-    val autoplay: Boolean,
-)
-
-fun playbackPolicy(kind: PlaybackKind, animationsEnabled: Boolean): PlaybackPolicy =
-    when (kind) {
-        PlaybackKind.Video, PlaybackKind.MotionPhoto -> PlaybackPolicy(autoplay = animationsEnabled)
-    }
-```
+## 自动播放
 
 ```text
-autoplay = animationsEnabled
-视频和动态照片都不循环。系统关闭动画只关掉自动播放。
+视频和动态照片同一条：系统动画开着就自动播一次，关着就不自动播。都不循环。
+系统关闭动画只关掉自动播放。
 视频播完由播放器 seekTo(0) 并暂停，不靠循环策略。
+iOS 仍用 PlaybackRules.policy 表达这条，两种 kind 的结果相同。
 ```
 
 ## 动态照片识别

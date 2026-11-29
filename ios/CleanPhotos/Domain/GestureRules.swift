@@ -41,14 +41,6 @@ enum TrashPreviewWell {
     static func box(width: CGFloat) -> Box {
         Box(top: top, size: width, metaTop: top + width + metaGap)
     }
-
-    /// Fit 在方框里的照片底边。方框比照片高时，底边停在方框内。
-    static func photoBottom(pixelWidth: CGFloat, pixelHeight: CGFloat, well: Box) -> CGFloat {
-        guard pixelWidth > 0, pixelHeight > 0, well.size > 0 else { return well.top }
-        let scale = min(well.size / pixelWidth, well.size / pixelHeight)
-        let height = pixelHeight * scale
-        return well.top + (well.size - height) / 2 + height
-    }
 }
 
 /// 清理页松手时要不要用最终 translation。捏合单独收尾，不并进平移或上下滑。

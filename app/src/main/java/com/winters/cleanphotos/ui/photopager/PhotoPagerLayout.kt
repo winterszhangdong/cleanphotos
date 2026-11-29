@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  * Next：当前照片的下一张，渲染在屏幕右侧。
  */
 enum class PhotoPagerRole {
-    Previous, Current, Next, Background
+    Previous, Current, Next
 }
 
 /**
@@ -30,7 +30,6 @@ enum class PhotoPagerRole {
  * @param scale 缩放比例，只有 Current 页会携带缩放状态（垂直上下滑/zoom 用）
  * @param zoomOffsetX zoom 平移 X，只有 Current 页使用
  * @param zoomOffsetY zoom 平移 Y，只有 Current 页使用
- * @param reportLoadFailure 是否上报加载失败。只有 Current 页为 true
  * @param zIndex 渲染层级，用于控制横滑中页面叠放顺序
  * @param pageScale 页面容器缩放，用于横滑轮播过渡，静止态必须回到 1.0f
  * @param pageAlpha 页面容器透明度，用于横滑轮播过渡，静止态必须回到 1.0f
@@ -44,7 +43,6 @@ data class PhotoPagerPage(
     val scale: Float,
     val zoomOffsetX: Float,
     val zoomOffsetY: Float,
-    val reportLoadFailure: Boolean,
     val zIndex: Float,
     val pageScale: Float = 1f,
     val pageAlpha: Float = 1f,
@@ -97,7 +95,6 @@ fun buildPhotoPagerPages(
     zoomOffsetX: Float = 0f,
     zoomOffsetY: Float = 0f,
     screenSizePx: IntSize,
-    backgroundPhotoOverride: PhotoItem? = null
 ): List<PhotoPagerPage> {
     if (photos.isEmpty() || currentIndex !in photos.indices) return emptyList()
 
@@ -134,7 +131,6 @@ fun buildPhotoPagerPages(
                 scale = 1f,
                 zoomOffsetX = 0f,
                 zoomOffsetY = 0f,
-                reportLoadFailure = false,
                 zIndex = if (isEntering) 3f else 1f,
                 pageScale = if (isEntering) enteringPageScale else 1f,
                 pageAlpha = if (isEntering) enteringPageAlpha else 1f,
@@ -153,7 +149,6 @@ fun buildPhotoPagerPages(
             scale = scale,
             zoomOffsetX = zoomOffsetX,
             zoomOffsetY = zoomOffsetY,
-            reportLoadFailure = true,
             zIndex = 2f,
             pageScale = if (offsetX != 0) currentPageScale else 1f,
             pageAlpha = if (offsetX != 0) currentPageAlpha else 1f,
@@ -173,47 +168,12 @@ fun buildPhotoPagerPages(
                 scale = 1f,
                 zoomOffsetX = 0f,
                 zoomOffsetY = 0f,
-                reportLoadFailure = false,
                 zIndex = if (isEntering) 3f else 1f,
                 pageScale = if (isEntering) enteringPageScale else 1f,
                 pageAlpha = if (isEntering) enteringPageAlpha else 1f,
                 pageParallaxOffsetPx = if (isEntering) -parallaxOffsetPx else 0
             )
         )
-    }
-
-    // 垂直滑动时在当前页背后预渲染替代照片，Current 页飞离后立即可见，避免黑屏
-    // backgroundPhotoOverride 用于在 ViewModel 更新列表期间锁定正确的替代照片，防止闪烁
-    if (offsetY != 0 && offsetX == 0) {
-        val verticalProgress = (abs(offsetY).toFloat() / screenSizePx.height).coerceIn(0f, 1f)
-        // 确定替代照片：正常取下一张（移除后 index 不变），最后一张取上一张
-        val replacementIndex = when {
-            nextIndex < photos.size -> nextIndex
-            prevIndex >= 0 -> prevIndex
-            else -> -1
-        }
-        // 优先使用覆盖照片，避免 ViewModel 更新列表后 Background 指向错误照片
-        // 当 backgroundPhotoOverride 有值时跳过 index 检查（覆盖照片已锁定，不受列表变化影响）
-        val bgPhoto = backgroundPhotoOverride ?: photos.getOrNull(replacementIndex)
-        val shouldRenderBackground = bgPhoto != null &&
-            (backgroundPhotoOverride != null || (replacementIndex >= 0 && replacementIndex != currentIndex))
-        if (shouldRenderBackground) {
-            pages.add(
-                PhotoPagerPage(
-                    photo = bgPhoto,
-                    role = PhotoPagerRole.Background,
-                    horizontalOffsetPx = 0,
-                    verticalOffsetPx = 0,
-                    scale = 1f,
-                    zoomOffsetX = 0f,
-                    zoomOffsetY = 0f,
-                    reportLoadFailure = false,
-                    zIndex = 0f,
-                    pageScale = 1f,
-                    pageAlpha = verticalProgress
-                )
-            )
-        }
     }
 
     return pages
@@ -239,5 +199,4 @@ fun buildPhotoPagerPages(
     zoomOffsetX = 0f,
     zoomOffsetY = 0f,
     screenSizePx = IntSize(screenWidthPx, screenHeightPx),
-    backgroundPhotoOverride = null
 )

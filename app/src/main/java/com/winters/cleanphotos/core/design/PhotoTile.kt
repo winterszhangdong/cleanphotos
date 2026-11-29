@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -31,7 +32,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.winters.cleanphotos.R
+import com.winters.cleanphotos.core.image.GridThumb
+import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.core.util.DurationFormatter
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -188,3 +192,18 @@ fun saturateBrightness(saturation: Float, brightness: Float): ColorFilter {
 
 /** 网格缩略图的内存缓存键；清理页大图以它作为占位（同一张照片从网格进入时不出现空帧）。 */
 fun photoThumbKey(photoId: Long): String = "thumb-$photoId"
+
+/** 格子里的系统缩略图：按显示尺寸解码、RGB565、不交叉淡入。uri 变了才重新建请求。 */
+@Composable
+fun rememberThumbModel(photo: PhotoItem): ImageRequest {
+    val context = LocalContext.current
+    return remember(photo.id, photo.uri) {
+        ImageRequest.Builder(context)
+            .data(GridThumb(photo.uri))
+            .memoryCacheKey(photoThumbKey(photo.id))
+            .placeholderMemoryCacheKey(photoThumbKey(photo.id))
+            .allowRgb565(true)
+            .crossfade(false)
+            .build()
+    }
+}

@@ -76,27 +76,13 @@ class AppTrashStateDataSource @Inject constructor(
         wasFavorited: Boolean = false,
         favoritedAt: Long? = null
     ) {
-        dataStore.edit { preferences ->
-            val currentSet = preferences[ENTRIES_KEY] ?: emptySet()
-            // 移除同一 photoId 的旧条目
-            val filtered = currentSet.filterNot { it.startsWith("$photoId$ENTRY_SEPARATOR") }.toSet()
-            preferences[ENTRIES_KEY] = filtered + encodeEntry(photoId, movedToTrashAt, wasFavorited, favoritedAt)
-        }
+        upsertEntries(listOf(AppTrashEntry(photoId, movedToTrashAt, wasFavorited, favoritedAt)))
     }
 
-    /**
-     * 批量新增或更新垃圾桶条目（含收藏快照），一次写入。
-     */
+    /** 批量新增或更新垃圾桶条目（含收藏快照），一次写入。 */
     suspend fun upsertEntries(entries: List<AppTrashEntry>) {
         if (entries.isEmpty()) return
-        val ids = entries.map { it.photoId }.toSet()
-        dataStore.edit { preferences ->
-            val currentSet = preferences[ENTRIES_KEY] ?: emptySet()
-            val filtered = currentSet.filterNot { parseEntry(it).photoId in ids }.toSet()
-            preferences[ENTRIES_KEY] = filtered + entries.map {
-                encodeEntry(it.photoId, it.movedToTrashAt, it.wasFavorited, it.favoritedAt)
-            }
-        }
+        dataStore.edit { upsertIn(it, entries) }
     }
 
     /**

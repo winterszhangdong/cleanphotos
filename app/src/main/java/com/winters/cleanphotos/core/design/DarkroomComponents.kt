@@ -332,6 +332,25 @@ fun PaperButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     ) { Text(text, style = DarkroomText.ButtonPaper) }
 }
 
+/** 确认框里的一对文字钮：40dp 高，取消无底，确认可填实色。 */
+@Composable
+fun DialogButton(
+    text: String,
+    color: androidx.compose.ui.graphics.Color,
+    fill: androidx.compose.ui.graphics.Color?,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .then(if (fill != null) Modifier.background(fill) else Modifier)
+            .plainClickable(onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, style = DarkroomText.Button14.copy(color = color)) }
+}
+
 /** .ghost：40dp 托盘中性按钮 + 可选等宽小字。 */
 @Composable
 fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, mono: String? = null) {

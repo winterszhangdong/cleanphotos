@@ -369,7 +369,7 @@ enum EmbeddedMotionCache {
             if FileManager.default.fileExists(atPath: dest.path) { return dest }
             throw error
         }
-        trim(folder)
+        DiskCacheTrim.keepNewest(folder, ext: "mp4")
         return dest
     }
 
@@ -378,20 +378,6 @@ enum EmbeddedMotionCache {
             .appendingPathComponent("cleanphotos-motion", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
-    }
-
-    private static func trim(_ folder: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
-        ))?.filter { $0.pathExtension == "mp4" } ?? []
-        guard files.count > 8 else { return }
-        let dated = files.map { url -> (URL, Date) in
-            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            return (url, date)
-        }.sorted { $0.1 < $1.1 }
-        for item in dated.dropLast(8) {
-            try? FileManager.default.removeItem(at: item.0)
-        }
     }
 }
 

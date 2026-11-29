@@ -217,48 +217,6 @@ class PhotoPagerLayoutTest {
         assertEquals(currentAt1.photo, previousAt2.photo)
     }
 
-    @Test
-    fun `当前页始终 reportLoadFailure 为 true`() {
-        for (index in testPhotos.indices) {
-            val pages = buildPhotoPagerPages(
-                photos = testPhotos,
-                currentIndex = index,
-                offsetX = 0,
-                offsetY = 0,
-                scale = 1f,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx
-            )
-            val currentPage = pages.first { it.role == PhotoPagerRole.Current }
-            assertTrue(
-                "索引 $index 的当前页 reportLoadFailure 应为 true",
-                currentPage.reportLoadFailure
-            )
-        }
-    }
-
-    @Test
-    fun `相邻页始终 reportLoadFailure 为 false`() {
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = 2,
-            offsetX = 0,
-            offsetY = 0,
-            scale = 1f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        val adjacentPages = pages.filter { it.role != PhotoPagerRole.Current }
-        assertTrue("相邻页应存在", adjacentPages.isNotEmpty())
-        adjacentPages.forEach { page ->
-            assertFalse(
-                "角色 ${page.role} 的 reportLoadFailure 应为 false",
-                page.reportLoadFailure
-            )
-        }
-    }
-
     // ===== 轮播过渡参数测试 =====
 
     @Test
@@ -542,129 +500,19 @@ class PhotoPagerLayoutTest {
         )
     }
 
-    // ===== 垂直滑动背景页测试 =====
-
     @Test
-    fun `垂直滑动中段生成 Background 页在中心位置`() {
-        val offsetY = -300
+    fun `垂直偏移只带动当前页，不另加一页`() {
         val pages = buildPhotoPagerPages(
             photos = testPhotos,
             currentIndex = 2,
             offsetX = 0,
-            offsetY = offsetY,
+            offsetY = -300,
             scale = 0.98f,
             screenWidthPx = screenWidthPx,
             screenHeightPx = screenHeightPx
         )
-
-        val backgroundPage = pages.firstOrNull { it.role == PhotoPagerRole.Background }
-        assertNotNull("垂直滑动时应生成 Background 页", backgroundPage)
-        assertEquals("Background 页应在水平中心", 0, backgroundPage!!.horizontalOffsetPx)
-        assertEquals("Background 页垂直偏移应为 0", 0, backgroundPage.verticalOffsetPx)
-        assertEquals("Background 页 zIndex 应为 0", 0f, backgroundPage.zIndex, 0.001f)
-        assertTrue("Background 页 alpha 应大于 0", backgroundPage.pageAlpha > 0f)
-        assertTrue("Background 页 alpha 应小于 1", backgroundPage.pageAlpha < 1f)
-        assertFalse("Background 页 reportLoadFailure 应为 false", backgroundPage.reportLoadFailure)
-    }
-
-    @Test
-    fun `垂直滑动 Background 页显示下一张照片`() {
-        val offsetY = -300
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = 2,
-            offsetX = 0,
-            offsetY = offsetY,
-            scale = 0.98f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        val backgroundPage = pages.first { it.role == PhotoPagerRole.Background }
-        // nextIndex = 3，替代照片为 photos[3]
-        assertEquals(testPhotos[3].id, backgroundPage.photo.id)
-    }
-
-    @Test
-    fun `垂直滑动到最后一张时 Background 显示上一张`() {
-        val offsetY = 300
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = testPhotos.lastIndex,
-            offsetX = 0,
-            offsetY = offsetY,
-            scale = 0.98f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        val backgroundPage = pages.first { it.role == PhotoPagerRole.Background }
-        // 最后一张无 next，替代为 previous（index - 1）
-        assertEquals(testPhotos[testPhotos.lastIndex - 1].id, backgroundPage.photo.id)
-    }
-
-    @Test
-    fun `只有一张照片时垂直滑动不生成 Background 页`() {
-        val singlePhoto = listOf(testPhotos.first())
-        val offsetY = -300
-        val pages = buildPhotoPagerPages(
-            photos = singlePhoto,
-            currentIndex = 0,
-            offsetX = 0,
-            offsetY = offsetY,
-            scale = 0.98f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        assertFalse("只有一张时不应有 Background 页", pages.any { it.role == PhotoPagerRole.Background })
-    }
-
-    @Test
-    fun `水平滑动时不生成 Background 页`() {
-        val offsetX = -300
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = 2,
-            offsetX = offsetX,
-            offsetY = 0,
-            scale = 1f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        assertFalse("水平滑动时不应有 Background 页", pages.any { it.role == PhotoPagerRole.Background })
-    }
-
-    @Test
-    fun `静止态不生成 Background 页`() {
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = 2,
-            offsetX = 0,
-            offsetY = 0,
-            scale = 1f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        assertFalse("静止态不应有 Background 页", pages.any { it.role == PhotoPagerRole.Background })
-    }
-
-    @Test
-    fun `Background 页 alpha 随垂直进度线性增长`() {
-        val halfScreenOffset = -screenHeightPx / 2
-        val pages = buildPhotoPagerPages(
-            photos = testPhotos,
-            currentIndex = 2,
-            offsetX = 0,
-            offsetY = halfScreenOffset,
-            scale = 0.95f,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx
-        )
-
-        val backgroundPage = pages.first { it.role == PhotoPagerRole.Background }
-        assertEquals(0.5f, backgroundPage.pageAlpha, 0.01f)
+        assertEquals(3, pages.size)
+        assertEquals(-300, pages.first { it.role == PhotoPagerRole.Current }.verticalOffsetPx)
+        assertTrue(pages.filter { it.role != PhotoPagerRole.Current }.all { it.verticalOffsetPx == 0 })
     }
 }

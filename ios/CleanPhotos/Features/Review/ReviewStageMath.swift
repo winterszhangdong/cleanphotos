@@ -227,12 +227,6 @@ struct EntryAnim {
     var duration: Double { undoFrom != nil ? ReviewTokens.undoFlight : 0.6 }
 }
 
-struct ReleaseCue {
-    let up: Bool
-    let start: Date
-    func alpha(_ now: Date) -> CGFloat { CGFloat(max(0, 1 - now.timeIntervalSince(start) / ReviewTokens.releaseCueFade)) }
-}
-
 /// 当前 / 前后几张的大图缓存，按照片 id 取（不按「当前页」取，避免换页时显示上一张的图）。
 @MainActor
 final class ReviewImageStore: ObservableObject {

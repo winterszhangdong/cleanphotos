@@ -97,7 +97,7 @@ import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.design.OdometerText
 import com.winters.cleanphotos.core.design.SystemBarIcons
 import com.winters.cleanphotos.core.design.glassBackdropSource
-import com.winters.cleanphotos.core.design.photoThumbKey
+import com.winters.cleanphotos.core.design.rememberThumbModel
 import com.winters.cleanphotos.core.design.plainClickable
 import com.winters.cleanphotos.core.image.GridThumb
 import com.winters.cleanphotos.core.locale.currentLocale
@@ -867,7 +867,6 @@ private fun FilmFrame(
     modifier: Modifier = Modifier,
 ) {
     val frameShape = RoundedCornerShape(Dimens.CoverFrameCorner)
-    val context = LocalContext.current
     Box(
         modifier = modifier
             .clip(frameShape)
@@ -875,13 +874,7 @@ private fun FilmFrame(
     ) {
         if (photo != null) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(GridThumb(photo.uri))
-                    .memoryCacheKey(photoThumbKey(photo.id))
-                    .placeholderMemoryCacheKey(photoThumbKey(photo.id))
-                    .allowRgb565(true)
-                    .crossfade(false)
-                    .build(),
+                model = rememberThumbModel(photo),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

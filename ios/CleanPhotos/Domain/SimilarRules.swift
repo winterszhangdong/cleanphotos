@@ -190,17 +190,6 @@ enum SimilarRules {
         return remainingIds.sorted().joined(separator: ",")
     }
 
-    /// 一组的 id 是某条已处理记录的子集（含相等）时，这组不再出现。
-    static func isSuppressed(groupIds: [String], handledKeys: some Sequence<String>) -> Bool {
-        let group = Set(groupIds)
-        guard group.count >= 2 else { return false }
-        for key in handledKeys {
-            let record = Set(key.split(separator: ",").map(String.init))
-            if group.isSubset(of: record) { return true }
-        }
-        return false
-    }
-
     /// 预解析已处理记录集合，避免每组重复分割字符串。
     static func parseHandledKeys(_ handledKeys: some Sequence<String>) -> [Set<String>] {
         handledKeys.compactMap { key in

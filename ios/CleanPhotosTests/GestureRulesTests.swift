@@ -17,14 +17,7 @@ final class GestureRulesTests: XCTestCase {
         XCTAssertEqual(well.top, 144)
         XCTAssertEqual(well.size, 402)
         XCTAssertEqual(well.metaTop, 144 + 402 + 16)
-        let portrait = TrashPreviewWell.photoBottom(pixelWidth: 3000, pixelHeight: 4000, well: well)
-        let landscape = TrashPreviewWell.photoBottom(pixelWidth: 4000, pixelHeight: 3000, well: well)
-        let screenshot = TrashPreviewWell.photoBottom(pixelWidth: 1170, pixelHeight: 2532, well: well)
-        XCTAssertLessThanOrEqual(portrait, well.bottom)
-        XCTAssertLessThanOrEqual(landscape, well.bottom)
-        XCTAssertLessThanOrEqual(screenshot, well.bottom)
-        XCTAssertGreaterThanOrEqual(well.metaTop, well.bottom + TrashPreviewWell.metaGap)
-        XCTAssertEqual(portrait, well.bottom, accuracy: 0.01)
+        XCTAssertEqual(well.metaTop, well.bottom + TrashPreviewWell.metaGap)
     }
 
     func testNeighborsForOrdinaryPaging() {

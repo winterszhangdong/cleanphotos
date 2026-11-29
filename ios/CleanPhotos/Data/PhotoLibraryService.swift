@@ -831,16 +831,6 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         imageManager.startCachingImages(for: assets, targetSize: thumbTarget(side: Self.gridTileSide), contentMode: .aspectFill, options: thumbOptions)
     }
 
-    func requestThumbnail(for asset: PHAsset, side: CGFloat, completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
-        imageManager.requestImage(for: asset, targetSize: thumbTarget(side: side), contentMode: .aspectFill, options: thumbOptions) { image, info in
-            if ScrollProbe.enabled {
-                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                ScrollProbe.thumb(main: Thread.isMainThread, degraded: degraded)
-            }
-            completion(image)
-        }
-    }
-
     func requestFullImage(for asset: PHAsset, maxSide: CGFloat, completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         let scale = UIScreen.main.scale
         let target = CGSize(width: maxSide * scale, height: maxSide * scale)

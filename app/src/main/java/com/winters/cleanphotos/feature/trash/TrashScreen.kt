@@ -76,6 +76,7 @@ import com.winters.cleanphotos.core.navigation.DockScrim
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.DeleteOutlineButton
+import com.winters.cleanphotos.core.design.DialogButton
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.EmptyPileArt
 import com.winters.cleanphotos.core.design.EmptyStateArea
@@ -121,7 +122,6 @@ fun TrashScreen(
     onConfirmEmptyTrash: () -> Unit,
     onDismissError: () -> Unit,
     onDismissActionMessage: () -> Unit,
-    onNavigateBack: () -> Unit,
     onRetry: () -> Unit,
     onDissolveFinished: () -> Unit,
     modifier: Modifier = Modifier,
@@ -532,19 +532,6 @@ private fun EmptyTrashConfirmDialog(count: Int, totalBytes: Long, onDismiss: () 
             }
         }
     }
-}
-
-@Composable
-private fun DialogButton(text: String, color: androidx.compose.ui.graphics.Color, fill: androidx.compose.ui.graphics.Color?, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .then(if (fill != null) Modifier.background(fill) else Modifier)
-            .plainClickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = DarkroomText.Button14.copy(color = color)) }
 }
 
 /** 清空溶解后空状态缓缓升起（溶解完 160ms 后，舒缓弹簧，上移 8px → 12.6dp + 淡入）；其余情况直接显示。 */

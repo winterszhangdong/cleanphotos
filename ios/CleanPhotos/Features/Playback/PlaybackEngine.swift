@@ -17,6 +17,26 @@ enum PlaybackAsset {
     }
 }
 
+/// 临时视频缓存只留最近几份。`ext` 有值时，别的扩展名不计数也不删。
+enum DiskCacheTrim {
+    static func keepNewest(_ folder: URL, limit: Int = 8, ext: String? = nil) {
+        var files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
+        )) ?? []
+        if let ext {
+            files = files.filter { $0.pathExtension == ext }
+        }
+        guard files.count > limit else { return }
+        let dated = files.map { url -> (URL, Date) in
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return (url, date)
+        }.sorted { $0.1 < $1.1 }
+        for item in dated.dropLast(limit) {
+            try? FileManager.default.removeItem(at: item.0)
+        }
+    }
+}
+
 /// 实况照片的配套视频。只在要播的那一张（以及下一张预取）上写临时文件。
 enum LiveVideoCache {
     private final class Slot: @unchecked Sendable {
@@ -95,7 +115,7 @@ enum LiveVideoCache {
                 }
             }
         }
-        trim(folder)
+        DiskCacheTrim.keepNewest(folder)
         return url
     }
 
@@ -104,20 +124,6 @@ enum LiveVideoCache {
             .appendingPathComponent("cleanphotos-live", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
-    }
-
-    private static func trim(_ folder: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
-        )) ?? []
-        guard files.count > 8 else { return }
-        let dated = files.map { url -> (URL, Date) in
-            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            return (url, date)
-        }.sorted { $0.1 < $1.1 }
-        for item in dated.dropLast(8) {
-            try? FileManager.default.removeItem(at: item.0)
-        }
     }
 }
 

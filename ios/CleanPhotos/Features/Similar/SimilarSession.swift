@@ -1243,7 +1243,7 @@ enum SimilarPixels {
         let orientation: ImageOrientationTransform.Orientation
         if let cg = image.cgImage {
             cgImage = cg
-            orientation = mapOrientation(image.imageOrientation)
+            orientation = ImageOrientationTransform.Orientation(rawValue: image.imageOrientation.rawValue) ?? .up
         } else {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
@@ -1291,19 +1291,5 @@ enum SimilarPixels {
             i += 4
         }
         return out.count == width * height ? out : nil
-    }
-
-    private static func mapOrientation(_ o: UIImage.Orientation) -> ImageOrientationTransform.Orientation {
-        switch o {
-        case .up: return .up
-        case .down: return .down
-        case .left: return .left
-        case .right: return .right
-        case .upMirrored: return .upMirrored
-        case .downMirrored: return .downMirrored
-        case .leftMirrored: return .leftMirrored
-        case .rightMirrored: return .rightMirrored
-        @unknown default: return .up
-        }
     }
 }

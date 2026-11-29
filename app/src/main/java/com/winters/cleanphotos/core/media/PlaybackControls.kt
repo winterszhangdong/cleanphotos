@@ -64,9 +64,7 @@ import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionScales
 import com.winters.cleanphotos.core.design.glassBlur
 import com.winters.cleanphotos.core.util.DurationFormatter
-import com.winters.cleanphotos.domain.model.PlaybackKind
 import com.winters.cleanphotos.domain.model.PlaybackTarget
-import com.winters.cleanphotos.domain.model.playbackPolicy
 import kotlinx.coroutines.delay
 
 /**
@@ -82,12 +80,8 @@ fun PlaybackAutoplay(engine: PlaybackEngine, settled: Boolean) {
     }
     LaunchedEffect(media, settled, animations, engine.resumed, engine.userPaused, engine.ended, engine.generation) {
         if (!settled || !engine.resumed || media == null) return@LaunchedEffect
-        val kind = when (media) {
-            is PlaybackTarget.Video -> PlaybackKind.Video
-            is PlaybackTarget.MotionPhoto -> PlaybackKind.MotionPhoto
-        }
-        val policy = playbackPolicy(kind, animations)
-        if (!policy.autoplay || engine.userPaused || engine.ended) return@LaunchedEffect
+        // 视频和动态照片同一条：系统关了动画就不自动播。
+        if (!animations || engine.userPaused || engine.ended) return@LaunchedEffect
         delay(MotionDurations.PLAYBACK_START_DELAY.toLong())
         engine.playFromAutoplay()
     }
