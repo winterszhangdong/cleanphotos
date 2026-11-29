@@ -23,9 +23,9 @@ struct ReviewView: View {
     @Environment(\.reviewClose) private var reviewClose
     @Environment(\.reviewSharedEntry) private var sharedEntry
     @Environment(\.reviewTransitioning) private var reviewTransitioning
-    @ObservedObject private var shared = PhotoOpenTransition.shared
-    /// Android navChrome：共享元素带进来时 400–520ms 淡入，收回时先 100ms 淡出。
-    @State private var navChrome: NavChromeFade.State?
+    @Environment(\.reviewStageHidden) private var reviewStageHidden
+    @State private var chromeVisible = true
+    @State private var chromeFadeDuration = PhotoOpenTransitionRules.chromeFadeInDuration
     private let seedImage: UIImage?
     private let startPhotoId: String?
     private let randomDay: RandomDayContext?
@@ -72,6 +72,8 @@ struct ReviewView: View {
     @State private var pinched = false
     /// 最后一张处理完、正在等离场播完回入口页。
     @State private var endingSession = false
+    /// 已进入关闭流程，防止连点或收回结束重置状态时重入。
+    @State private var closing = false
     /// 异步查询到的 RAW 标记刷新版本号（仅在发现新 RAW 资产时递增）。
     @State private var rawFlagsRev = 0
     /// 拖动 / 捏合是否还在进行：系统打断手势（来电、通知中心、控制中心、多指系统手势）时 SwiftUI 不调 onEnded，
@@ -127,13 +129,16 @@ struct ReviewView: View {
             // 逐帧时钟只包住真正随时间变的两层（舞台、提示圆）：离场 / 升起期间顶栏、撤回条、教学、菜单不再每帧重算 body。
             ZStack {
                 DarkroomColors.room
+                    .opacity(reviewStageHidden ? 0 : 1)
                 // 会话最后一张处理完：页序空了，但离场层 / 余影要播完、撤回条还要能点（之前这里立刻换成空白「完成」页）
                 if session.pages.isEmpty && flights.isEmpty && !endingSession {
                     emptyDone
+                        .opacity(reviewStageHidden ? 0 : 1)
                 } else {
                     TimelineView(.animation(paused: !animating)) { tl in
                         stage(size: size, insets: insets, now: tl.date)
                     }
+                    .opacity(reviewStageHidden ? 0 : 1)
                     .contentShape(Rectangle())
                     .gesture(dragGesture(size: size, insets: insets).updating($dragLive) { _, live, _ in live = true })
                     .simultaneousGesture(pinchGesture(size: size, insets: insets).updating($pinchLive) { _, live, _ in live = true })
@@ -162,10 +167,14 @@ struct ReviewView: View {
                         cueLayer(size: size, insets: insets, now: tl.date)
                     }
                     .allowsHitTesting(false)
+                    .opacity(reviewStageHidden ? 0 : 1)
                     edgeHint(size: size)
+                        .opacity(reviewStageHidden ? 0 : 1)
                     undoLayer(size: size, insets: insets)
+                        .opacity(reviewStageHidden ? 0 : 1)
                     if tutorialVisible {
                         ReviewTutorialOverlay(topInset: insets.top, bottomInset: insets.bottom, locale: language.effectiveLocale) { dismissTutorial() }
+                            .opacity(reviewStageHidden ? 0 : 1)
                     }
                 }
             }
@@ -174,23 +183,29 @@ struct ReviewView: View {
             .onAppear {
                 library.reviewActive = true
                 if let id = startPhotoId { images.seed(id, seedImage) }
-                prepare(size: size, insets: insets); markSeenCurrent()
-                loadCurrentPlayback()
-                if randomDay != nil && !tutorial {
-                    startInitialDatePeek()
+                markSeenCurrent()
+                if sharedEntry && reviewTransitioning {
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { chromeVisible = false }
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    ReviewHaptics.prepare()
-                    PlayerHostPool.warm()
-                }
-                if PerfAutoSwipe.count > 0 { runAutoSwipe(size: size, insets: insets) }
-                if sharedEntry {
-                    let s = NavChromeFade.State(start: Date(), entering: true)
-                    navChrome = s
-                    DispatchQueue.main.asyncAfter(deadline: .now() + PhotoOpenTransition.expandEnd + PhotoOpenTransition.chromeFade + 0.05) {
-                        if navChrome == s { navChrome = nil }
+                if reviewTransitioning {
+                    if let cur = session.currentPhoto {
+                        let box = CGSize(width: size.width, height: size.height - insets.top - insets.bottom)
+                        images.ensurePriority(cur, library: library, page: size, box: box)
+                    }
+                } else {
+                    prepare(size: size, insets: insets)
+                    loadCurrentPlayback()
+                    if randomDay != nil && !tutorial {
+                        startInitialDatePeek()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        ReviewHaptics.prepare()
+                        PlayerHostPool.warm()
                     }
                 }
+                if PerfAutoSwipe.count > 0 { runAutoSwipe(size: size, insets: insets) }
             }
             .onDisappear {
                 detailsTask?.cancel()
@@ -205,7 +220,19 @@ struct ReviewView: View {
                 FrameMonitor.shared.stop("review")
                 library.endReview()
             }
-            .onChange(of: session.index) { _, _ in
+            .onChange(of: reviewTransitioning) { wasTransitioning, isTransitioning in
+                guard wasTransitioning, !isTransitioning, !reviewStageHidden, !closing else { return }
+                chromeFadeDuration = PhotoOpenTransitionRules.chromeFadeInDuration
+                chromeVisible = true
+                prepare(size: size, insets: insets)
+                loadCurrentPlayback()
+                if randomDay != nil && !tutorial {
+                    startInitialDatePeek()
+                }
+                ReviewHaptics.prepare()
+                PlayerHostPool.warm()
+            }
+            .onChange(of: session.currentKey) { _, _ in
                 compress.dismissFailure()
                 transportShown = false
                 if playbackSettled { loadCurrentPlayback() }
@@ -309,9 +336,9 @@ struct ReviewView: View {
             return false
         }
         if needNow { prepare(size: size, insets: insets); return }
-        let idx = session.index
+        let key = session.currentKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            if session.index == idx { prepare(size: size, insets: insets) }
+            if session.currentKey == key { prepare(size: size, insets: insets) }
         }
     }
 
@@ -499,7 +526,7 @@ struct ReviewView: View {
 
     private struct RimKey: Equatable { let lift: CGFloat; let up: Bool; let past: CGFloat }
     private struct PhotoPageKey: Equatable {
-        let id: String; let rev: Int; let size: CGSize; let insets: EdgeInsets; let rim: RimKey?; let flying: Bool; let zoomed: Bool; let desaturate: CGFloat
+        let id: String; let rev: Int; let size: CGSize; let insets: EdgeInsets; let rim: RimKey?; let zoomed: Bool; let desaturate: CGFloat
     }
     private struct SummaryPageKey: Equatable {
         let summary: DaySummary; let isCurrent: Bool; let size: CGSize; let insets: EdgeInsets; let locale: String; let randomDay: RandomDayContext?
@@ -514,7 +541,7 @@ struct ReviewView: View {
             let rimKey: RimKey? = rim ? RimKey(lift: ReviewMath.cueProgress(dy), up: dy < 0, past: pastAnim) : nil
             let useZoom = zoom > 1.01 && session.currentPhoto?.id == photo.id
             EquatableBox(key: PhotoPageKey(id: photo.id, rev: images.rev(photo.id), size: size, insets: insets, rim: rimKey,
-                                           flying: shared.flyingId == photo.id, zoomed: useZoom, desaturate: desaturate)) {
+                                           zoomed: useZoom, desaturate: desaturate)) {
                 photoPage(photo, size: size, insets: insets, rim: rimKey, useZoom: useZoom, desaturate: desaturate)
             }
             .equatable()
@@ -600,7 +627,6 @@ struct ReviewView: View {
                         }
                     }
                     .clipped()
-                    .opacity(shared.flyingId == photo.id ? 0 : 1)
                     .overlay {
                         if let rim { liftRim(rim, fullBleed: !letterboxed) }
                     }
@@ -757,7 +783,11 @@ struct ReviewView: View {
             }
             .equatable()
             .opacity(chromeAlpha)
-            .modifier(NavChromeFade(state: navChrome))
+            .opacity(chromeVisible ? 1 : 0)
+            .animation(
+                reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: chromeFadeDuration),
+                value: chromeVisible
+            )
         }
     }
 
@@ -952,6 +982,8 @@ struct ReviewView: View {
 
     /// 关闭清理页：有共享元素宿主时交给它收回到网格瓦片（控件先 100ms 淡出），否则普通 dismiss。
     private func close(toPhotos: Bool = false) {
+        guard !closing else { return }
+        closing = true
         compress.cancel()
         library.flushDeferredSeen()
         if toPhotos, let returnToPhotos = reviewClose.returnToPhotos {
@@ -959,13 +991,17 @@ struct ReviewView: View {
             return
         }
         guard let handler = reviewClose.handler else { dismiss(); return }
-        navChrome = NavChromeFade.State(start: Date(), entering: false)
+        playback.pauseForGesture()
+        chromeFadeDuration = PhotoOpenTransitionRules.chromeFadeOutDuration
+        chromeVisible = false
         var id: String?
         if let p = page(at: session.index), case .photo(let ph) = p { id = ph.id }
         handler(id, id.flatMap { images.image($0) })
     }
 
     private func closeFromEdgeBack() {
+        guard !closing else { return }
+        closing = true
         compress.cancel()
         library.flushDeferredSeen()
         if let immediate = reviewClose.immediate { immediate() } else { dismiss() }
@@ -1708,7 +1744,7 @@ struct ReviewView: View {
 
     /// `withAnimation` 会立刻把 dx 写成 0，弹簧只活在渲染里。停稳靠这次手势的 token，不看 dx。
     private var playbackSettled: Bool {
-        !playbackUnsettled && playbackPinnedId == nil && axis != .horizontal && axis != .vertical
+        !reviewTransitioning && !playbackUnsettled && playbackPinnedId == nil && axis != .horizontal && axis != .vertical
     }
 
     private var playbackHostPhotoId: String? {

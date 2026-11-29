@@ -1028,12 +1028,12 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         PhotoOpenTransition.shared.registerProvider(
             key: "photos",
             frame: { [weak self] id in
-                guard let self, let props = self.props, props.photosVisible,
+                guard let self, let props = self.props,
                       let grid = self.slots[props.currentScope]?.gridView else { return nil }
                 return grid.sharedTransitionFrame(for: id)
             },
             image: { [weak self] id in
-                guard let self, let props = self.props, props.photosVisible,
+                guard let self, let props = self.props,
                       let grid = self.slots[props.currentScope]?.gridView else { return nil }
                 return grid.sharedTransitionImage(for: id)
             },

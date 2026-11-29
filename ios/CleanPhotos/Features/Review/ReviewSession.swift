@@ -56,33 +56,83 @@ struct DaySummary: Hashable {
 final class ReviewSessionModel: ObservableObject {
     @Published private(set) var pages = ReviewPageList()
     @Published private(set) var index: Int = 0
+    @Published private(set) var currentKey: String?
 
     let scope: ReviewScope
+    private let minSummaryPhotos: Int
     private var core: ReviewSessionCore
     private var photosById: [String: PhotoItem]
     private weak var library: PhotoLibraryService?
     private var lastPublishedRevision = -1
+    private var isHydratingFull = false
+    private var pendingOps: [ReviewSessionPendingOp] = []
+    private var hydrateTask: Task<Void, Never>?
     private var monthIndex: [String: [String: [String]]]?
     private var monthIndexTask: Task<Void, Never>?
 
     init(scope: ReviewScope, items: [PhotoItem], startIndex: Int, library: PhotoLibraryService? = nil, minSummaryPhotos: Int = ReviewRules.daySummaryMinPhotos) {
         self.scope = scope
+        self.minSummaryPhotos = minSummaryPhotos
         self.library = library
-        var byId: [String: PhotoItem] = [:]; byId.reserveCapacity(items.count)
-        for p in items { byId[p.id] = p }
-        photosById = byId
-        let ledgerPhotos = items.map { LedgerPhoto(id: $0.id, day: Self.dayKey($0.creationDate), size: 0) }
-        let start = items.indices.contains(startIndex) ? items[startIndex].id : items.first?.id
-        core = ReviewSessionCore(photos: ledgerPhotos, startId: start, minSummaryPhotos: minSummaryPhotos)
-        publish()
+        if items.count <= ReviewSessionBootstrap.eagerThreshold {
+            var byId: [String: PhotoItem] = [:]; byId.reserveCapacity(items.count)
+            for p in items { byId[p.id] = p }
+            photosById = byId
+            let ledgerPhotos = items.map { LedgerPhoto(id: $0.id, day: Self.dayKey($0.creationDate), size: 0) }
+            let start = items.indices.contains(startIndex) ? items[startIndex].id : items.first?.id
+            core = ReviewSessionCore(photos: ledgerPhotos, startId: start, minSummaryPhotos: minSummaryPhotos)
+            publish()
+        } else {
+            // 首帧只建当前整天与左右邻近窗口的小账本，避免打开清理页瞬间同步遍历几千张图卡住转场起跑。
+            let safeStart = items.indices.contains(startIndex) ? startIndex : 0
+            let startId = items[safeStart].id
+            let windowRange = ReviewSessionBootstrap.windowRange(
+                count: items.count,
+                startIndex: safeStart,
+                dayAt: { Self.dayKey(items[$0].creationDate) }
+            )
+            var initialById = library?.allById ?? [:]
+            for idx in windowRange {
+                let p = items[idx]
+                if initialById[p.id] == nil { initialById[p.id] = p }
+            }
+            photosById = initialById
+            let windowPhotos = windowRange.map { idx in
+                let p = items[idx]
+                return LedgerPhoto(id: p.id, day: Self.dayKey(p.creationDate), size: 0)
+            }
+            core = ReviewSessionCore(photos: windowPhotos, startId: startId, minSummaryPhotos: minSummaryPhotos)
+            isHydratingFull = true
+            publish()
+
+            let itemsSnapshot = items
+            let knownByIdSnapshot = initialById
+            hydrateTask = Task.detached(priority: .userInitiated) { [weak self] in
+                var missing: [PhotoItem] = []
+                var ledgerPhotos: [LedgerPhoto] = []
+                ledgerPhotos.reserveCapacity(itemsSnapshot.count)
+                for p in itemsSnapshot {
+                    if Task.isCancelled { return }
+                    if knownByIdSnapshot[p.id] == nil {
+                        missing.append(p)
+                    }
+                    ledgerPhotos.append(LedgerPhoto(id: p.id, day: ReviewSessionModel.dayKey(p.creationDate), size: 0))
+                }
+                if Task.isCancelled { return }
+                let fullCore = ReviewSessionCore(photos: ledgerPhotos, startId: startId, minSummaryPhotos: minSummaryPhotos)
+                if Task.isCancelled { return }
+                let missingSnapshot = missing
+                await self?.applyFullCore(fullCore, missingItems: missingSnapshot)
+            }
+        }
 
         if let library, !library.allById.isEmpty {
-            let entries = library.allById.map { ($0.key, $0.value.creationDate) }
+            let allByIdSnapshot = library.allById
             monthIndexTask = Task.detached(priority: .utility) { [weak self] in
                 var built: [String: [String: [String]]] = [:]
-                for (id, date) in entries {
+                for (id, item) in allByIdSnapshot {
                     if Task.isCancelled { return }
-                    let day = ReviewSessionModel.dayKey(date)
+                    let day = ReviewSessionModel.dayKey(item.creationDate)
                     let month = String(day.prefix(7))
                     built[month, default: [:]][day, default: []].append(id)
                 }
@@ -93,6 +143,21 @@ final class ReviewSessionModel: ObservableObject {
         }
     }
 
+    private func applyFullCore(_ fullCore: ReviewSessionCore, missingItems: [PhotoItem]) {
+        guard isHydratingFull else { return }
+        for item in missingItems where photosById[item.id] == nil {
+            photosById[item.id] = item
+        }
+        var hydrated = fullCore
+        if !pendingOps.isEmpty {
+            hydrated.replay(pendingOps)
+            pendingOps.removeAll(keepingCapacity: false)
+        }
+        core = hydrated
+        isHydratingFull = false
+        publish(forcePagesRefresh: true)
+    }
+
     private func applyMonthIndex(_ index: [String: [String: [String]]]) {
         self.monthIndex = index
         if core.summaryDayInPages != nil {
@@ -101,6 +166,7 @@ final class ReviewSessionModel: ObservableObject {
     }
 
     deinit {
+        hydrateTask?.cancel()
         monthIndexTask?.cancel()
     }
 
@@ -116,7 +182,7 @@ final class ReviewSessionModel: ObservableObject {
         return true
     }
 
-    var isCompleted: Bool { core.isCompleted }
+    var isCompleted: Bool { !isHydratingFull && core.isCompleted }
 
     /// 「yyyy-MM-dd」（本地时区）。纯整数拼接，避免 String(format:) 走 snprintf_l。
     nonisolated static func dayKey(_ date: Date) -> String {
@@ -174,6 +240,7 @@ final class ReviewSessionModel: ObservableObject {
         guard applied > 0 else { return 0 }
         library.markSeen([photo.id])
         core.act(photo.id, outcome)
+        if isHydratingFull { pendingOps.append(.act(photoId: photo.id, outcome: outcome)) }
         if let next = ReviewSessionCore.photoId(of: core.currentKey) { library.markSeen([next]) }
         publish()
         return applied
@@ -181,6 +248,7 @@ final class ReviewSessionModel: ObservableObject {
 
     func reinsert(_ photo: PhotoItem) {
         core.undo(photo.id)
+        if isHydratingFull { pendingOps.append(.undo(photoId: photo.id)) }
         publish()
     }
 
@@ -188,7 +256,9 @@ final class ReviewSessionModel: ObservableObject {
     func replaceCurrent(with photo: PhotoItem) {
         guard let current = currentPhoto, current.id != photo.id else { return }
         photosById[photo.id] = photo
-        core.replace(current.id, with: LedgerPhoto(id: photo.id, day: Self.dayKey(photo.creationDate), size: 0))
+        let ledgerPhoto = LedgerPhoto(id: photo.id, day: Self.dayKey(photo.creationDate), size: 0)
+        core.replace(current.id, with: ledgerPhoto)
+        if isHydratingFull { pendingOps.append(.replace(oldId: current.id, newPhoto: ledgerPhoto)) }
         publish()
     }
 
@@ -198,7 +268,9 @@ final class ReviewSessionModel: ObservableObject {
     private func move(_ d: Int) {
         let j = index + d
         guard core.pages.indices.contains(j) else { return }
-        core.settle(on: core.pages[j].key)
+        let key = core.pages[j].key
+        core.settle(on: key)
+        if isHydratingFull { pendingOps.append(.settle(key: key)) }
         publish()
     }
 
@@ -206,10 +278,11 @@ final class ReviewSessionModel: ObservableObject {
 
     /// 页序只交出 ledger 的 key 列表，照片页按下标取时才映射（见 ReviewPageList）；小结页（最多一两张）在这里算好。
     /// 之前每次收藏 / 翻页都把整个会话（几千张）重新映射、拷贝一遍，正好落在松手那一帧。
-    private func publish(forceSummaryRefresh: Bool = false) {
+    private func publish(forceSummaryRefresh: Bool = false, forcePagesRefresh: Bool = false) {
         let summaryDay = core.summaryDayInPages
-        if !forceSummaryRefresh && summaryDay == nil && core.pagesRevision == lastPublishedRevision {
+        if !forcePagesRefresh && !forceSummaryRefresh && summaryDay == nil && core.pagesRevision == lastPublishedRevision {
             index = core.currentIndex ?? 0
+            currentKey = core.currentKey
             return
         }
         var summaries: [String: DaySummary] = [:]
@@ -220,6 +293,7 @@ final class ReviewSessionModel: ObservableObject {
         pages = ReviewPageList(keys: core.pages, photos: photosById, summaries: summaries)
         lastPublishedRevision = core.pagesRevision
         index = core.currentIndex ?? 0
+        currentKey = core.currentKey
     }
 
     private func buildSummary(_ day: String, library: PhotoLibraryService?, monthCache: inout [String: (days: [MonthDayState], done: Int, withPhotos: Int)]) -> DaySummary {

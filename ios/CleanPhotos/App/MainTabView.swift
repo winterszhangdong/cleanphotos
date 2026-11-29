@@ -22,14 +22,12 @@ struct MainTabView: View {
     @EnvironmentObject private var freedBytes: FreedBytesStore
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var shared = PhotoOpenTransition.shared
     @ObservedObject private var edgeBackVisibility = EdgeBackBackdrop.shared.visibility
-    /// 共享元素过渡（Android gridRecede / photoEnter / photoExit / gridReturn）
-    @State private var clock: SharedClock?
-    @State private var flight: SharedFlight?
+    /// 共享元素过渡（120Hz 原生图层 + 背景缩放）
+    @StateObject private var transition = PhotoTransitionController()
+    @State private var reviewSourceTab: AppTab = .photos
     @State private var screen: CGSize = .zero
     @State private var safe: EdgeInsets = EdgeInsets()
-    @State private var transitionToken = 0
     @State private var seedImage: UIImage?
 
     /// 网格 / 收藏 / 小结里打开清理页都走这里：先算好共享元素，再挂上清理页。
@@ -43,52 +41,51 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             DarkroomColors.room.ignoresSafeArea()
 
-            EdgeBackParallaxHost {
-                ZStack(alignment: .bottom) {
-                    DarkroomColors.room.ignoresSafeArea()
+            PhotoTransitionBackdropHost(motion: transition.backdrop) {
+                EdgeBackParallaxHost {
+                    ZStack(alignment: .bottom) {
+                        DarkroomColors.room.ignoresSafeArea()
 
-                    // 照片页留在层级里。switch 会把视图拆掉，范围、只看没看过和滚动就跟着没了。
-                    PhotosView(
-                        reviewLaunch: launchBinding,
-                        hideTabBar: $hideTabBar,
-                        dimTabBar: $dimTabBar,
-                        photosVisible: tab == .photos && ((reviewLaunch == nil && randomDayLaunch == nil) || clock != nil || edgeBackVisibility.active),
-                        onOpenTrash: { tab = .trash },
-                        onOpenRandomDay: { candidate, place in openRandomDay(candidate: candidate, place: place) }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(tab == .photos ? 1 : 0)
-                    .animation(nil, value: tab)
-                    .allowsHitTesting(tab == .photos && reviewLaunch == nil && randomDayLaunch == nil)
-                    .accessibilityHidden(tab != .photos)
-                    .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil && tab == .photos))
+                        // 照片页留在层级里。switch 会把视图拆掉，范围、只看没看过和滚动就跟着没了。
+                        PhotosView(
+                            reviewLaunch: launchBinding,
+                            hideTabBar: $hideTabBar,
+                            dimTabBar: $dimTabBar,
+                            photosVisible: tab == .photos && ((reviewLaunch == nil && randomDayLaunch == nil) || transition.isActive || edgeBackVisibility.active),
+                            onOpenTrash: { tab = .trash },
+                            onOpenRandomDay: { candidate, place in openRandomDay(candidate: candidate, place: place) }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(tab == .photos ? 1 : 0)
+                        .animation(nil, value: tab)
+                        .allowsHitTesting(tab == .photos && reviewLaunch == nil && randomDayLaunch == nil)
+                        .accessibilityHidden(tab != .photos)
 
-                    if tab == .favorites {
-                        FavoritesView(reviewLaunch: launchBinding, onGoReview: { tab = .photos })
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
-                            .allowsHitTesting(reviewLaunch == nil)
-                    }
-                    if tab == .trash {
-                        TrashView(dimTabBar: $dimTabBar)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .allowsHitTesting(reviewLaunch == nil)
-                    }
+                        if tab == .favorites {
+                            FavoritesView(reviewLaunch: launchBinding, onGoReview: { tab = .photos })
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .allowsHitTesting(reviewLaunch == nil)
+                        }
+                        if tab == .trash {
+                            TrashView(dimTabBar: $dimTabBar)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .allowsHitTesting(reviewLaunch == nil)
+                        }
 
-                    if !hideTabBar {
-                        DarkroomTabBar(selection: $tab, trashCount: library.trashCount)
-                            // 菜单打开时导航也压在 48% 暗幕下（DockScrim）
-                            .overlay {
-                                // 照片页菜单 48%；垃圾桶清空确认对话框 64%（DialogScrim）
-                                Capsule().fill(tab == .trash ? DarkroomColors.dialogScrim : DarkroomColors.menuScrim)
-                                    .opacity(dimTabBar ? 1 : 0)
-                                    .padding(.bottom, DarkroomDimens.navBottom - 8)
-                                    .animation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short), value: dimTabBar)
-                            }
-                            .allowsHitTesting(!dimTabBar)
-                            .padding(.bottom, 8)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .modifier(SharedRecede(role: .grid, clock: clock, open: reviewLaunch != nil))
+                        if !hideTabBar {
+                            DarkroomTabBar(selection: $tab, trashCount: library.trashCount)
+                                // 菜单打开时导航也压在 48% 暗幕下（DockScrim）
+                                .overlay {
+                                    // 照片页菜单 48%；垃圾桶清空确认对话框 64%（DialogScrim）
+                                    Capsule().fill(tab == .trash ? DarkroomColors.dialogScrim : DarkroomColors.menuScrim)
+                                        .opacity(dimTabBar ? 1 : 0)
+                                        .padding(.bottom, DarkroomDimens.navBottom - 8)
+                                        .animation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short), value: dimTabBar)
+                                }
+                                .allowsHitTesting(!dimTabBar)
+                                .padding(.bottom, 8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                     }
                 }
             }
@@ -104,21 +101,42 @@ struct MainTabView: View {
         .animation(DarkroomMotion.menuIn, value: hideTabBar)
         .ignoresSafeArea(.keyboard)
         // 清理页仍用 fullScreenCover 承载（挂在同一层级里时网格的 UIKit 滚动视图会吞掉上层按钮的点按），
-        // 但关掉系统上滑动画、背景透明：共享元素飞行 + 淡入淡出在 cover 里画，网格退场在下面同时进行。
+        // 但关掉系统上滑动画、背景透明：120Hz 原生飞行层与暗房幕在 cover 内驱动，网格微缩在下面同步进行。
         .fullScreenCover(item: $reviewLaunch) { launch in
             ZStack {
+                if let payload = transition.activePayload {
+                    PhotoTransitionOverlay(
+                        payload: payload,
+                        backdrop: transition.backdrop,
+                        onFirstFrame: { token in
+                            transition.handleFirstFrame(token: token)
+                        },
+                        onFinished: { token in
+                            transition.handleFinished(token: token) {
+                                present(nil)
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
                 ReviewView(launch: launch, library: library, seedImage: seedImage)
                     .environment(\.reviewClose, ReviewCloseAction(
                         handler: { id, img in collapse(photoId: id, image: img) },
                         immediate: { closeImmediately() }
                     ))
-                    .environment(\.reviewSharedEntry, !reduceMotion)
-                    .environment(\.reviewTransitioning, clock != nil)
-                    .modifier(SharedRecede(role: .review, clock: clock, open: true))
-                    .allowsHitTesting(clock == nil)
-                if let flight {
-                    SharedFlightLayer(flight: flight)
-                }
+                    .environment(\.reviewSharedEntry, transition.enteredWithSharedTransition)
+                    .environment(\.reviewTransitioning, transition.isActive)
+                    .environment(\.reviewStageHidden, transition.reviewStageHidden)
+                    .opacity(transition.reviewOpacity)
+                    .animation(
+                        transition.reviewOpacityAnimated
+                            ? .timingCurve(0.2, 0, 0, 1, duration: PhotoOpenTransitionRules.expandDuration)
+                            : nil,
+                        value: transition.reviewOpacity
+                    )
+                    .allowsHitTesting(!transition.isActive)
             }
             .environmentObject(library)
             .environmentObject(language)
@@ -188,6 +206,8 @@ struct MainTabView: View {
             guard PerfAutoSwipe.count > 0 else { return }
             for _ in 0..<100 where library.visiblePhotos.isEmpty || library.isPartial { try? await Task.sleep(for: .milliseconds(100)) }
             guard !library.isPartial, let first = library.visiblePhotos.first else { return }
+            reviewSourceTab = tab
+            transition.enterImmediate()
             present(ReviewLaunch(scope: .allPhotos, startPhotoId: first.id, dayId: nil))
         }
     }
@@ -220,51 +240,33 @@ struct MainTabView: View {
     private func open(_ launch: ReviewLaunch) {
         // 首屏 240 张还没补全时不建会话，否则账本会停在这批照片上。已打开的会话也不换队列。
         guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
-        transitionToken += 1
-        let token = transitionToken
+        reviewSourceTab = tab
+        let providerKey = tab == .favorites ? "favorites" : "photos"
         let id = launch.startPhotoId
-        let thumb = id.flatMap { shared.image(for: $0) }
+        let thumb = id.flatMap { PhotoOpenTransition.shared.image(for: $0, provider: providerKey) }
         seedImage = thumb
         if reduceMotion {
-            clock = nil; flight = nil
+            transition.enterImmediate()
             present(launch)
             return
         }
-        if let id, let thumb, let from = shared.frame(for: id), let to = fitRect(for: id) {
-            flight = SharedFlight(id: id, kind: .expand, image: thumb, from: from, to: to, start: Date())
-            shared.setFlying(id)
-        } else {
-            flight = nil
-        }
-        clock = SharedClock(kind: .expand, start: flight?.start ?? Date())
+        let from = id.flatMap { PhotoOpenTransition.shared.frame(for: $0, provider: providerKey) }
+        let to = id.flatMap { fitRect(for: $0) }
+        transition.beginExpand(photoId: id, image: thumb, from: from, to: to)
         present(launch)
-        DispatchQueue.main.asyncAfter(deadline: .now() + PhotoOpenTransition.expandEnd) {
-            guard token == transitionToken else { return }
-            flight = nil
-            clock = nil
-            shared.setFlying(nil)
-        }
     }
 
     private func collapse(photoId: String?, image: UIImage?) {
-        transitionToken += 1
-        let token = transitionToken
-        if reduceMotion { closeImmediately(); return }
-        let now = Date()
-        if let id = photoId, let img = image ?? shared.image(for: id), let from = fitRect(for: id), let to = shared.frame(for: id) {
-            flight = SharedFlight(id: id, kind: .collapse, image: img, from: from, to: to, start: now)
-            shared.setFlying(id)
-        } else {
-            flight = nil
+        if reduceMotion {
+            closeImmediately()
+            return
         }
-        clock = SharedClock(kind: .collapse, start: now)
-        DispatchQueue.main.asyncAfter(deadline: .now() + PhotoOpenTransition.collapse) {
-            guard token == transitionToken else { return }
-            present(nil)
-            flight = nil
-            clock = nil
-            shared.setFlying(nil)
-        }
+        let providerKey = reviewSourceTab == .favorites ? "favorites" : "photos"
+        // 此时 backdrop.scale 仍为 1.0，查询到的是未缩放的静止网格坐标。
+        let to = photoId.flatMap { PhotoOpenTransition.shared.frame(for: $0, provider: providerKey) }
+        let from = photoId.flatMap { fitRect(for: $0) }
+        let img = image ?? photoId.flatMap { PhotoOpenTransition.shared.image(for: $0, provider: providerKey) }
+        transition.beginCollapse(photoId: photoId, image: img, from: from, to: to)
     }
 
     private func openRandomDay(candidate: RandomDayCandidate? = nil, place: PlaceName? = nil) {
@@ -284,11 +286,8 @@ struct MainTabView: View {
     }
 
     private func closeImmediately() {
-        transitionToken += 1
+        transition.cancel()
         present(nil)
-        clock = nil
-        flight = nil
-        shared.setFlying(nil)
     }
 }
 

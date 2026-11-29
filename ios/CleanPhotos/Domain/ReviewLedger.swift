@@ -16,27 +16,63 @@ enum ReviewRules {
 }
 
 /// 账本里的一张照片：只要 id、所在天（yyyy-MM-dd）和大小。
-struct LedgerPhoto: Hashable {
+struct LedgerPhoto: Hashable, Sendable {
     let id: String
     let day: String
     var size: Int64 = 0
 }
 
-enum ReviewOutcome: Hashable { case favorited, unfavorited, trashed }
+enum ReviewOutcome: Hashable, Sendable { case favorited, unfavorited, trashed }
 
 enum DayCellState: Hashable { case favorited, unfavorited, trashed, kept, current, pending }
 
 enum MonthDayState: Hashable { case done, highlight, pending, empty }
 
+/// 清理会话首帧增量启动窗口规则：仅按当前张所在整天及两侧邻居先建小账本，其余照片后台补齐。
+enum ReviewSessionBootstrap {
+    static let eagerThreshold = 256
+    static let neighborPadding = 32
+
+    static func windowRange(
+        count: Int,
+        startIndex: Int,
+        padding: Int = neighborPadding,
+        dayAt: (Int) -> String
+    ) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let safeStart = min(max(0, startIndex), count - 1)
+        let startDay = dayAt(safeStart)
+        var lo = safeStart
+        while lo > 0 && dayAt(lo - 1) == startDay {
+            lo -= 1
+        }
+        var hi = safeStart + 1
+        while hi < count && dayAt(hi) == startDay {
+            hi += 1
+        }
+        let step = max(1, padding)
+        lo = max(0, lo - step)
+        hi = min(count, hi + step)
+        return lo..<hi
+    }
+}
+
+enum ReviewSessionPendingOp: Equatable, Sendable {
+    case act(photoId: String, outcome: ReviewOutcome)
+    case undo(photoId: String)
+    case replace(oldId: String, newPhoto: LedgerPhoto)
+    case settle(key: String)
+}
+
 /// 会话账本：会话**初始**顺序（继承入口排序 / 筛选）+ 本次会话看过 / 处理过的记录。
-struct ReviewLedger {
+struct ReviewLedger: Sendable {
     let ordered: [LedgerPhoto]
     var viewed: Set<String> = []
     var outcomes: [String: ReviewOutcome] = [:]
     var summarized: Set<String> = []
     private let index: Index
 
-    final class Index {
+    final class Index: Sendable {
         let byId: [String: Int]
         let byDay: [String: [LedgerPhoto]]
         let daysInOrder: [String]
@@ -124,7 +160,7 @@ enum DaySummaryRule {
 }
 
 /// 翻页序列里的一页：照片或某天的小结插页。key 与 Android ReviewPage.key 同构。
-enum LedgerPage: Hashable {
+enum LedgerPage: Hashable, Sendable {
     case photo(String)
     case summary(String)
     var key: String {
@@ -160,7 +196,7 @@ enum ReviewPagesBuilder {
 }
 
 /// 会话状态机（ReviewViewModel 的 act / onPageSettled / onUndo）。增量维护页序，同天横滑 O(1) 零分配。
-struct ReviewSessionCore {
+struct ReviewSessionCore: Sendable {
     private(set) var ledger: ReviewLedger
     private(set) var removed: Set<String> = []
     private(set) var currentKey: String?
@@ -376,6 +412,22 @@ struct ReviewSessionCore {
         pagesRevision += 1
         syncSummarySlot()
         return currentKey
+    }
+
+    /// 后台补齐完整账本期间发生的动作按序重放。
+    mutating func replay(_ ops: [ReviewSessionPendingOp]) {
+        for op in ops {
+            switch op {
+            case .act(let photoId, let outcome):
+                act(photoId, outcome)
+            case .undo(let photoId):
+                undo(photoId)
+            case .replace(let oldId, let newPhoto):
+                replace(oldId, with: newPhoto)
+            case .settle(let key):
+                settle(on: key)
+            }
+        }
     }
 }
 

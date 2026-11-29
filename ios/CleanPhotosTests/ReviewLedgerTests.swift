@@ -208,4 +208,58 @@ final class ReviewLedgerTests: XCTestCase {
         XCTAssertEqual(tally.kept, 1)
         XCTAssertEqual(tally.trashed, 1)
     }
+
+    func testBootstrapWindowRangeCoversWholeStartDayAndNeighbors() {
+        XCTAssertEqual(ReviewSessionBootstrap.windowRange(count: 0, startIndex: 0) { _ in "2026-09-21" }, 0..<0)
+
+        // 前 40 张 day0，中间 10 张 day1，后 40 张 day2；从 day1 中间打开，仅查当前天 + 两侧邻居
+        let days = Array(repeating: "2026-09-22", count: 40)
+            + Array(repeating: "2026-09-21", count: 10)
+            + Array(repeating: "2026-09-20", count: 40)
+        var calls = 0
+        let range = ReviewSessionBootstrap.windowRange(count: days.count, startIndex: 45, padding: 8) { idx in
+            calls += 1
+            return days[idx]
+        }
+        // day1 在 40..<50，向外扩 8 张得到 32..<58
+        XCTAssertEqual(range, 32..<58)
+        // 只检查了 day1 的边界，未全库遍历
+        XCTAssertLessThan(calls, 20)
+
+        // 首尾夹界 + padding 0 时仍留跨天边界邻居
+        let edge = ReviewSessionBootstrap.windowRange(count: days.count, startIndex: 40, padding: 0) { days[$0] }
+        XCTAssertEqual(edge, 39..<51)
+        XCTAssertEqual(ReviewSessionBootstrap.windowRange(count: days.count, startIndex: 0, padding: 5) { days[$0] }, 0..<45)
+        XCTAssertEqual(ReviewSessionBootstrap.windowRange(count: days.count, startIndex: 89, padding: 5) { days[$0] }, 45..<90)
+    }
+
+    func testReplayPendingOpsMatchesDirectFullCoreExecution() {
+        let all = (0..<7).map { LedgerPhoto(id: "d1_\($0)", day: "2026-09-21", size: 100) }
+            + (0..<3).map { LedgerPhoto(id: "d2_\($0)", day: "2026-09-20", size: 200) }
+
+        var direct = ReviewSessionCore(photos: all, startId: "d1_0")
+        direct.settle(on: "p-d1_1")
+        direct.act("d1_1", .favorited)
+        direct.act("d1_2", .trashed)
+        direct.undo("d1_2")
+        direct.replace("d1_2", with: LedgerPhoto(id: "d1_2_comp", day: "2026-09-21", size: 50))
+        direct.settle(on: "p-d1_6")
+
+        var replayed = ReviewSessionCore(photos: all, startId: "d1_0")
+        replayed.replay([
+            .settle(key: "p-d1_1"),
+            .act(photoId: "d1_1", outcome: .favorited),
+            .act(photoId: "d1_2", outcome: .trashed),
+            .undo(photoId: "d1_2"),
+            .replace(oldId: "d1_2", newPhoto: LedgerPhoto(id: "d1_2_comp", day: "2026-09-21", size: 50)),
+            .settle(key: "p-d1_6"),
+        ])
+
+        XCTAssertEqual(replayed.currentKey, direct.currentKey)
+        XCTAssertEqual(replayed.currentIndex, direct.currentIndex)
+        XCTAssertEqual(replayed.pages, direct.pages)
+        XCTAssertEqual(replayed.removed, direct.removed)
+        XCTAssertEqual(replayed.ledger.outcomes, direct.ledger.outcomes)
+        XCTAssertEqual(replayed.ledger.viewed, direct.ledger.viewed)
+    }
 }

@@ -38,12 +38,23 @@ final class ReviewSwipeRecordUITests: XCTestCase {
                 }
             case "b": // 清理页返回（共享元素收回）
                 let b = app.descendants(matching: .any)["review-back"]
-                if b.waitForExistence(timeout: 2) { b.tap() }
+                if !b.waitForExistence(timeout: 1) || !b.isHittable {
+                    pt(0.5, 0.5).tap()
+                    usleep(400_000)
+                }
+                if b.waitForExistence(timeout: 2) {
+                    if b.isHittable { b.tap() } else { b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                }
+            case "e": // 左侧边缘滑动返回
+                pt(0.015, 0.5).press(forDuration: 0.02, thenDragTo: pt(0.75, 0.5), withVelocity: 900, thenHoldForDuration: 0)
             case "k": // 教学「知道了」
                 let b = app.descendants(matching: .any)["tutorial-ok"]
                 if b.waitForExistence(timeout: 2) { b.tap() }
             case "o": // 再点一次起始瓦片（共享元素展开）
                 if tile.waitForExistence(timeout: 2) { tile.tap() }
+            case "O": // 点当前页第一个可见瓦片（如收藏页共享元素展开）
+                let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'")).firstMatch
+                if first.waitForExistence(timeout: 3) { first.tap() }
             case "D": pt(0.5, 0.5).doubleTap() // 双击缩放（1× ↔ 2×）
             case "P": win.pinch(withScale: 0.4, velocity: -1.5) // 捏到 1× 以下松手 → 回弹
             case "n": // 小结「下一天」

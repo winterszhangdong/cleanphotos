@@ -243,6 +243,7 @@ final class ReviewImageStore: ObservableObject {
     private var zoomTokens: [String: ThumbnailToken] = [:]
     private var legacyRequests: [String: PHImageRequestID] = [:]
     private var effectsScheduled: Set<String> = []
+    private var priorityDeferredEffects: Set<String> = []
     private var revs: [String: Int] = [:]
     nonisolated private static let glowQueue: OperationQueue = {
         let q = OperationQueue()
@@ -266,6 +267,85 @@ final class ReviewImageStore: ObservableObject {
         guard let img, images[id] == nil else { return }
         images[id] = img
         revs[id, default: 0] += 1
+    }
+
+    /// 转场展开期间仅高优请求当前这一张的主图，不预取邻页也不触发背景模糊/灰度过滤抢占主队列。
+    func ensurePriority(_ item: PhotoItem, library: PhotoLibraryService, page: CGSize, box: CGSize) {
+        guard !PerfLegacy.on else { return }
+        let id = item.id
+        guard tokens[id] == nil else { return }
+        priorityDeferredEffects.insert(id)
+        let scale = UIScreen.main.scale
+        let fit = ReviewMath.fitSize(pixelWidth: item.asset.pixelWidth, pixelHeight: item.asset.pixelHeight, in: box)
+        let letterboxed = fit.width < box.width - 1 || fit.height < box.height - 1
+        let px = CGSize(width: (fit.width * scale).rounded(.up), height: (fit.height * scale).rounded(.up))
+        let tok = library.thumbnails.requestFitImage(
+            asset: item.asset,
+            maxSidePoints: max(fit.width, fit.height),
+            fitPixels: px,
+            priority: .veryHigh
+        ) { [weak self] shown, degraded in
+            guard let self, let activeTok = self.tokens[id] else { return }
+            let canReplace = self.images[id].map {
+                shown.size.width * shown.scale >= $0.size.width * $0.scale
+            } ?? true
+            if canReplace {
+                self.images[id] = shown
+                self.revs[id, default: 0] += 1
+            }
+            if !self.priorityDeferredEffects.contains(id) {
+                self.scheduleEffects(
+                    id: id,
+                    shown: shown,
+                    degraded: degraded,
+                    letterboxed: letterboxed,
+                    page: page,
+                    priority: true,
+                    activeTok: activeTok
+                )
+            }
+        }
+        tokens[id] = tok
+    }
+
+    private func scheduleEffects(
+        id: String,
+        shown: UIImage,
+        degraded: Bool,
+        letterboxed: Bool,
+        page: CGSize,
+        priority: Bool,
+        activeTok: ThumbnailToken
+    ) {
+        let needGlow = letterboxed && !Self.liveGlow && glows[id] == nil
+        let needGray = !degraded || grays[id] == nil
+        guard (needGlow || needGray) && !effectsScheduled.contains(id) else { return }
+        if !degraded { effectsScheduled.insert(id) }
+        let effectsOp = BlockOperation { [weak self] in
+            guard !activeTok.isCancelled else { return }
+            let glow = needGlow ? Self.makeGlow(shown, page: page) : nil
+            guard !activeTok.isCancelled else { return }
+            let gray = needGray ? Self.makeGray(shown) : nil
+            guard !activeTok.isCancelled, (glow != nil || gray != nil) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !activeTok.isCancelled, self.tokens[id] === activeTok else { return }
+                    var touched = false
+                    if let glow, self.glows[id] == nil {
+                        self.glows[id] = glow
+                        touched = true
+                    }
+                    if let gray, (!degraded || self.grays[id] == nil) {
+                        self.grays[id] = gray
+                        touched = true
+                    }
+                    if touched { self.revs[id, default: 0] += 1 }
+                }
+            }
+        }
+        effectsOp.queuePriority = priority ? .normal : .low
+        activeTok.attachOperation(effectsOp)
+        Self.glowQueue.addOperation(effectsOp)
     }
 
     /// 预取当前页前后几张：按「在屏幕上实际显示的像素尺寸」离主线程请求与解码（preparingThumbnail），
@@ -308,10 +388,24 @@ final class ReviewImageStore: ObservableObject {
             return
         }
 
-        for item in items where tokens[item.id] == nil {
+        for item in items {
             let id = item.id
             let fit = ReviewMath.fitSize(pixelWidth: item.asset.pixelWidth, pixelHeight: item.asset.pixelHeight, in: box)
             let letterboxed = fit.width < box.width - 1 || fit.height < box.height - 1
+            if priorityDeferredEffects.remove(id) != nil,
+               let activeTok = tokens[id],
+               let shown = images[id] {
+                scheduleEffects(
+                    id: id,
+                    shown: shown,
+                    degraded: !activeTok.hasDeliveredFinal,
+                    letterboxed: letterboxed,
+                    page: page,
+                    priority: id == priorityId,
+                    activeTok: activeTok
+                )
+            }
+            guard tokens[id] == nil else { continue }
             let px = CGSize(width: (fit.width * scale).rounded(.up), height: (fit.height * scale).rounded(.up))
             let priority: Operation.QueuePriority = (id == priorityId) ? .veryHigh : .normal
             let tok = library.thumbnails.requestFitImage(
@@ -328,36 +422,15 @@ final class ReviewImageStore: ObservableObject {
                     self.images[id] = shown
                     self.revs[id, default: 0] += 1
                 }
-                let needGlow = letterboxed && !Self.liveGlow && self.glows[id] == nil
-                let needGray = !degraded || self.grays[id] == nil
-                if (needGlow || needGray) && !self.effectsScheduled.contains(id) {
-                    if !degraded { self.effectsScheduled.insert(id) }
-                    let effectsOp = BlockOperation { [weak self] in
-                        guard !activeTok.isCancelled else { return }
-                        let glow = needGlow ? Self.makeGlow(shown, page: page) : nil
-                        guard !activeTok.isCancelled else { return }
-                        let gray = needGray ? Self.makeGray(shown) : nil
-                        guard !activeTok.isCancelled, (glow != nil || gray != nil) else { return }
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                guard let self, !activeTok.isCancelled, self.tokens[id] === activeTok else { return }
-                                var touched = false
-                                if let glow, self.glows[id] == nil {
-                                    self.glows[id] = glow
-                                    touched = true
-                                }
-                                if let gray, (!degraded || self.grays[id] == nil) {
-                                    self.grays[id] = gray
-                                    touched = true
-                                }
-                                if touched { self.revs[id, default: 0] += 1 }
-                            }
-                        }
-                    }
-                    effectsOp.queuePriority = (id == priorityId) ? .normal : .low
-                    activeTok.attachOperation(effectsOp)
-                    Self.glowQueue.addOperation(effectsOp)
-                }
+                self.scheduleEffects(
+                    id: id,
+                    shown: shown,
+                    degraded: degraded,
+                    letterboxed: letterboxed,
+                    page: page,
+                    priority: id == priorityId,
+                    activeTok: activeTok
+                )
             }
             tokens[id] = tok
         }
@@ -369,6 +442,7 @@ final class ReviewImageStore: ObservableObject {
             glows[id] = nil
             grays[id] = nil
             effectsScheduled.remove(id)
+            priorityDeferredEffects.remove(id)
             revs[id] = nil
         }
         for (id, tok) in zoomTokens where !want.contains(id) {
@@ -410,6 +484,7 @@ final class ReviewImageStore: ObservableObject {
         zoomTokens.removeAll()
         legacyRequests.removeAll()
         effectsScheduled.removeAll()
+        priorityDeferredEffects.removeAll()
         images.removeAll()
         glows.removeAll()
         grays.removeAll()

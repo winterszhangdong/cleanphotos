@@ -145,9 +145,7 @@ struct PhotosView: View {
         .onChange(of: library.sortOrder) { _, order in
             showToast(L10n.string(order == .oldestFirst ? "sort_oldest" : "sort_newest", locale: locale))
         }
-        .onChange(of: reviewLaunch) { _, launch in
-            if launch != nil { leavePhotosPage() }
-        }
+        // 等到清理页完全盖住照片页（photosVisible 变为 false）再收起沉浸/展开状态，避免展开转场首帧重排背景网格。
         .onChange(of: photosVisible) { _, shown in
             if !shown { leavePhotosPage() }
         }

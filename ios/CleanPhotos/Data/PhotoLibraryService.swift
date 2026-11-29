@@ -27,7 +27,14 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     /// 只给清理页：撤回条在清理页里变了（出现、改副文案、4 秒到期）时敲一下，不惊动网格。
     let undoPulse = UndoPulse()
     /// 清理页在前台时为 true：照片 / 收藏 / 垃圾桶页不显示撤回条（Android 的单张撤回属于 ReviewViewModel，离开清理页即消失）。
-    @Published var reviewActive = false
+    /// 没有待显示的撤回条时，进出清理页不发 objectWillChange，避免触发底层整棵视图树首帧重算。
+    var reviewActive = false {
+        didSet {
+            if oldValue != reviewActive && undoBanner != nil {
+                objectWillChange.send()
+            }
+        }
+    }
     /// 排序不写 UserDefaults。每次启动都是最新优先；这次进程里换过的选择留着。
     @Published var sortOrder: PhotoSortOrder = .newestFirst {
         didSet { if oldValue != sortOrder { rebuildDerived() } }

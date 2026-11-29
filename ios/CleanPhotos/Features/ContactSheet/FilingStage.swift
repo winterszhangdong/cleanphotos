@@ -369,6 +369,7 @@ final class FilingStageView: UIView {
     private func startLink() {
         guard link == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
