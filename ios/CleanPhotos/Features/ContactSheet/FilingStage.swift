@@ -204,6 +204,8 @@ final class FilingStageView: UIView {
     private var link: CADisplayLink?
     private var mode = Mode.idle
     private var modeStart = CACurrentMediaTime()
+    private var currentLift: Double = 0
+    private var backStartLift: Double = 1
     private var bridge: SheetBridge?
     private var flightEvent: FilingFlightEvent?
     private var flightTarget: CGRect = .zero
@@ -257,20 +259,24 @@ final class FilingStageView: UIView {
         makeTiles(photos, pipeline: pipeline, side: 160)
         badge.text = "\(badgeCount)"
         badge.isHidden = badgeCount < 2
-        mode = UIAccessibility.isReduceMotionEnabled ? .drag : .lift
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        currentLift = reduceMotion ? 1 : 0
+        mode = reduceMotion ? .drag : .lift
         modeStart = CACurrentMediaTime()
         lastTick = modeStart
+        layout(lift: currentLift, returning: false)
         startLink()
-        if UIAccessibility.isReduceMotionEnabled { layout(lift: 1, returning: false) }
     }
 
     func snapLifted(finger: CGPoint) {
         self.finger = finger
+        currentLift = 1
         mode = .drag
         layout(lift: 1, returning: false)
     }
 
     func hold() {
+        currentLift = 1
         layout(lift: 1, returning: false)
         mode = .held
         nameTag.isHidden = true
@@ -294,6 +300,12 @@ final class FilingStageView: UIView {
 
     func putBack() {
         guard mode == .lift || mode == .drag || mode == .held else { return }
+        for photo in photos {
+            if let frame = bridge?.grid?.photoFrameInWindow(photo.id) {
+                homes[photo.id] = frame
+            }
+        }
+        backStartLift = max(0.01, currentLift)
         isHidden = false
         mode = .back
         modeStart = CACurrentMediaTime()
@@ -371,16 +383,21 @@ final class FilingStageView: UIView {
             break
         case .lift:
             let t = min(1, elapsed / FilingMotion.pickUp)
-            layout(lift: CubicBezier.decelerate(t), returning: false)
+            let lift = CubicBezier.decelerate(t)
+            currentLift = lift
+            layout(lift: lift, returning: false)
             if t >= 1 { mode = .drag }
         case .drag:
+            currentLift = 1
             layout(lift: 1, returning: false)
             stepEdge(dt)
             tickHover?()
             placeTag()
         case .back:
             let t = min(1, elapsed / FilingMotion.putBack)
-            layout(lift: 1 - CubicBezier.standard(t), returning: true)
+            let lift = backStartLift * (1 - CubicBezier.standard(t))
+            currentLift = lift
+            layout(lift: lift, returning: true)
             if t >= 1 { finishBack() }
         case .waiting:
             guard let request = targetRequest else { return }
@@ -408,13 +425,18 @@ final class FilingStageView: UIView {
     }
 
     private func layout(lift: Double, returning: Bool) {
+        // 每帧直接写 layer。不关掉隐式动画的话，transform / 白边会各自再补 0.25s，落回时矩形白边会扭成笔圈。
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let count = min(3, tiles.count)
         for (index, tile) in tiles.enumerated() {
             let progress = FilingLiftRules.liftProgress(lift: lift, index: index, duration: returning ? FilingMotion.putBack : FilingMotion.pickUp)
-            let home = homes[photos[index].id].map(local) ?? tile.frame
+            let rawHome = homes[photos[index].id].map(local)
+            let hasHome = rawHome != nil
             let stack = stackFrame(index: index, count: count)
             let inStack = index < 3
             let end = inStack ? stack : stack.offsetBy(dx: 0, dy: 18)
+            let home = rawHome ?? end
             let rect = lerp(home, end, CGFloat(progress))
             tile.bounds.size = rect.size
             tile.center = CGPoint(x: rect.midX, y: rect.midY)
@@ -426,7 +448,9 @@ final class FilingStageView: UIView {
             transform = CATransform3DRotate(transform, FilingMotion.stackTilt * .pi / 180 * CGFloat(inStack ? progress : 0), 1, 0, 0)
             transform = CATransform3DRotate(transform, angle * .pi / 180, 0, 0, 1)
             tile.layer.transform = transform
-            tile.alpha = inStack ? 1 : CGFloat(1 - progress)
+            // 放回最后一段必须与底层原图交叉淡出，否则白色矩形边框会一直盖到 finishBack() 瞬间消失。
+            tile.alpha = CGFloat(FilingLiftRules.tileAlphaFor(inStack: inStack, hasHome: hasHome, returning: returning, t: progress))
+            tile.layer.borderWidth = 2 * CGFloat(FilingLiftRules.printBorderAlpha(returning: returning, progress: progress))
             let slot = FilingLiftRules.slotAlphaFor(returning: returning, t: progress)
             if returning { bridge?.grid?.setSlotAlpha(slot, id: photos[index].id) }
             tile.layer.shadowOpacity = Float(0.35 * progress)
@@ -439,6 +463,7 @@ final class FilingStageView: UIView {
             badge.alpha = CGFloat(lift)
         }
         placeTag()
+        CATransaction.commit()
     }
 
     private func layoutFlight(_ elapsed: TimeInterval) {
@@ -504,6 +529,9 @@ final class FilingStageView: UIView {
     }
 
     private func place(_ tile: UIImageView, from: CGRect, to: CGRect, progress: CGFloat, index: Int, tiltProgress: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let rect = lerp(from, to, progress)
         tile.bounds.size = CGSize(width: max(8, rect.width), height: max(8, rect.height))
         tile.center = CGPoint(x: rect.midX, y: rect.midY)
@@ -577,6 +605,8 @@ final class FilingStageView: UIView {
         link?.invalidate()
         link = nil
         mode = .idle
+        currentLift = 0
+        backStartLift = 1
         isHidden = false
         scrolling = false
         targetRequest = nil
@@ -604,6 +634,11 @@ final class FilingStageView: UIView {
             tile.clipsToBounds = true
             tile.layer.borderWidth = 2
             tile.layer.borderColor = DarkroomUIColors.printBorder.cgColor
+            // 位置由显示链接每帧写。留着默认 action，每一帧都会再开一段 0.25s 隐式动画。
+            tile.layer.actions = [
+                "transform": NSNull(), "opacity": NSNull(), "bounds": NSNull(), "position": NSNull(),
+                "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "borderWidth": NSNull(), "borderColor": NSNull(),
+            ]
             tile.layer.shadowColor = UIColor.black.cgColor
             tile.layer.shadowOffset = CGSize(width: 0, height: 8)
             tile.layer.zPosition = CGFloat(items.count - index)

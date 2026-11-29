@@ -280,4 +280,41 @@ enum FilingLiftRules {
         guard landHandoff > 0 else { return t <= 0 ? 1 : 0 }
         return min(1, max(0, 1 - t / landHandoff))
     }
+
+    static func tileAlphaFor(inStack: Bool, hasHome: Bool, returning: Bool, t: Double) -> Double {
+        let clamped = min(1, max(0, t))
+        let handoff: Double
+        if returning && hasHome {
+            handoff = landHandoff > 0 ? min(1, clamped / landHandoff) : (clamped > 0 ? 1 : 0)
+        } else {
+            handoff = 1
+        }
+        if !inStack { return (1 - clamped) * handoff }
+        if !hasHome { return clamped }
+        return handoff
+    }
+
+    /// 落回时相片白边要在笔圈出现之前收完。笔圈跟着格子，要等进度低于 `landHandoff` 才淡入；
+    /// 白边若留在同一段，矩形描边会和椭圆笔圈叠在一起，看起来像圆圈从长方形变过去。
+    static func printBorderAlpha(returning: Bool, progress: Double) -> Double {
+        guard returning else { return 1 }
+        guard landHandoff > 0 else { return progress <= 0 ? 0 : 1 }
+        return min(1, max(0, (progress - landHandoff) / landHandoff))
+    }
+}
+
+enum ContactSheetTrayRules {
+    static func isRaised(
+        hasSummary: Bool,
+        hasCircled: Bool,
+        isFiling: Bool,
+        isDragging: Bool,
+        showSheet: Bool,
+        showNew: Bool,
+        isPeekingAlbum: Bool,
+        hasFlight: Bool
+    ) -> Bool {
+        guard !hasSummary else { return false }
+        return hasCircled || isFiling || isDragging || showSheet || showNew || isPeekingAlbum || hasFlight
+    }
 }

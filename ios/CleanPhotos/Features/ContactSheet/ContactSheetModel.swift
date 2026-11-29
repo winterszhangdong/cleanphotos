@@ -58,6 +58,7 @@ final class ContactSheetModel: ObservableObject {
     @Published private(set) var undo: FilingUndoBanner?
     @Published private(set) var notice: FilingNotice?
     @Published private(set) var busy = false
+    @Published private(set) var filing = false
     /// 只在这一次进入有效，默认关。下一天会清掉。
     @Published var systemFavorite = false
     /// 合盖之前停住的张数和露角。视图用 `HeldEnvelope.shown`。
@@ -172,6 +173,7 @@ final class ContactSheetModel: ObservableObject {
         heldPick = nil
         heldFlight = nil
         flightEvent = nil
+        filing = false
         summary = nil
         notice = nil
         clearUndo()
@@ -222,6 +224,7 @@ final class ContactSheetModel: ObservableObject {
         else { realign() }
         flightHold = []
         flightEvent = nil
+        filing = false
         libraryDidChange()
         busy = false
         if let pending = pendingUndo {
@@ -304,8 +307,14 @@ final class ContactSheetModel: ObservableObject {
         let selected = photos.filter { circled.contains($0.id) }
         guard !selected.isEmpty else { return }
         busy = true
+        filing = true
         var flying = false
-        defer { if !flying { busy = false } }
+        defer {
+            if !flying {
+                busy = false
+                filing = false
+            }
+        }
 
         let members = albumId.flatMap { membership[$0]?.memberIds } ?? []
         let split = FilingPartition.split(selected: selected.map(\.id), members: members)

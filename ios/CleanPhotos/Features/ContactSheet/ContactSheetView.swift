@@ -40,8 +40,15 @@ struct ContactSheetScreen: View {
     }
 
     private var trayRaised: Bool {
-        model.summary == nil && (
-            !model.circled.isEmpty || model.busy || stage.dragging || showSheet || showNew || peekAlbum != nil || model.flightEvent != nil
+        ContactSheetTrayRules.isRaised(
+            hasSummary: model.summary != nil,
+            hasCircled: !model.circled.isEmpty,
+            isFiling: model.filing,
+            isDragging: stage.dragging,
+            showSheet: showSheet,
+            showNew: showNew,
+            isPeekingAlbum: peekAlbum != nil,
+            hasFlight: model.flightEvent != nil
         )
     }
 
@@ -104,7 +111,7 @@ struct ContactSheetScreen: View {
         .task { await model.loadAlbums() }
         .onChange(of: library.favoriteSections) { _, _ in model.libraryDidChange() }
         .onChange(of: trayRaised) { _, up in
-            withAnimation(SpringToken.settle.animation()) { trayUp = up }
+            withAnimation(motionReduced ? nil : SpringToken.settle.animation()) { trayUp = up }
             if !up {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     if !trayRaised { strip.scrollToStart(animated: !reduceMotion) }
@@ -293,10 +300,9 @@ struct ContactSheetScreen: View {
                     .foregroundStyle(DarkroomColors.dim)
                     .padding(.bottom, 8)
             }
-            if trayUp || !model.circled.isEmpty || model.busy {
+            if trayUp {
                 tray
-                    .offset(y: trayUp ? 0 : 320)
-                    .allowsHitTesting(trayUp)
+                    .transition(.move(edge: .bottom))
             }
         }
         .frame(maxWidth: .infinity)

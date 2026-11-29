@@ -13,6 +13,8 @@ final class FilmStripCell: UICollectionViewCell {
     private let pen = CAShapeLayer()
     private var token: ThumbnailToken?
     private var assetId: String?
+    private var lastPathPhotoId: String?
+    private var lastPhotoRect: CGRect = .zero
     private var entering = false
 
     var photoId: String = ""
@@ -50,14 +52,17 @@ final class FilmStripCell: UICollectionViewCell {
         rim.fillColor = nil
         rim.lineWidth = 1
         rim.isHidden = true
+        rim.actions = ["opacity": NSNull(), "hidden": NSNull(), "path": NSNull()]
         contentView.layer.addSublayer(rim)
 
+        // 不能省略关闭隐式动画：否则设置 pen.strokeEnd 时会触发 0.25s 隐式动画，在 0.15s 擦除动画结束后接管并让圆圈末尾抽动。
         pen.strokeColor = DarkroomUIColors.pen.cgColor
         pen.fillColor = UIColor.clear.cgColor
         pen.lineWidth = FilmGeometryRules.penStroke
         pen.lineCap = .round
         pen.lineJoin = .round
         pen.strokeEnd = 0
+        pen.actions = ["strokeEnd": NSNull(), "opacity": NSNull(), "path": NSNull()]
         contentView.layer.addSublayer(pen)
     }
 
@@ -69,16 +74,22 @@ final class FilmStripCell: UICollectionViewCell {
         token?.cancel()
         token = nil
         assetId = nil
+        lastPathPhotoId = nil
+        lastPhotoRect = .zero
         imageView.image = nil
         imageView.alpha = 1
         veil.alpha = 0
+        entering = false
+        edgeLabel.text = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pen.removeAllAnimations()
         rim.isHidden = true
         pen.opacity = 1
         pen.strokeEnd = 0
         pen.path = nil
-        entering = false
         layer.transform = CATransform3DIdentity
-        edgeLabel.text = nil
+        CATransaction.commit()
     }
 
     override func layoutSubviews() {
@@ -95,10 +106,20 @@ final class FilmStripCell: UICollectionViewCell {
             width: edgeLabel.bounds.width,
             height: edgeLabel.bounds.height
         )
-        let rimRect = photo.insetBy(dx: 0.5, dy: 0.5)
-        rim.path = UIBezierPath(rect: rimRect).cgPath
-        pen.path = FilmGeometryRules.penPath(for: photoId).cgPath(in: photo)
-        if !entering { layer.transform = restingTransform(shift: 0, extraTilt: 0) }
+        if lastPathPhotoId != photoId || lastPhotoRect != photo {
+            lastPathPhotoId = photoId
+            lastPhotoRect = photo
+            let rimRect = photo.insetBy(dx: 0.5, dy: 0.5)
+            rim.path = UIBezierPath(rect: rimRect).cgPath
+            pen.path = FilmGeometryRules.penPath(for: photoId).cgPath(in: photo)
+        }
+        // 不能在这里直接写 transform：layout 每次都会进来，隐式 0.25s 动画会盖过笔圈擦除，末尾抽一下。
+        if !entering {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = restingTransform(shift: 0, extraTilt: 0)
+            CATransaction.commit()
+        }
     }
 
     override func draw(_ rect: CGRect) {
@@ -200,23 +221,24 @@ final class FilmStripCell: UICollectionViewCell {
     }
 
     func setCircled(_ circled: Bool, animated: Bool) {
-        pen.removeAllAnimations()
         let target: CGFloat = circled ? 1 : 0
-        guard animated, !UIAccessibility.isReduceMotionEnabled else {
-            pen.strokeEnd = target
-            return
-        }
         let from = pen.presentation()?.strokeEnd ?? pen.strokeEnd
+        // 模型值和显式动画必须同一笔提交。先提交模型再加动画，会空一帧停在终点，擦除末尾像抽一下。
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pen.removeAllAnimations()
         pen.strokeEnd = target
-        let anim = CABasicAnimation(keyPath: "strokeEnd")
-        anim.fromValue = from
-        anim.toValue = target
-        anim.duration = circled ? FilingMotion.penStroke : DarkroomMotion.short
-        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
-        if !circled {
-            anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+        if animated, !UIAccessibility.isReduceMotionEnabled, abs(from - target) > 0.001 {
+            let anim = CABasicAnimation(keyPath: "strokeEnd")
+            anim.fromValue = from
+            anim.toValue = target
+            anim.duration = circled ? FilingMotion.penStroke : DarkroomMotion.short
+            anim.timingFunction = circled
+                ? CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
+                : CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+            pen.add(anim, forKey: "strokeEnd")
         }
-        pen.add(anim, forKey: "stroke")
+        CATransaction.commit()
     }
 
     private func restingTransform(shift: CGFloat, extraTilt: CGFloat) -> CATransform3D {

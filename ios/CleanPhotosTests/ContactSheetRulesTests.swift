@@ -167,4 +167,62 @@ final class ContactSheetRulesTests: XCTestCase {
         XCTAssertEqual(FilingLiftRules.slotAlphaFor(returning: true, t: FilingLiftRules.landHandoff / 2), 0.5, accuracy: 1e-5)
         XCTAssertEqual(FilingLiftRules.slotAlphaFor(returning: true, t: 0), 1)
     }
+
+    func testTileAlphaHandsOffSmoothlyOnReturn() {
+        // 抬起阶段：前 3 张恒为 1，第 4 张起从 1 淡到 0；无 home 时从 0 显到 1。
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: false, t: 0), 1)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: false, t: 1), 1)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: false, hasHome: true, returning: false, t: 0), 1)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: false, hasHome: true, returning: false, t: 0.4), 0.6, accuracy: 1e-5)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: false, hasHome: true, returning: false, t: 1), 0)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: false, returning: false, t: 0), 0)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: false, returning: false, t: 0.5), 0.5, accuracy: 1e-5)
+
+        // 放回阶段：前 3 张在最后 landHandoff 段从 1 淡到 0，与 slotAlphaFor 互补交接。
+        let mid = FilingLiftRules.landHandoff / 2
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: true, t: 1), 1)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: true, t: FilingLiftRules.landHandoff), 1, accuracy: 1e-5)
+        let tileMid = FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: true, t: mid)
+        let slotMid = FilingLiftRules.slotAlphaFor(returning: true, t: mid)
+        XCTAssertEqual(tileMid, 0.5, accuracy: 1e-5)
+        XCTAssertEqual(tileMid + slotMid, 1, accuracy: 1e-5)
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: true, hasHome: true, returning: true, t: 0), 0)
+        // 第 4 张起回到格子时同样在 t=0 平滑收成 0，不突兀跳失。
+        XCTAssertEqual(FilingLiftRules.tileAlphaFor(inStack: false, hasHome: true, returning: true, t: 0), 0)
+    }
+
+    func testPrintBorderIsGoneBeforeThePenReturns() {
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: false, progress: 0.1), 1)
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: 1), 1)
+        let edge = FilingLiftRules.landHandoff
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: edge * 2), 1, accuracy: 1e-5)
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: edge * 1.5), 0.5, accuracy: 1e-5)
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: edge), 0, accuracy: 1e-5)
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: 0), 0)
+        let mid = edge / 2
+        XCTAssertGreaterThan(FilingLiftRules.slotAlphaFor(returning: true, t: mid), 0)
+        XCTAssertEqual(FilingLiftRules.printBorderAlpha(returning: true, progress: mid), 0)
+    }
+
+    func testTrayRaisedIgnoresGenericBusyDuringUndo() {
+        // 撤回期间（isFiling=false，即使业务层正在 busy）托盘不能被误拉起。
+        XCTAssertFalse(ContactSheetTrayRules.isRaised(
+            hasSummary: false, hasCircled: false, isFiling: false,
+            isDragging: false, showSheet: false, showNew: false, isPeekingAlbum: false, hasFlight: false
+        ))
+        // 装袋提交阶段（圈选已清空但仍在装袋 / 飞入中）托盘必须保持升起。
+        XCTAssertTrue(ContactSheetTrayRules.isRaised(
+            hasSummary: false, hasCircled: false, isFiling: true,
+            isDragging: false, showSheet: false, showNew: false, isPeekingAlbum: false, hasFlight: false
+        ))
+        XCTAssertTrue(ContactSheetTrayRules.isRaised(
+            hasSummary: false, hasCircled: false, isFiling: false,
+            isDragging: false, showSheet: false, showNew: false, isPeekingAlbum: false, hasFlight: true
+        ))
+        // 进入小结页后托盘必须收起。
+        XCTAssertFalse(ContactSheetTrayRules.isRaised(
+            hasSummary: true, hasCircled: true, isFiling: true,
+            isDragging: true, showSheet: true, showNew: true, isPeekingAlbum: true, hasFlight: true
+        ))
+    }
 }
