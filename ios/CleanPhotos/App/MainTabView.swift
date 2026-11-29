@@ -28,7 +28,8 @@ struct MainTabView: View {
     @State private var reviewSourceTab: AppTab = .photos
     @State private var screen: CGSize = .zero
     @State private var safe: EdgeInsets = EdgeInsets()
-    @State private var seedImage: UIImage?
+    @State private var reviewSeed: ReviewImageStore.Visual?
+    @State private var preparingReview = false
 
     /// 网格 / 收藏 / 小结里打开清理页都走这里：先算好共享元素，再挂上清理页。
     private var launchBinding: Binding<ReviewLaunch?> {
@@ -102,7 +103,7 @@ struct MainTabView: View {
         .ignoresSafeArea(.keyboard)
         // 清理页仍用 fullScreenCover 承载（挂在同一层级里时网格的 UIKit 滚动视图会吞掉上层按钮的点按），
         // 但关掉系统上滑动画、背景透明：120Hz 原生飞行层与暗房幕在 cover 内驱动，网格微缩在下面同步进行。
-        .fullScreenCover(item: $reviewLaunch) { launch in
+        .fullScreenCover(item: $reviewLaunch, onDismiss: reviewDismissed) { launch in
             ZStack {
                 if let payload = transition.activePayload {
                     PhotoTransitionOverlay(
@@ -121,9 +122,9 @@ struct MainTabView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                 }
-                ReviewView(launch: launch, library: library, seedImage: seedImage)
+                ReviewView(launch: launch, library: library, seed: reviewSeed)
                     .environment(\.reviewClose, ReviewCloseAction(
-                        handler: { id, img in collapse(photoId: id, image: img) },
+                        handler: { id, visual in collapse(photoId: id, visual: visual) },
                         immediate: { closeImmediately() }
                     ))
                     .environment(\.reviewSharedEntry, transition.enteredWithSharedTransition)
@@ -239,24 +240,47 @@ struct MainTabView: View {
 
     private func open(_ launch: ReviewLaunch) {
         // 首屏 240 张还没补全时不建会话，否则账本会停在这批照片上。已打开的会话也不换队列。
-        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
-        reviewSourceTab = tab
-        let providerKey = tab == .favorites ? "favorites" : "photos"
+        guard !preparingReview, !transition.isActive,
+              ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
+        let source = tab
+        let providerKey = source == .favorites ? "favorites" : "photos"
         let id = launch.startPhotoId
         let thumb = id.flatMap { PhotoOpenTransition.shared.image(for: $0, provider: providerKey) }
-        seedImage = thumb
+        let page = screen
+        let box = CGSize(width: page.width, height: page.height - safe.top - safe.bottom)
+        // 缩略图的环境光在封面挂载前准备好，飞行层和落地页复用同一张位图。
+        preparingReview = true
+        Task { @MainActor in
+            defer { preparingReview = false }
+            var glow: UIImage?
+            if let thumb, let fit = id.flatMap({ fitRect(for: $0) }),
+               !ReviewImageStore.liveGlow, ReviewMath.isLetterboxed(fit.size, in: box) {
+                glow = await Task.detached(priority: .userInitiated) {
+                    ReviewImageStore.makeGlow(thumb, page: page)
+                }.value
+            }
+            guard tab == source, !transition.isActive,
+                  ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
+            showReview(launch, source: source, providerKey: providerKey, seed: thumb.map { .init(image: $0, glow: glow) })
+        }
+    }
+
+    private func showReview(_ launch: ReviewLaunch, source: AppTab, providerKey: String, seed: ReviewImageStore.Visual?) {
+        reviewSourceTab = source
+        reviewSeed = seed
         if reduceMotion {
             transition.enterImmediate()
             present(launch)
             return
         }
+        let id = launch.startPhotoId
         let from = id.flatMap { PhotoOpenTransition.shared.frame(for: $0, provider: providerKey) }
         let to = id.flatMap { fitRect(for: $0) }
-        transition.beginExpand(photoId: id, image: thumb, from: from, to: to)
+        transition.beginExpand(photoId: id, visual: seed, from: from, to: to)
         present(launch)
     }
 
-    private func collapse(photoId: String?, image: UIImage?) {
+    private func collapse(photoId: String?, visual: ReviewImageStore.Visual?) {
         if reduceMotion {
             closeImmediately()
             return
@@ -265,12 +289,15 @@ struct MainTabView: View {
         // 此时 backdrop.scale 仍为 1.0，查询到的是未缩放的静止网格坐标。
         let to = photoId.flatMap { PhotoOpenTransition.shared.frame(for: $0, provider: providerKey) }
         let from = photoId.flatMap { fitRect(for: $0) }
-        let img = image ?? photoId.flatMap { PhotoOpenTransition.shared.image(for: $0, provider: providerKey) }
-        transition.beginCollapse(photoId: photoId, image: img, from: from, to: to)
+        let closingVisual = visual ?? photoId
+            .flatMap { PhotoOpenTransition.shared.image(for: $0, provider: providerKey) }
+            .map { ReviewImageStore.Visual(image: $0, glow: nil) }
+        transition.beginCollapse(photoId: photoId, visual: closingVisual, from: from, to: to)
     }
 
     private func openRandomDay(candidate: RandomDayCandidate? = nil, place: PlaceName? = nil) {
-        guard ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
+        guard !transition.isActive,
+              ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
         var tx = Transaction(animation: nil)
         tx.disablesAnimations = true
         withTransaction(tx) {
@@ -283,6 +310,12 @@ struct MainTabView: View {
         var tx = Transaction(animation: nil)
         tx.disablesAnimations = true
         withTransaction(tx) { reviewLaunch = launch }
+    }
+
+    private func reviewDismissed() {
+        guard reviewLaunch == nil else { return }
+        transition.cancel()
+        reviewSeed = nil
     }
 
     private func closeImmediately() {

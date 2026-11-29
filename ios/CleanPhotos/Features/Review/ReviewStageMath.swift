@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import Photos
 import CoreImage
+import Observation
 
 /// 清理页手势与离场的纯计算：数值全部对齐 Android `ReviewGestureMath` / `ExitPath` / `GestureTokens`。
 enum ReviewTokens {
@@ -126,6 +127,9 @@ enum ReviewMath {
         let s = min(box.width / CGFloat(pixelWidth), box.height / CGFloat(pixelHeight))
         return CGSize(width: CGFloat(pixelWidth) * s, height: CGFloat(pixelHeight) * s)
     }
+    static func isLetterboxed(_ fit: CGSize, in box: CGSize) -> Bool {
+        fit.width < box.width - 1 || fit.height < box.height - 1
+    }
 }
 
 enum ExitKind { case up, down }
@@ -232,9 +236,13 @@ struct ReleaseCue {
 /// 当前 / 前后几张的大图缓存，按照片 id 取（不按「当前页」取，避免换页时显示上一张的图）。
 @MainActor
 final class ReviewImageStore: ObservableObject {
-    @Published private(set) var images: [String: UIImage] = [:]
-    /// 预渲染好的环境光位图（放大 1.2、模糊 36、饱和 1.3、亮度 40%），翻页时只平移贴图、不再每帧实时模糊。
-    @Published private(set) var glows: [String: UIImage] = [:]
+    struct Visual {
+        let image: UIImage
+        /// 环境光和第一版照片一起发布。替换大图时继续用这张环境光，避免背景跳变。
+        let glow: UIImage?
+    }
+
+    @Published private var visuals: [String: Visual] = [:]
     /// 后台预先生成的单通道灰度位图，下滑去色时直接叠透明灰度层，零 CAFilter 离屏 pass。
     @Published private(set) var grays: [String: UIImage] = [:]
     /// 放大超过 1× 才解码的高清图。JPEG/HEIC 长边与以前一样；RAW/PNG 约 3 倍。缩回 1× 不丢。
@@ -242,8 +250,10 @@ final class ReviewImageStore: ObservableObject {
     private var tokens: [String: ThumbnailToken] = [:]
     private var zoomTokens: [String: ThumbnailToken] = [:]
     private var legacyRequests: [String: PHImageRequestID] = [:]
-    private var effectsScheduled: Set<String> = []
-    private var priorityDeferredEffects: Set<String> = []
+    private var finalGrayScheduled: Set<String> = []
+    private var deferredGray: Set<String> = []
+    private var receivedFinal: Set<String> = []
+    private var awaitingGlow: [String: (image: UIImage, degraded: Bool)] = [:]
     private var revs: [String: Int] = [:]
     nonisolated private static let glowQueue: OperationQueue = {
         let q = OperationQueue()
@@ -255,92 +265,100 @@ final class ReviewImageStore: ObservableObject {
     /// 调试 / 像素对比：-cpLiveGlow YES 退回实时模糊
     nonisolated static let liveGlow = UserDefaults.standard.bool(forKey: "cpLiveGlow") || PerfLegacy.on
 
-    func image(_ id: String) -> UIImage? { images[id] }
-    func glow(_ id: String) -> UIImage? { glows[id] }
+    func visual(_ id: String) -> Visual? { visuals[id] }
+    func image(_ id: String) -> UIImage? { visuals[id]?.image }
+    func glow(_ id: String) -> UIImage? { visuals[id]?.glow }
     func gray(_ id: String) -> UIImage? { grays[id] }
     func zoomImage(_ id: String) -> UIImage? { zoomed[id] }
     /// 页内容的版本号：图 / 环境光 / 高清图任一更新都 +1（页视图按它判断要不要重画）。
     func rev(_ id: String) -> Int { revs[id, default: 0] }
 
     /// 共享元素展开时先垫上网格缩略图（Android placeholderMemoryCacheKey），大图到了再替换，过程中没有空白帧。
-    func seed(_ id: String, _ img: UIImage?) {
-        guard let img, images[id] == nil else { return }
-        images[id] = img
+    func seed(_ id: String, _ visual: Visual) {
+        guard visuals[id] == nil else { return }
+        visuals[id] = visual
         revs[id, default: 0] += 1
     }
 
-    /// 转场展开期间仅高优请求当前这一张的主图，不预取邻页也不触发背景模糊/灰度过滤抢占主队列。
+    /// 展开期间只请求当前页。没有网格小图时，第一版图和环境光也必须同时就绪。
     func ensurePriority(_ item: PhotoItem, library: PhotoLibraryService, page: CGSize, box: CGSize) {
         guard !PerfLegacy.on else { return }
+        guard tokens[item.id] == nil else { return }
+        deferredGray.insert(item.id)
+        request(item, library: library, page: page, box: box, priority: true)
+    }
+
+    private func request(_ item: PhotoItem, library: PhotoLibraryService, page: CGSize, box: CGSize, priority: Bool) {
         let id = item.id
         guard tokens[id] == nil else { return }
-        priorityDeferredEffects.insert(id)
         let scale = UIScreen.main.scale
         let fit = ReviewMath.fitSize(pixelWidth: item.asset.pixelWidth, pixelHeight: item.asset.pixelHeight, in: box)
-        let letterboxed = fit.width < box.width - 1 || fit.height < box.height - 1
+        let letterboxed = ReviewMath.isLetterboxed(fit, in: box)
         let px = CGSize(width: (fit.width * scale).rounded(.up), height: (fit.height * scale).rounded(.up))
         let tok = library.thumbnails.requestFitImage(
             asset: item.asset,
             maxSidePoints: max(fit.width, fit.height),
             fitPixels: px,
-            priority: .veryHigh
+            priority: priority ? .veryHigh : .normal
         ) { [weak self] shown, degraded in
-            guard let self, let activeTok = self.tokens[id] else { return }
-            let canReplace = self.images[id].map {
-                shown.size.width * shown.scale >= $0.size.width * $0.scale
-            } ?? true
-            if canReplace {
-                self.images[id] = shown
-                self.revs[id, default: 0] += 1
+            guard let self, let token = self.tokens[id] else { return }
+            if let waiting = self.awaitingGlow[id] {
+                if waiting.degraded { self.awaitingGlow[id] = (shown, degraded) }
+                return
             }
-            if !self.priorityDeferredEffects.contains(id) {
-                self.scheduleEffects(
-                    id: id,
-                    shown: shown,
-                    degraded: degraded,
-                    letterboxed: letterboxed,
-                    page: page,
-                    priority: true,
-                    activeTok: activeTok
-                )
+            if letterboxed, !Self.liveGlow, self.visuals[id] == nil {
+                self.awaitingGlow[id] = (shown, degraded)
+                let op = BlockOperation { [weak self] in
+                    guard !token.isCancelled else { return }
+                    let glow = Self.makeGlow(shown, page: page)
+                    DispatchQueue.main.async {
+                        guard let self, self.tokens[id] === token, !token.isCancelled,
+                              let ready = self.awaitingGlow.removeValue(forKey: id) else { return }
+                        self.deliver(ready.image, glow: glow, id: id, degraded: ready.degraded, priority: priority, token: token)
+                    }
+                }
+                // 用最先可用的图渲染一次环境光。等待时若大图到了，直接与这张环境光一起上屏。
+                op.queuePriority = priority ? .veryHigh : .high
+                token.attachOperation(op)
+                Self.glowQueue.addOperation(op)
+            } else {
+                self.deliver(shown, glow: nil, id: id, degraded: degraded, priority: priority, token: token)
             }
         }
         tokens[id] = tok
     }
 
-    private func scheduleEffects(
+    private func deliver(_ shown: UIImage, glow: UIImage?, id: String, degraded: Bool, priority: Bool, token: ThumbnailToken) {
+        guard !token.isCancelled, tokens[id] === token else { return }
+        // 首版模糊可能还在队列里，最终图已经回调。禁止晚到的低清结果覆盖已交付的最终图。
+        if degraded && receivedFinal.contains(id) { return }
+        if !degraded { receivedFinal.insert(id) }
+        let current = visuals[id]
+        if current.map({ Self.pixelLongEdge(shown) >= Self.pixelLongEdge($0.image) }) ?? true {
+            visuals[id] = Visual(image: shown, glow: current?.glow ?? glow)
+            revs[id, default: 0] += 1
+        }
+        if !deferredGray.contains(id) {
+            scheduleGray(id: id, shown: shown, degraded: degraded, priority: priority, activeTok: token)
+        }
+    }
+
+    private func scheduleGray(
         id: String,
         shown: UIImage,
         degraded: Bool,
-        letterboxed: Bool,
-        page: CGSize,
         priority: Bool,
         activeTok: ThumbnailToken
     ) {
-        let needGlow = letterboxed && !Self.liveGlow && glows[id] == nil
-        let needGray = !degraded || grays[id] == nil
-        guard (needGlow || needGray) && !effectsScheduled.contains(id) else { return }
-        if !degraded { effectsScheduled.insert(id) }
+        guard (!degraded || grays[id] == nil), !finalGrayScheduled.contains(id) else { return }
+        if !degraded { finalGrayScheduled.insert(id) }
         let effectsOp = BlockOperation { [weak self] in
-            guard !activeTok.isCancelled else { return }
-            let glow = needGlow ? Self.makeGlow(shown, page: page) : nil
-            guard !activeTok.isCancelled else { return }
-            let gray = needGray ? Self.makeGray(shown) : nil
-            guard !activeTok.isCancelled, (glow != nil || gray != nil) else { return }
+            guard !activeTok.isCancelled, let gray = Self.makeGray(shown) else { return }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, !activeTok.isCancelled, self.tokens[id] === activeTok else { return }
-                    var touched = false
-                    if let glow, self.glows[id] == nil {
-                        self.glows[id] = glow
-                        touched = true
-                    }
-                    if let gray, (!degraded || self.grays[id] == nil) {
-                        self.grays[id] = gray
-                        touched = true
-                    }
-                    if touched { self.revs[id, default: 0] += 1 }
-                }
+                guard let self, !activeTok.isCancelled, self.tokens[id] === activeTok,
+                      !degraded || self.grays[id] == nil else { return }
+                self.grays[id] = gray
+                self.revs[id, default: 0] += 1
             }
         }
         effectsOp.queuePriority = priority ? .normal : .low
@@ -348,8 +366,7 @@ final class ReviewImageStore: ObservableObject {
         Self.glowQueue.addOperation(effectsOp)
     }
 
-    /// 预取当前页前后几张：按「在屏幕上实际显示的像素尺寸」离主线程请求与解码（preparingThumbnail），
-    /// 立即交付主图，环境光单独低优先级生成；窗口外请求与排队操作立即取消。
+    /// 按实际显示尺寸在后台准备邻页。页窗口外的 PhotoKit 请求与渲染操作一同取消。
     func ensure(
         _ items: [PhotoItem],
         keep: Set<String>,
@@ -359,15 +376,14 @@ final class ReviewImageStore: ObservableObject {
         priorityId: String? = nil
     ) {
         let want = Set(items.map(\.id)).union(keep)
-        let scale = UIScreen.main.scale
         if PerfLegacy.on {
             for item in items where legacyRequests[item.id] == nil {
                 let id = item.id
                 legacyRequests[id] = library.requestFullImage(for: item.asset, maxSide: max(page.width, page.height)) { [weak self] img in
                     Task { @MainActor in
                         guard let self, let img, self.legacyRequests[id] != nil else { return }
-                        if let cur = self.images[id], img.size.width * img.scale < cur.size.width * cur.scale { return }
-                        self.images[id] = img
+                        if let cur = self.image(id), Self.pixelLongEdge(img) < Self.pixelLongEdge(cur) { return }
+                        self.visuals[id] = Visual(image: img, glow: nil)
                         self.revs[id, default: 0] += 1
                     }
                 }
@@ -375,8 +391,7 @@ final class ReviewImageStore: ObservableObject {
             for (id, req) in legacyRequests where !want.contains(id) {
                 library.cancelThumbnail(req)
                 legacyRequests[id] = nil
-                images[id] = nil
-                glows[id] = nil
+                visuals[id] = nil
                 grays[id] = nil
                 revs[id] = nil
             }
@@ -390,59 +405,29 @@ final class ReviewImageStore: ObservableObject {
 
         for item in items {
             let id = item.id
-            let fit = ReviewMath.fitSize(pixelWidth: item.asset.pixelWidth, pixelHeight: item.asset.pixelHeight, in: box)
-            let letterboxed = fit.width < box.width - 1 || fit.height < box.height - 1
-            if priorityDeferredEffects.remove(id) != nil,
+            if deferredGray.remove(id) != nil,
                let activeTok = tokens[id],
-               let shown = images[id] {
-                scheduleEffects(
+               let shown = image(id) {
+                scheduleGray(
                     id: id,
                     shown: shown,
-                    degraded: !activeTok.hasDeliveredFinal,
-                    letterboxed: letterboxed,
-                    page: page,
+                    degraded: !receivedFinal.contains(id),
                     priority: id == priorityId,
                     activeTok: activeTok
                 )
             }
-            guard tokens[id] == nil else { continue }
-            let px = CGSize(width: (fit.width * scale).rounded(.up), height: (fit.height * scale).rounded(.up))
-            let priority: Operation.QueuePriority = (id == priorityId) ? .veryHigh : .normal
-            let tok = library.thumbnails.requestFitImage(
-                asset: item.asset,
-                maxSidePoints: max(fit.width, fit.height),
-                fitPixels: px,
-                priority: priority
-            ) { [weak self] shown, degraded in
-                guard let self, let activeTok = self.tokens[id] else { return }
-                let canReplace = self.images[id].map {
-                    shown.size.width * shown.scale >= $0.size.width * $0.scale
-                } ?? true
-                if canReplace {
-                    self.images[id] = shown
-                    self.revs[id, default: 0] += 1
-                }
-                self.scheduleEffects(
-                    id: id,
-                    shown: shown,
-                    degraded: degraded,
-                    letterboxed: letterboxed,
-                    page: page,
-                    priority: id == priorityId,
-                    activeTok: activeTok
-                )
-            }
-            tokens[id] = tok
+            request(item, library: library, page: page, box: box, priority: id == priorityId)
         }
 
         for (id, tok) in tokens where !want.contains(id) {
             tok.cancel()
             tokens[id] = nil
-            images[id] = nil
-            glows[id] = nil
+            visuals[id] = nil
             grays[id] = nil
-            effectsScheduled.remove(id)
-            priorityDeferredEffects.remove(id)
+            finalGrayScheduled.remove(id)
+            deferredGray.remove(id)
+            receivedFinal.remove(id)
+            awaitingGlow[id] = nil
             revs[id] = nil
         }
         for (id, tok) in zoomTokens where !want.contains(id) {
@@ -467,7 +452,7 @@ final class ReviewImageStore: ObservableObject {
         ) { [weak self] ready, _ in
             guard let self, self.zoomTokens[id] != nil else { return }
             if let cur = self.zoomed[id], Self.pixelLongEdge(ready) <= Self.pixelLongEdge(cur) { return }
-            if let screen = self.images[id], Self.pixelLongEdge(ready) + 0.5 < Self.pixelLongEdge(screen) { return }
+            if let screen = self.image(id), Self.pixelLongEdge(ready) + 0.5 < Self.pixelLongEdge(screen) { return }
             self.zoomed[id] = ready
             self.revs[id, default: 0] += 1
         }
@@ -483,10 +468,11 @@ final class ReviewImageStore: ObservableObject {
         tokens.removeAll()
         zoomTokens.removeAll()
         legacyRequests.removeAll()
-        effectsScheduled.removeAll()
-        priorityDeferredEffects.removeAll()
-        images.removeAll()
-        glows.removeAll()
+        finalGrayScheduled.removeAll()
+        deferredGray.removeAll()
+        receivedFinal.removeAll()
+        awaitingGlow.removeAll()
+        visuals.removeAll()
         grays.removeAll()
         zoomed.removeAll()
         revs.removeAll()
@@ -696,13 +682,14 @@ final class ReviewDragLink: NSObject {
 /// 清理页竖拖、缩放、门槛高亮与环境光去色状态：只让当前页的渲染叶视图与提示层订阅，
 /// 手指移动和 120Hz 弹回不触发 `ReviewView` 顶栏、进度条、撤回条和静态页内容重算。
 @MainActor
-final class ReviewStageMotion: ObservableObject {
-    @Published private(set) var dy: CGFloat = 0
-    @Published private(set) var verticalDragging = false
-    @Published private(set) var past = false
-    @Published private(set) var pastAnim: CGFloat = 0
-    @Published private(set) var zoom: CGFloat = 1
-    @Published private(set) var zoomOffset: CGSize = .zero
+@Observable
+final class ReviewStageMotion {
+    private(set) var dy: CGFloat = 0
+    private(set) var verticalDragging = false
+    private(set) var past = false
+    private(set) var pastAnim: CGFloat = 0
+    private(set) var zoom: CGFloat = 1
+    private(set) var zoomOffset: CGSize = .zero
 
     private(set) var activePhotoId: String?
     var rawZoom: CGFloat = 1
@@ -955,10 +942,11 @@ final class ReviewStageMotion: ObservableObject {
 
 /// 方向提示圆的过阈值弹出过冲（1.14 → 1）与松手淡出（266ms）：只刷新提示层自身，不惊动主页面。
 @MainActor
-final class ReviewCueModel: ObservableObject {
-    @Published private(set) var popScale: CGFloat = 1
-    @Published private(set) var releaseUp = true
-    @Published private(set) var releaseAlpha: CGFloat = 0
+@Observable
+final class ReviewCueModel {
+    private(set) var popScale: CGFloat = 1
+    private(set) var releaseUp = true
+    private(set) var releaseAlpha: CGFloat = 0
 
     private var popStart: CFTimeInterval?
     private var releaseFadeStart: CFTimeInterval?

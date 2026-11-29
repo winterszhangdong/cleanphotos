@@ -23,6 +23,7 @@ enum PhotoOpenTransitionRules {
         let openness: Double
         let backdropScale: CGFloat
         let scrimAlpha: Double
+        let showsFlight: Bool
         let finished: Bool
     }
 
@@ -90,6 +91,7 @@ enum PhotoOpenTransitionRules {
             openness: openness,
             backdropScale: backdropScale,
             scrimAlpha: scrimAlpha,
+            showsFlight: kind == .expand || !finished,
             finished: finished
         )
     }

@@ -61,9 +61,9 @@ final class PhotoOpenTransition {
     }
 }
 
-/// 清理页通过环境拿到「收回」：传当前照片 id 与已加载的大图；没有宿主时退回 dismiss。
+/// 清理页通过环境拿到「收回」：传当前照片 id 与已上屏的图像；没有宿主时退回 dismiss。
 struct ReviewCloseAction: Sendable {
-    var handler: (@MainActor (String?, UIImage?) -> Void)?
+    var handler: (@MainActor (String?, ReviewImageStore.Visual?) -> Void)?
     var immediate: (@MainActor () -> Void)?
     var returnToPhotos: (@MainActor () -> Void)?
 }
@@ -137,9 +137,11 @@ final class PhotoTransitionController: ObservableObject {
         let token: Int
         let kind: PhotoOpenTransitionRules.Kind
         let photoId: String?
-        let image: UIImage?
+        let visual: ReviewImageStore.Visual?
         let fromRect: CGRect?
         let toRect: CGRect?
+
+        var image: UIImage? { visual?.image }
 
         static func == (lhs: Payload, rhs: Payload) -> Bool {
             lhs.token == rhs.token && lhs.kind == rhs.kind
@@ -157,7 +159,7 @@ final class PhotoTransitionController: ObservableObject {
 
     var isActive: Bool { activePayload != nil }
 
-    func beginExpand(photoId: String?, image: UIImage?, from: CGRect?, to: CGRect?) {
+    func beginExpand(photoId: String?, visual: ReviewImageStore.Visual?, from: CGRect?, to: CGRect?) {
         tokenCounter += 1
         let token = tokenCounter
         enteredWithSharedTransition = true
@@ -171,13 +173,13 @@ final class PhotoTransitionController: ObservableObject {
             token: token,
             kind: .expand,
             photoId: photoId,
-            image: image,
+            visual: visual,
             fromRect: from,
             toRect: to
         )
     }
 
-    func beginCollapse(photoId: String?, image: UIImage?, from: CGRect?, to: CGRect?) {
+    func beginCollapse(photoId: String?, visual: ReviewImageStore.Visual?, from: CGRect?, to: CGRect?) {
         tokenCounter += 1
         let token = tokenCounter
         reviewStageHidden = false
@@ -187,7 +189,7 @@ final class PhotoTransitionController: ObservableObject {
             token: token,
             kind: .collapse,
             photoId: photoId,
-            image: image,
+            visual: visual,
             fromRect: from,
             toRect: to
         )
@@ -263,18 +265,15 @@ final class PhotoTransitionController: ObservableObject {
                 PhotoOpenTransition.shared.setFlying(nil)
             }
         case .collapse:
-            // Frame N：在飞行图正下方恢复真格并还原网格缩放，下一帧再无动画关掉 cover。
+            // 终止帧已经清空原生飞行层。此时恢复真格，清理页保持透明直至 cover 拆除。
             PhotoOpenTransition.shared.setFlying(nil)
             backdrop.scale = 1
             backdrop.covered = false
+            reviewOpacityAnimated = false
+            reviewOpacity = 0
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.activePayload?.token == token else { return }
                 onCollapseDismiss()
-                self.activePayload = nil
-                self.reviewStageHidden = false
-                self.reviewOpacityAnimated = false
-                self.reviewOpacity = 1
-                self.enteredWithSharedTransition = false
             }
         }
     }
@@ -313,6 +312,7 @@ final class PhotoTransitionOverlayView: UIView {
     }
 
     private let scrimView = UIView()
+    private let glowView = UIImageView()
     private let flightImageView = UIImageView()
     private weak var backdrop: PhotoTransitionBackdropMotion?
     private var currentPayload: PhotoTransitionController.Payload?
@@ -336,6 +336,9 @@ final class PhotoTransitionOverlayView: UIView {
         scrimView.layer.opacity = 0
         scrimView.layer.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
         addSubview(scrimView)
+
+        glowView.contentMode = .scaleToFill
+        addSubview(glowView)
 
         flightImageView.contentMode = .scaleAspectFill
         flightImageView.clipsToBounds = true
@@ -373,6 +376,7 @@ final class PhotoTransitionOverlayView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         scrimView.frame = bounds
+        glowView.frame = bounds
         CATransaction.commit()
         startIfReady()
     }
@@ -414,6 +418,8 @@ final class PhotoTransitionOverlayView: UIView {
         localFrom = payload.fromRect.map { convert($0, from: nil) }
         localTo = payload.toRect.map { convert($0, from: nil) }
         scrimView.frame = bounds
+        glowView.frame = bounds
+        glowView.image = payload.visual?.glow
         applyFrame(elapsed: 0, payload: payload)
         startLink()
 
@@ -465,9 +471,12 @@ final class PhotoTransitionOverlayView: UIView {
     @discardableResult
     private func applyFrame(elapsed: Double, payload: PhotoTransitionController.Payload) -> PhotoOpenTransitionRules.Sample {
         let sample = PhotoOpenTransitionRules.frame(for: payload.kind, elapsed: elapsed)
+        let hasFlight = payload.image != nil && localFrom != nil && (localTo != nil || payload.kind == .collapse)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let image = payload.image, let from = localFrom, let to = localTo {
+        glowView.layer.opacity = hasFlight ? Float(sample.openness) : 0
+        // 收回最后一帧必须清掉飞行图，否则全屏容器会把仍可见的缩略图一起向下带走。
+        if sample.showsFlight, let image = payload.image, let from = localFrom, let to = localTo {
             let rect = PhotoOpenTransitionRules.interpolateRect(from: from, to: to, progress: sample.flightProgress)
             flightImageView.isHidden = false
             if flightImageView.image !== image {
@@ -478,7 +487,7 @@ final class PhotoTransitionOverlayView: UIView {
             flightImageView.bounds = CGRect(origin: .zero, size: rect.size)
             flightImageView.center = CGPoint(x: rect.midX, y: rect.midY)
             scrimView.layer.opacity = Float(sample.scrimAlpha)
-        } else if payload.kind == .collapse, let image = payload.image, let from = localFrom {
+        } else if sample.showsFlight, payload.kind == .collapse, let image = payload.image, let from = localFrom {
             let pose = PhotoOpenTransitionRules.fallbackCollapsePose(elapsed: elapsed)
             flightImageView.isHidden = false
             if flightImageView.image !== image {

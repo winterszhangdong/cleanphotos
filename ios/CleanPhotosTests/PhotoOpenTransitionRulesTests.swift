@@ -41,6 +41,7 @@ final class PhotoOpenTransitionRulesTests: XCTestCase {
         XCTAssertEqual(end.backdropScale, PhotoOpenTransitionRules.gridScale, accuracy: 1e-6)
         XCTAssertEqual(end.scrimAlpha, 1, accuracy: 1e-6)
         XCTAssertTrue(end.finished)
+        XCTAssertTrue(end.showsFlight, "展开终止帧仍保留照片，直到清理页接手")
 
         let pastEnd = PhotoOpenTransitionRules.frame(for: .expand, elapsed: 0.5)
         XCTAssertEqual(pastEnd, end)
@@ -69,6 +70,9 @@ final class PhotoOpenTransitionRulesTests: XCTestCase {
         XCTAssertEqual(end.backdropScale, 1, accuracy: 1e-6)
         XCTAssertEqual(end.scrimAlpha, 0, accuracy: 1e-6)
         XCTAssertTrue(end.finished)
+        let beforeEnd = PhotoOpenTransitionRules.frame(for: .collapse, elapsed: PhotoOpenTransitionRules.collapseDuration - 0.001)
+        XCTAssertTrue(beforeEnd.showsFlight)
+        XCTAssertFalse(end.showsFlight, "收回终止帧必须在全屏容器关闭前移除飞行图")
 
         let pastEnd = PhotoOpenTransitionRules.frame(for: .collapse, elapsed: 0.5)
         XCTAssertEqual(pastEnd, end)

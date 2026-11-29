@@ -4,6 +4,41 @@ import XCTest
 /// 每段手势之间停 2s，录屏里用 freezedetect 切段。
 @MainActor
 final class ReviewSwipeRecordUITests: XCTestCase {
+    func testFavoriteFlightAllowsUndoAndReturn() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                                "-has_seen_review_tutorial", "YES"]
+        app.launch()
+        let tile = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'tile-0-'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 15))
+        let tileID = tile.identifier
+        tile.tap()
+
+        let window = app.windows.firstMatch
+        let middle = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let back = app.buttons["review-back"]
+        middle.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let undoButtons = app.buttons.matching(NSPredicate(format: "label == '撤回' OR label == 'Undo'"))
+        for _ in 0..<2 {
+            start.press(forDuration: 0.02, thenDragTo: end, withVelocity: 700, thenHoldForDuration: 0)
+            XCTAssertTrue(undoButtons.firstMatch.waitForExistence(timeout: 2))
+            let undo = try XCTUnwrap(undoButtons.allElementsBoundByIndex.filter(\.isHittable)
+                .max(by: { $0.frame.minY < $1.frame.minY }))
+            undo.tap()
+            XCTAssertTrue(undoButtons.firstMatch.waitForNonExistence(timeout: 2))
+        }
+
+        middle.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+        back.tap()
+        XCTAssertTrue(app.cells[tileID].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.cells[tileID].isHittable)
+    }
+
     func testRecordReviewSwipes() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
