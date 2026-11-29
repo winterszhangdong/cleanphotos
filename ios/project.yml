@@ -62,6 +62,8 @@ targets:
     platform: iOS
     sources:
       - path: CleanPhotosUITests
+      - path: CleanPhotos.storekit
+        buildPhase: resources
     dependencies:
       - target: CleanPhotos
     configFiles:

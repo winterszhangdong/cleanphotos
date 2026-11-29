@@ -29,6 +29,8 @@ make ios-install IOS_DEVICE=<UDID>   # 连着多台时指定；release 同样加
 make ios-install-sim                 # 编译 debug，装到模拟器并打开（保留模拟器里的数据）
 make ios-install-sim-release         # 编译 release，装到模拟器并打开
 make ios-install-sim IOS_SIMULATOR=<名字或UDID>  # 多台时指定；release 同样加在命令后面
+make ios-reset-purchase              # 清除 iPhone 上理照的本地买断测试交易，保留免费额度
+make ios-reset-purchase IOS_SIMULATOR="iPhone 18 Pro"  # 在指定模拟器执行同一操作
 ```
 
 真机签名用本机 `Secrets.xcconfig` 里的 Team（从 `Secrets.example.xcconfig` 复制）。模拟器构建不签名。动效流畅度以 Release 包、真机为准。Judge smoothness on a Release build on a real device.

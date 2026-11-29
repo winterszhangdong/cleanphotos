@@ -1,7 +1,21 @@
+import StoreKitTest
 import XCTest
 
 @MainActor
 final class UnlockFlowUITests: XCTestCase {
+    func testResetLocalPurchase() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CP_RESET_LOCAL_PURCHASE"] == "1")
+        let configuration = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "CleanPhotos", withExtension: "storekit"))
+        let session = try SKTestSession(contentsOf: configuration)
+        let productID = "com.winters.cleanphotos.full_unlock"
+        let purchases = session.allTransactions().filter { $0.productIdentifier == productID }
+        for purchase in purchases {
+            try session.deleteTransaction(identifier: purchase.identifier)
+        }
+        XCTAssertFalse(session.allTransactions().contains { $0.productIdentifier == productID })
+        print("[StoreKit] 已清除 \(purchases.count) 笔理照买断测试交易")
+    }
+
     private var outDir: String {
         ProcessInfo.processInfo.environment["CP_UNLOCK_SHOTS_OUT"] ?? NSTemporaryDirectory()
     }

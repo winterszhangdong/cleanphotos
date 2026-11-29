@@ -3958,6 +3958,7 @@ ANDROID_SERIAL=<emulator> ./gradlew :app:connectedDebugAndroidTest \
 ### StoreKit 与模拟器实测
 
 - 工程挂载 `ios/CleanPhotos.storekit`（商品 `com.winters.cleanphotos.full_unlock`，Non-Consumable），供 Xcode Run / 模拟器直接跑 StoreKit 2 购买与恢复流程。
+- 重新测试首次购买时，运行 `make ios-reset-purchase`，可用 `IOS_DEVICE=UDID` 或 `IOS_SIMULATOR=名字或UDID` 指定设备。命令用 Debug 测试包清除该设备上的本地 StoreKit 买断交易并检查清除结果，保留免费额度。成功后用 Xcode Run 打开 App，在照片页 `⋯` 菜单进入「解锁完整版」。TestFlight 使用 Apple 沙盒账户的购买记录清除功能。
 - `UnlockFlowUITests`（`ios/CleanPhotosUITests/UnlockFlowUITests.swift`）：以 `-cpQuotaWelcomeRemaining 1` 启动模拟器，核对 `⋯` 菜单底部显示「解锁完整版 / 余 1」、从菜单打开暗房买断页且主按钮/次按钮/关闭按钮热区均 ≥ 48pt；进入清理页消耗最后 1 张后继续上滑触发回弹拦截与「200 张免费体验已用完」弹窗，撤回并执行 `-cpResetQuota` 复原。
 - Debug 启动参数（真机/模拟器测试用，验收后以 `-cpResetQuota` 复原）：
   - `-cpQuotaWelcomeRemaining N`：覆写首赠剩余张数（如设 `1` 测 `⋯` 菜单「余 1」及清完最后 1 张后拦截弹窗）。

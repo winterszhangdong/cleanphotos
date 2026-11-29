@@ -1,7 +1,10 @@
-.PHONY: build debug release clean test unit-test android-test lint install install-release uninstall deps logcat clear-data run-ios run-ios-release android-debug android-release android-install android-install-release ios-install ios-install-release ios-device ios-install-sim ios-install-sim-release ios-simulator verify-similar help
+.PHONY: build debug release clean test unit-test android-test lint install install-release uninstall deps logcat clear-data run-ios run-ios-release android-debug android-release android-install android-install-release ios-install ios-install-release ios-device ios-install-sim ios-install-sim-release ios-simulator ios-reset-purchase verify-similar help
 
 # 真机 UDID。不设就用当前连上的那一台；连着多台时必须指定。
 IOS_DEVICE ?=
+
+# 名字或 UDID。安装命令默认使用唯一已开机的模拟器，否则尝试 iPhone 17。
+IOS_SIMULATOR ?=
 
 # 默认目标
 help: ## 显示帮助信息
@@ -84,6 +87,34 @@ ios-install: ios-device ## 编译 debug，装到已连接的 iPhone 并打开（
 ios-install-release: IOS_CONFIG = Release
 ios-install-release: ios-device ## 编译 release，装到已连接的 iPhone 并打开（保留本机数据；判断动效以它为准）
 
+ios-reset-purchase: export IOS_DEVICE := $(IOS_DEVICE)
+ios-reset-purchase: export IOS_SIMULATOR := $(IOS_SIMULATOR)
+ios-reset-purchase: ## 清除 iOS 本地 StoreKit 买断测试交易（保留免费额度，支持 IOS_DEVICE= 或 IOS_SIMULATOR=）
+	@set -euo pipefail; \
+	command -v xcodegen >/dev/null || { echo "缺少 xcodegen，先 brew install xcodegen"; exit 1; }; \
+	device="$$IOS_DEVICE"; simulator="$$IOS_SIMULATOR"; \
+	if [ -n "$$simulator" ]; then \
+	  test -z "$$device" || { echo "请只指定 IOS_DEVICE 或 IOS_SIMULATOR"; exit 1; }; \
+	  udid=$$(xcrun simctl list devices available -j | /usr/bin/jq -r --arg sim "$$simulator" \
+	    '[.devices[][] | select(.udid == $$sim or .name == $$sim)] | if length == 1 then .[0].udid else error("找不到唯一的模拟器，请用 IOS_SIMULATOR=UDID 指定") end'); \
+	  destination="platform=iOS Simulator,id=$$udid"; \
+	else \
+	  if [ -z "$$device" ]; then \
+	    device=$$(xcrun devicectl list devices --quiet --json-output - | /usr/bin/jq -r \
+	      '[.result.devices[] | select((.properties.hardware.reality // .hardwareProperties.reality) == "physical")] \
+	      | map(select((.properties.connection.state // .connectionProperties.state) == "connected")) as $$connected \
+	      | if $$connected == [] then . else $$connected end \
+	      | if length == 1 then (.[0].properties.hardware.udid // .[0].hardwareProperties.udid) else error("请连接并解锁一台 iPhone，或用 IOS_DEVICE=UDID 指定") end'); \
+	  fi; \
+	  test -f ios/Secrets.xcconfig || { echo "缺少 ios/Secrets.xcconfig（真机签名用的 Team）"; exit 1; }; \
+	  destination="platform=iOS,id=$$device"; \
+	fi; \
+	( cd ios && xcodegen generate && \
+	  TEST_RUNNER_CP_RESET_LOCAL_PURCHASE=1 xcodebuild -project CleanPhotos.xcodeproj -scheme CleanPhotos \
+	  -configuration Debug -destination "$$destination" -derivedDataPath build/reset-purchase \
+	  -parallel-testing-enabled NO -allowProvisioningUpdates \
+	  -only-testing:CleanPhotosUITests/UnlockFlowUITests/testResetLocalPurchase test )
+
 # 配方写给 macOS 自带的 GNU Make 3.81 和 /bin/sh（bash 3.2）：
 # - 反斜杠续行里的 heredoc 正文不在同一次 shell 里，嵌 Python 会报 unexpected EOF。Python 放进 ios/scripts/ 下的单独脚本。
 # - 变量紧挨全角标点时写成 $${name}，否则全角字符会被吃进变量名，set -u 报 unbound variable。
@@ -117,9 +148,6 @@ ios-device:
 	  --terminate-existing com.winters.cleanphotos
 
 # ============ iOS 模拟器 ============
-
-# 名字或 UDID。不设：已开机且只有一台就用它；都没开机就开机名为 iPhone 17 的那台。
-IOS_SIMULATOR ?=
 
 ios-install-sim: IOS_CONFIG = Debug
 ios-install-sim: ios-simulator ## 编译 debug，装到模拟器并打开（保留模拟器里的数据）
