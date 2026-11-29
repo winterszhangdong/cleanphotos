@@ -24,6 +24,8 @@ targets:
         buildPhase: resources
         excludes:
           - "**/.DS_Store"
+      - path: CleanPhotos.storekit
+        buildPhase: none
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
@@ -86,3 +88,4 @@ schemes:
         - CleanPhotosTests
     run:
       config: Debug
+      storeKitConfiguration: CleanPhotos.storekit

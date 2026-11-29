@@ -13,23 +13,33 @@ final class FilingStageController: ObservableObject {
     @Published var closedFlapId: String?
     @Published var bumpId: String?
     var frames: [String: CGRect] = [:]
-    var sheetRowFrames: [String: CGRect] = [:]
+    var sheetFrames: [SheetFlightAnchor: CGRect] = [:]
     var rowFrame: CGRect = .zero
     weak var view: FilingStageView?
     var bridge: SheetBridge?
     var strip: EnvelopeStripController?
     var pipeline: ThumbnailPipeline?
-    var fileAlbum: ((String, Bool, Bool) -> Void)?
-    var openNew: ((Bool) -> Void)?
-    var openMore: ((Bool) -> Void)?
+    var fileAlbum: ((String) -> Void)?
+    var openNew: (() -> Void)?
+    var openMore: (() -> Void)?
     var titleFor: (String) -> String = { $0 }
-    var released: (() -> Void)?
+    var landed: ((FilingFlightEvent) -> Void)?
     var finished: ((FilingFlightEvent) -> Void)?
     private var hoverSince: TimeInterval?
     private var lastHover: String?
     private let selection = UISelectionFeedbackGenerator()
 
     var hasHeldStack: Bool { view?.hasHeldStack == true }
+
+    func detach() {
+        view?.teardown()
+        fileAlbum = nil
+        openNew = nil
+        openMore = nil
+        titleFor = { $0 }
+        landed = nil
+        finished = nil
+    }
 
     func pickUp(photos: [PhotoItem], finger: CGPoint, homes: [String: CGRect], total: Int) {
         guard let view, let pipeline else { return }
@@ -51,53 +61,75 @@ final class FilingStageController: ObservableObject {
     func drop(_ finger: CGPoint) {
         view?.finger = finger
         let key = hit(finger)
-        dragging = false
-        hoverKey = nil
-        lastHover = nil
-        fanKey = nil
-        hoverSince = nil
-        dwellProgress = 0
         guard let key else {
-            view?.putBack()
+            putBack()
             return
         }
+        clearDrag()
         switch key {
         case EnvelopeKey.newSleeve:
             view?.hold()
-            openNew?(true)
+            openNew?()
         case EnvelopeKey.more:
             view?.hold()
-            openMore?(true)
+            view?.park()
+            openMore?()
         default:
             view?.hold()
-            fileAlbum?(key, false, true)
+            fileAlbum?(key)
         }
     }
 
     func putBack() {
+        clearDrag()
+        view?.putBack()
+    }
+
+    private func clearDrag() {
         dragging = false
         hoverKey = nil
         lastHover = nil
         fanKey = nil
         hoverSince = nil
         dwellProgress = 0
-        view?.putBack()
     }
 
     func startFlight(_ event: FilingFlightEvent, photos: [PhotoItem]) {
-        guard let view, let pipeline else { return }
-        let target = event.intoSheet ? (sheetRowFrames[event.albumId] ?? frames[event.albumId]) : frames[event.albumId]
-        view.fly(event: event, photos: photos, target: target, pipeline: pipeline, bridge: bridge) { [weak self] in
-            if !event.intoSheet {
-                self?.closedFlapId = event.albumId
-                self?.bumpId = event.albumId
+        guard let view, let pipeline else {
+            landed?(event)
+            finished?(event)
+            return
+        }
+        var lastRevealFrame: CGRect?
+        view.awaitTarget({ [weak self] in
+            guard let self else { return nil }
+            if event.destination == .sheet { return sheetFrames[.album(event.albumId)] }
+            guard let frame = frames[event.albumId], let strip else { return nil }
+            let viewport = strip.viewportInWindow
+            if event.destination == .newAlbumForm,
+               (frame.minX < viewport.minX - 1 || frame.maxX > viewport.maxX + 1) {
+                if lastRevealFrame != frame {
+                    lastRevealFrame = frame
+                    strip.reveal(frame)
+                }
+                return nil
             }
-            self?.released?()
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        } done: { [weak self] in
-            self?.closedFlapId = nil
-            self?.bumpId = nil
-            self?.finished?(event)
+            return viewport.intersects(frame) ? frame : nil
+        }) { [weak self, weak view] target in
+            guard let self, let view else { return }
+            let parked = event.destination == .sheet && event.fromDrag ? sheetFrames[.parked] : nil
+            view.fly(event: event, photos: photos, target: target, parked: parked, pipeline: pipeline, bridge: bridge) { [weak self] in
+                if target != nil && event.destination != .sheet {
+                    self?.closedFlapId = event.albumId
+                    self?.bumpId = event.albumId
+                }
+                self?.landed?(event)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            } done: { [weak self] in
+                self?.closedFlapId = nil
+                self?.bumpId = nil
+                self?.finished?(event)
+            }
         }
     }
 
@@ -155,18 +187,7 @@ final class FilingStageController: ObservableObject {
     }
 
     private func hit(_ finger: CGPoint) -> String? {
-        guard rowFrame != .zero else { return nil }
-        let band = rowFrame.insetBy(dx: 0, dy: -FilingMotion.edgeBand)
-        guard finger.y >= band.minY && finger.y <= band.maxY else { return nil }
-        let visibleRow = rowFrame.insetBy(dx: -8, dy: -FilingMotion.edgeBand)
-        var best: (String, CGFloat)?
-        for (key, frame) in frames where frame.intersects(visibleRow) {
-            let expanded = frame.insetBy(dx: -8, dy: -8)
-            guard expanded.contains(finger) || abs(finger.x - frame.midX) < frame.width / 2 + 8 else { continue }
-            let distance = abs(finger.x - frame.midX)
-            if best == nil || distance < best!.1 { best = (key, distance) }
-        }
-        return best?.0
+        FilingDropTarget.hit(finger, frames: frames, viewport: strip?.viewportInWindow ?? .zero)
     }
 }
 
@@ -187,6 +208,8 @@ final class FilingStageView: UIView {
     private var flightEvent: FilingFlightEvent?
     private var flightTarget: CGRect = .zero
     private var flightStartCenter: CGPoint = .zero
+    private var flightParkedFrame: CGRect?
+    private var targetRequest: (frame: () -> CGRect?, ready: (CGRect?) -> Void)?
     private var onClosed: (() -> Void)?
     private var onDone: (() -> Void)?
     private var closedSent = false
@@ -199,7 +222,7 @@ final class FilingStageView: UIView {
     var titleFor: (String) -> String = { $0 }
     var tickHover: (() -> Void)?
 
-    private enum Mode { case idle, lift, drag, held, back, flight }
+    private enum Mode { case idle, lift, drag, held, back, waiting, flight }
 
     var hasHeldStack: Bool { mode == .held }
 
@@ -255,12 +278,23 @@ final class FilingStageView: UIView {
         link = nil
     }
 
+    func park() { isHidden = true }
+
+    func awaitTarget(_ frame: @escaping () -> CGRect?, ready: @escaping (CGRect?) -> Void) {
+        if mode == .back { finishBack() }
+        targetRequest = (frame, ready)
+        mode = .waiting
+        modeStart = CACurrentMediaTime()
+        startLink()
+    }
+
     func refreshTag() {
         placeTag()
     }
 
     func putBack() {
         guard mode == .lift || mode == .drag || mode == .held else { return }
+        isHidden = false
         mode = .back
         modeStart = CACurrentMediaTime()
         if UIAccessibility.isReduceMotionEnabled {
@@ -270,9 +304,14 @@ final class FilingStageView: UIView {
         }
     }
 
-    func fly(event: FilingFlightEvent, photos: [PhotoItem], target: CGRect?, pipeline: ThumbnailPipeline, bridge: SheetBridge?, closed: @escaping () -> Void, done: @escaping () -> Void) {
+    func fly(event: FilingFlightEvent, photos: [PhotoItem], target: CGRect?, parked: CGRect?, pipeline: ThumbnailPipeline, bridge: SheetBridge?, closed: @escaping () -> Void, done: @escaping () -> Void) {
         let existingCenter = tiles.first?.center
-        if tiles.isEmpty {
+        if self.photos.map(\.id) != photos.map(\.id) || tiles.isEmpty {
+            let filed = Set(event.photoIds)
+            for photo in self.photos where !filed.contains(photo.id) {
+                self.bridge?.grid?.setSlotAlpha(1, id: photo.id)
+            }
+            clearTiles()
             self.photos = photos
             self.bridge = bridge
             homes = [:]
@@ -280,25 +319,39 @@ final class FilingStageView: UIView {
                 if let frame = bridge?.grid?.photoFrameInWindow(photo.id) { homes[photo.id] = frame }
             }
             for id in photos.map(\.id) { bridge?.grid?.setSlotAlpha(0, id: id) }
-            makeTiles(photos, pipeline: pipeline, side: 160)
+            if target != nil && !UIAccessibility.isReduceMotionEnabled {
+                makeTiles(photos, pipeline: pipeline, side: 160)
+            }
         }
         flightEvent = event
-        flightTarget = target.map { local($0) } ?? CGRect(x: bounds.midX - 38, y: bounds.maxY - 180, width: 76, height: 104)
+        onClosed = closed
+        onDone = done
+        guard let target, !UIAccessibility.isReduceMotionEnabled else {
+            closed()
+            finishFlight()
+            return
+        }
+        isHidden = false
+        flightTarget = local(target)
+        flightParkedFrame = parked.map { local($0) }
         let rowLocal = local(rowFrame())
         let restingY = rowLocal.height > 1 ? max(120, rowLocal.minY - FilingMotion.stackLift * 2.4) : max(120, bounds.midY)
         let fallbackCenter = CGPoint(x: bounds.midX, y: restingY)
         flightStartCenter = event.fromDrag ? (existingCenter ?? fallbackCenter) : fallbackCenter
         nameTag.isHidden = true
-        onClosed = closed
-        onDone = done
+        if event.fromDrag {
+            let stack = flightStackFrame()
+            for (index, tile) in tiles.enumerated() {
+                place(tile, from: stack, to: stack, progress: 1, index: index, tiltProgress: 1)
+            }
+        } else {
+            badge.text = "\(photos.count)"
+            badge.isHidden = photos.count < 2
+        }
         closedSent = false
         mode = .flight
         modeStart = CACurrentMediaTime()
         startLink()
-        if UIAccessibility.isReduceMotionEnabled {
-            closed()
-            finishFlight()
-        }
     }
 
     private func startLink() {
@@ -329,6 +382,14 @@ final class FilingStageView: UIView {
             let t = min(1, elapsed / FilingMotion.putBack)
             layout(lift: 1 - CubicBezier.standard(t), returning: true)
             if t >= 1 { finishBack() }
+        case .waiting:
+            guard let request = targetRequest else { return }
+            let frame = request.frame()
+            // 等目标完成布局。相册行若已离开视口，直接交接成功结果。
+            if frame != nil || elapsed >= DarkroomMotion.long {
+                targetRequest = nil
+                request.ready(frame)
+            }
         case .flight:
             layoutFlight(elapsed)
         }
@@ -381,7 +442,7 @@ final class FilingStageView: UIView {
     }
 
     private func layoutFlight(_ elapsed: TimeInterval) {
-        let intoSheet = flightEvent?.intoSheet == true
+        let intoSheet = flightEvent?.destination == .sheet
         let gather = flightEvent?.fromDrag == true ? 0 : FilingMotion.gather
         let hold = FilingMotion.stackHold
         let insert = DarkroomMotion.medium
@@ -390,16 +451,15 @@ final class FilingStageView: UIView {
         let sheetDelay = intoSheet ? FilingMotion.sheetCloseDelay : 0
         var t = elapsed
         let target = flightTarget
-        let stackCenter = flightStartCenter
         if t < gather {
             let p = CubicBezier.decelerate(t / max(gather, 0.001))
             for (index, tile) in tiles.enumerated() {
                 let home = homes[photos[index].id].map(local) ?? tile.frame
-                let stack = stackFrame(index: index, count: min(3, tiles.count), center: stackCenter)
+                let stack = flightStackFrame()
                 place(tile, from: home, to: index < 3 ? stack : stack.offsetBy(dx: 0, dy: 16), progress: CGFloat(p), index: index, tiltProgress: CGFloat(p))
             }
             if tiles.count > 1 {
-                let stack = stackFrame(index: 0, count: min(3, tiles.count), center: stackCenter)
+                let stack = flightStackFrame()
                 badge.bounds = CGRect(x: 0, y: 0, width: 22, height: 20)
                 badge.center = CGPoint(x: stack.maxX, y: stack.minY)
                 badge.alpha = CGFloat(p)
@@ -417,7 +477,7 @@ final class FilingStageView: UIView {
                 : CGRect(x: target.midX - 16, y: mouthTop - 2, width: 32, height: 24)
             badge.alpha = max(0, 1 - CGFloat(p) / 0.3)
             for (index, tile) in tiles.prefix(3).enumerated() {
-                let stack = stackFrame(index: index, count: min(3, tiles.count), center: stackCenter)
+                let stack = flightStackFrame()
                 place(tile, from: stack, to: land, progress: CGFloat(p), index: index, tiltProgress: CGFloat(1 - p))
                 tile.layer.mask = intoSheet ? nil : mouthMask(on: tile, mouthY: mouthTop)
             }
@@ -437,6 +497,10 @@ final class FilingStageView: UIView {
         }
         if t < close + wait + sheetDelay { return }
         finishFlight()
+    }
+
+    private func flightStackFrame() -> CGRect {
+        flightParkedFrame ?? stackFrame(index: 0, count: min(3, tiles.count), center: flightStartCenter)
     }
 
     private func place(_ tile: UIImageView, from: CGRect, to: CGRect, progress: CGFloat, index: Int, tiltProgress: CGFloat) {
@@ -496,19 +560,29 @@ final class FilingStageView: UIView {
     func setTagTitle(_ title: String) { nameTag.titleFallback = title }
 
     private func finishBack() {
-        for id in photos.map(\.id) { bridge?.grid?.setSlotAlpha(1, id: id) }
         teardown()
     }
 
     private func finishFlight() {
-        teardown()
-        onDone?()
+        let done = onDone
+        let filed = Set(flightEvent?.photoIds ?? [])
+        teardown(keepingHidden: filed)
+        done?()
     }
 
-    private func teardown() {
+    func teardown(keepingHidden: Set<String> = []) {
+        for photo in photos where !keepingHidden.contains(photo.id) {
+            bridge?.grid?.setSlotAlpha(1, id: photo.id)
+        }
         link?.invalidate()
         link = nil
         mode = .idle
+        isHidden = false
+        scrolling = false
+        targetRequest = nil
+        flightEvent = nil
+        onClosed = nil
+        onDone = nil
         clearTiles()
         photos = []
         badge.isHidden = true

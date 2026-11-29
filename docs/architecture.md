@@ -775,3 +775,15 @@ Favorite / RemoveFavorite / MoveToTrash / Undo UseCase（由 scope 决定）
 * 方向判定、跟手偏移、回弹、飞出动画属于 Compose 的即时状态，阈值和阻尼的纯计算在 `ReviewGestureMath`。
 * 放大超过 1.01 倍时单指改为平移，不翻页，也不触发上下滑动作。
 * 写入失败时照片按会话顺序插回原位并提示，只认这次操作的单调序号（见 `docs/interaction.md`「操作失败处理」）。
+
+---
+
+## iOS 额度与买断分层
+
+仅 iOS 端存在，与 Android 解耦：
+
+*   `Domain/CleanupQuotaRules.swift`：纯 `Foundation` 规则，不引入 UI / StoreKit / Security，直接编入 `CleanPhotosTests` 跑单元测试。
+*   `Data/QuotaKeychainStore.swift`：封装 Security Keychain 读写（仅在本机保留，卸载重装不重置）。
+*   `Data/EntitlementStore.swift`：`@MainActor ObservableObject`，协调 StoreKit 2 商品查询、购买、`AppStore.sync()` 恢复与 `Transaction.updates` 监听，以及额度扣减/退还与当前弹窗宿主 scope。
+*   `Features/Unlock/`（`UnlockCopy.swift`、`UnlockSheetView.swift`）：暗房底部弹窗与全局 `darkroomUnlockOverlay(scope:)` 修饰器，分别挂载在 `MainTabView`（`.main`）、清理页 cover（`.review`）、随机一天 cover（`.randomDay`）与相似对比 cover（`.similarCompare`），由 `CleanPhotosApp` 统一注入 `EntitlementStore` 与共享的 `FreedBytesStore`。
+*   `RootView` 在启动和回到前台（`.active`）时衔接 `library.onQuotaRefund`、`SimilarSession.shared.entitlement` 并同步 StoreKit 交易状态。

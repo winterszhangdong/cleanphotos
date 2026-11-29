@@ -25,7 +25,7 @@ struct TrashView: View {
     @State private var toast: String?
     @State private var toastToken = 0
     @State private var dissolveSizes: [String: Int64] = [:]
-    @StateObject private var freedBytes = FreedBytesStore()
+    @EnvironmentObject private var freedBytes: FreedBytesStore
     /// 清空进行中（系统确认框 → 删除完成 → 溶解起播之前）：网格和「可释放」照旧显示要删的这批，不在中间闪一帧空状态。
     @State private var pendingDelete: (items: [PhotoItem], bytes: Int64)?
     /// 网格宽量自列表（横屏左右安全区；竖屏 = 屏宽）。

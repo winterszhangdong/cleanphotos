@@ -884,15 +884,26 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         }
     }
 
+    /// 撤回收藏或移入垃圾桶时，通知额度仓库退还对应次数。
+    var onQuotaRefund: ((QuotaRefund) -> Void)?
+
+    func eligibleFavoriteCount(for ids: [String]) -> Int {
+        ids.filter { allById[$0] != nil && !trash.contains($0) && !favorites.contains($0) }.count
+    }
+
+    func eligibleTrashCount(for ids: [String]) -> Int {
+        ids.filter { allById[$0] != nil && !trash.contains($0) }.count
+    }
+
     @discardableResult
-    func favorite(ids: [String], showUndo: Bool = true) -> Int {
+    func favorite(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil) -> Int {
         let targets = ids.filter { allById[$0] != nil && !trash.contains($0) && !favorites.contains($0) }
         guard !targets.isEmpty else { return 0 }
         favorites.add(targets)
         seen.markSeen(ids)
         rebuildDerivedUnlessReviewing()
         if showUndo {
-            presentUndo(.favorited(targets), sample: targets.first)
+            presentUndo(.favorited(targets), sample: targets.first, quotaRefund: quotaRefund)
         }
         return targets.count
     }
@@ -912,7 +923,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     }
 
     @discardableResult
-    func moveToTrash(ids: [String], showUndo: Bool = true) -> Int {
+    func moveToTrash(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil) -> Int {
         let items = ids.compactMap { id -> PhotoItem? in
             guard let item = allById[id], !trash.contains(id) else { return nil }
             return item
@@ -953,7 +964,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         rebuildDerivedUnlessReviewing()
         if showUndo {
             let idsOnly = payloads.map(\.id)
-            presentUndo(.movedToTrash(idsOnly), sample: idsOnly.first)
+            presentUndo(.movedToTrash(idsOnly), sample: idsOnly.first, quotaRefund: quotaRefund)
         }
         return payloads.count
     }
@@ -1041,6 +1052,9 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         case .favorited(let ids):
             favorites.remove(ids)
             rebuildDerivedUnlessReviewing()
+            if let refund = banner.quotaRefund, refund.totalCount > 0 {
+                onQuotaRefund?(refund)
+            }
         case .unfavorited(let ids):
             let back = unfavoriteBackup.filter { ids.contains($0.photoId) }
             favorites.restore(back)
@@ -1049,15 +1063,18 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             rebuildDerivedUnlessReviewing()
         case .movedToTrash(let ids):
             _ = restoreFromTrash(ids: ids, showUndo: false)
+            if let refund = banner.quotaRefund, refund.totalCount > 0 {
+                onQuotaRefund?(refund)
+            }
         case .restored(let ids):
             // Re-trash without undo loop
             _ = moveToTrash(ids: ids, showUndo: false)
         }
     }
 
-    func presentUndo(_ kind: UndoKind, sample: String?, burst: Bool = false) {
+    func presentUndo(_ kind: UndoKind, sample: String?, burst: Bool = false, quotaRefund: QuotaRefund? = nil) {
         undoTask?.cancel()
-        storeUndo(UndoBanner(kind: kind, sampleId: sample, burst: burst))
+        storeUndo(UndoBanner(kind: kind, sampleId: sample, burst: burst, quotaRefund: quotaRefund))
         restartUndoTimer()
     }
 

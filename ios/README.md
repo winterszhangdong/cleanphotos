@@ -33,13 +33,15 @@ make ios-install-sim IOS_SIMULATOR=<名字或UDID>  # 多台时指定；release 
 
 真机签名用本机 `Secrets.xcconfig` 里的 Team（从 `Secrets.example.xcconfig` 复制）。模拟器构建不签名。动效流畅度以 Release 包、真机为准。Judge smoothness on a Release build on a real device.
 
+StoreKit 本地测试配置见 `CleanPhotos.storekit`（商品 `com.winters.cleanphotos.full_unlock`，已挂在 `CleanPhotos` Scheme 的 Run 动作下）。
+
 ## 目录 / Layout
 
 - `CleanPhotos/App`：入口、Tab 外壳、语言、照片打开转场
 - `CleanPhotos/Design`：颜色、字体、间距、动效 token 与通用组件
-- `CleanPhotos/Data`：PhotoKit 读取与删除，收藏 / 已看 / 垃圾桶本地存储
-- `CleanPhotos/Domain`：与 UI 无关的规则（审阅账本、小结页、垃圾桶溶解时钟），有单元测试
-- `CleanPhotos/Features`：Auth / Photos / Review / Favorites / ContactSheet / Similar / RandomDay / Trash / Playback
+- `CleanPhotos/Data`：PhotoKit 读取与删除，收藏 / 已看 / 垃圾桶本地存储，Keychain 额度与 StoreKit 2 买断协调（`QuotaKeychainStore`、`EntitlementStore`）
+- `CleanPhotos/Domain`：与 UI 无关的规则（审阅账本、小结页、垃圾桶溶解时钟、免费额度规则 `CleanupQuotaRules`），有单元测试
+- `CleanPhotos/Features`：Auth / Photos / Review / Favorites / ContactSheet / Similar / RandomDay / Trash / Playback / Unlock
 - `scripts/`：模拟器截图、录屏、性能采集等开发脚本（`perf-device.sh` / `perf-exit.sh` 需设置 `DEV` 与 `TEAM`）
 
 模拟器反复弹「PosterBoard 意外退出」是系统锁屏壁纸进程在崩，不是 App 的问题。开机后跑 `scripts/quiet-sim.sh [UDID]`：关掉崩溃对话框（日志仍在 `~/Library/Logs/DiagnosticReports`），并停用 PosterBoard，保持到下一次 `simctl erase`。`seed-audit-sim.sh` 抹掉重开后会自己再跑一遍。恢复弹窗：`defaults delete com.apple.CrashReporter DialogType`。

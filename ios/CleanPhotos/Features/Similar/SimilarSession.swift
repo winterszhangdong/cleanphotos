@@ -65,6 +65,7 @@ final class SimilarSession: ObservableObject {
     @Published private var remainder: [String: RemainderHold] = [:]
 
     private var library: PhotoLibraryService?
+    weak var entitlement: EntitlementStore?
     private var scanTask: Task<Void, Never>?
     private var libraryTick: AnyCancellable?
     private let store: SimilarHandledStore
@@ -188,6 +189,20 @@ final class SimilarSession: ObservableObject {
         )
         guard deck.trash(photoId, now: now, lifetime: UndoBanner.lifetime) else { return false }
         guard let photoIndex = card.photos.firstIndex(where: { $0.id == photoId }) else { return false }
+        let priorRefund = currentBurstRefund(at: now) ?? .none
+        let refund: QuotaRefund
+        if let entitlement {
+            switch entitlement.tryConsume(count: 1, now: now) {
+            case .allowed(_, let r):
+                refund = r
+            case .insufficient(let needed, _, _):
+                entitlement.presentUnlock(from: .similarCompare, reason: .quotaReached(needed: needed))
+                return false
+            }
+        } else {
+            refund = .none
+        }
+
         let photo = card.photos[photoIndex]
         let slot = SwipeSlot(
             photo: photo,
@@ -215,11 +230,18 @@ final class SimilarSession: ObservableObject {
         swiped[photoId] = slot
         let moved = library.moveToTrash(ids: [photoId], showUndo: false)
         if moved != 1 {
+            if refund.totalCount > 0 { entitlement?.refund(refund, now: now) }
             swiped.removeValue(forKey: photoId)
             reinsert(slot)
             return false
         }
-        library.presentUndo(.movedToTrash(deck.undo?.ids ?? [photoId]), sample: photoId, burst: true)
+        let mergedRefund = priorRefund.merged(with: refund)
+        library.presentUndo(
+            .movedToTrash(deck.undo?.ids ?? [photoId]),
+            sample: photoId,
+            burst: true,
+            quotaRefund: mergedRefund.totalCount > 0 ? mergedRefund : nil
+        )
         return true
     }
 
@@ -230,6 +252,20 @@ final class SimilarSession: ObservableObject {
         guard SimilarCompareSession.trashedRemainder(routeKey: routeKey, photoId: photoId, remainder: domain) != nil,
               let stored = SimilarCompareSession.remainderStored(routeKey: routeKey, remainder: domain),
               let hold = remainder[stored.key] else { return false }
+        let priorRefund = currentBurstRefund(at: now) ?? .none
+        let refund: QuotaRefund
+        if let entitlement {
+            switch entitlement.tryConsume(count: 1, now: now) {
+            case .allowed(_, let r):
+                refund = r
+            case .insufficient(let needed, _, _):
+                entitlement.presentUnlock(from: .similarCompare, reason: .quotaReached(needed: needed))
+                return false
+            }
+        } else {
+            refund = .none
+        }
+
         let slot = SwipeSlot(
             photo: hold.photo,
             mark: hold.mark,
@@ -243,12 +279,19 @@ final class SimilarSession: ObservableObject {
         swiped[photoId] = slot
         let moved = library.moveToTrash(ids: [photoId], showUndo: false)
         if moved != 1 {
+            if refund.totalCount > 0 { entitlement?.refund(refund, now: now) }
             swiped.removeValue(forKey: photoId)
             reinsert(slot)
             return false
         }
         let burst = SimilarSwipeUndo.merge(currentBurst(at: now), id: photoId, now: now, lifetime: UndoBanner.lifetime)
-        library.presentUndo(.movedToTrash(burst.ids), sample: photoId, burst: true)
+        let mergedRefund = priorRefund.merged(with: refund)
+        library.presentUndo(
+            .movedToTrash(burst.ids),
+            sample: photoId,
+            burst: true,
+            quotaRefund: mergedRefund.totalCount > 0 ? mergedRefund : nil
+        )
         return true
     }
 
@@ -263,19 +306,48 @@ final class SimilarSession: ObservableObject {
         return SimilarSwipeUndo(ids: ids, shownAt: banner.shownAt)
     }
 
+    private func currentBurstRefund(at now: Date) -> QuotaRefund? {
+        guard let banner = library?.undoBanner, banner.burst,
+              case .movedToTrash = banner.kind,
+              now.timeIntervalSince(banner.shownAt) < UndoBanner.lifetime else { return nil }
+        return banner.quotaRefund
+    }
+
     /// 移走的进垃圾桶。留下的还有至少两张时写已处理记录，组从列表消失。
     @discardableResult
-    func commit(groupKey: String) -> Bool {
+    func commit(groupKey: String, presentationScope: UnlockPresentationScope = .main) -> Bool {
         guard !moving, let library, let card = groups.first(where: { $0.key == groupKey }) else { return false }
         let map = marks[groupKey] ?? [:]
         let removeIds = card.photos.map(\.id).filter { map[$0] != .keep }
         let keepIds = Set(card.photos.map(\.id).filter { map[$0] == .keep })
+        let chargeCount = library.eligibleTrashCount(for: removeIds)
+        let refund: QuotaRefund
+        if chargeCount > 0, let entitlement {
+            switch entitlement.tryConsume(count: chargeCount) {
+            case .allowed(_, let r):
+                refund = r
+            case .insufficient(let needed, _, _):
+                entitlement.presentUnlock(from: presentationScope, reason: .quotaReached(needed: needed))
+                return false
+            }
+        } else {
+            refund = .none
+        }
+
         moving = true
         defer { moving = false }
         if !removeIds.isEmpty {
-            let moved = library.moveToTrash(ids: removeIds, showUndo: true)
+            let moved = library.moveToTrash(
+                ids: removeIds,
+                showUndo: true,
+                quotaRefund: refund.totalCount > 0 ? refund : nil
+            )
             if moved != removeIds.count {
-                if moved > 0 { library.undoLast() }
+                if moved > 0 {
+                    library.undoLast()
+                } else if refund.totalCount > 0 {
+                    entitlement?.refund(refund)
+                }
                 return false
             }
         } else if library.undoBanner?.burst == true {

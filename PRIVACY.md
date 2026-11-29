@@ -4,11 +4,11 @@ English | [简体中文](#简体中文)
 
 ## English
 
-Last updated: 2026-11-26
+Last updated: 2026-11-29
 
 CleanPhotos works entirely on your device.
 
-- **No network access.** The app does not declare the `INTERNET` permission, so it cannot send or receive data over the network.
+- **No network access on Android; StoreKit only on iOS when purchasing.** The Android app does not declare the `INTERNET` permission, so it cannot send or receive data over the network. The iOS App Store edition never uploads your photos or cleanup history; it communicates with Apple StoreKit / the App Store strictly when you choose to purchase or restore the one-time full unlock (`com.winters.cleanphotos.full_unlock`).
 - **No analytics, ads, crash reporting or accounts.** The app includes no third-party SDKs for these purposes.
 - **Permissions requested:**
   - `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` (Android 13+) or `READ_EXTERNAL_STORAGE` (Android 12L and below) to show your photos and videos.
@@ -21,17 +21,17 @@ CleanPhotos works entirely on your device.
   - the total size freed by emptying the trash, and when the trash reminder was last shown.
   These records are excluded from Android cloud backup and device transfer.
 - **Your photos are never copied or uploaded.** Moving a photo to the trash only records it in the app. Photos are permanently deleted only when you empty the trash and confirm, and on Android 11+ the system shows its own delete prompt.
-- Uninstalling the app or clearing its data removes all stored records.
+- Uninstalling the app or clearing its data removes all stored records (on iOS, your free-tier counter and cached unlock flag stay in the local device Keychain so reinstalling does not lose or reset them, and never leave your device).
 
 Questions: open an issue at <https://github.com/winterszhangdong/cleanphotos/issues>.
 
 ## 简体中文
 
-最后更新：2026-11-26
+最后更新：2026-11-29
 
 理照的所有处理都在你的设备上完成。
 
-- **不联网**：清单没有声明 `INTERNET` 权限，App 无法通过网络收发任何数据。
+- **Android 不联网；iOS 仅在主动买断或恢复购买时访问 Apple 商店**：Android 清单没有声明 `INTERNET` 权限，无法通过网络收发任何数据；iOS 商店版同样不上传任何照片、整理记录或行为数据，仅在你主动点击「一次性买断」或「恢复购买」时与 Apple StoreKit / App Store 通信。
 - **没有统计、广告、崩溃上报或账号**：不包含这类第三方 SDK。
 - **申请的权限**：
   - `READ_MEDIA_IMAGES` 和 `READ_MEDIA_VIDEO`（Android 13+）或 `READ_EXTERNAL_STORAGE`（Android 12L 及以下），用于显示你的照片和视频；
@@ -44,6 +44,6 @@ Questions: open an issue at <https://github.com/winterszhangdong/cleanphotos/iss
   - 清空垃圾桶累计释放的空间大小，以及上次显示垃圾桶提醒的时间。
   这些记录不参与 Android 云备份和换机迁移。
 - **照片不会被复制或上传**：移入垃圾桶只是在 App 里做记录；只有清空垃圾桶并确认后才会永久删除，Android 11+ 还会弹出系统删除授权，Android 8–10 需要先授予存储写入权限。
-- 卸载 App 或清除应用数据会删除以上所有记录。
+- 卸载 App 或清除应用数据会删除以上所有记录（iOS 版的免费体验计数与本地买断缓存保存在本机钥匙串中，仅留存设备本地，重装不会重置或丢失）。
 
 有疑问请在 <https://github.com/winterszhangdong/cleanphotos/issues> 提 issue。

@@ -69,7 +69,7 @@ make help                    # list all targets
 
 Tech stack: Kotlin, Jetpack Compose, MVVM + UseCase, Coroutines/Flow, Hilt, Navigation Compose, Coil, MediaStore, DataStore, Haze. Architecture: `Compose → ViewModel → UseCase → Repository → MediaStore / DataStore` (see `docs/architecture.md`). Design and interaction specs live in `docs/` (in Chinese).
 
-The repository also contains a SwiftUI port for iOS in `ios/`; see [ios/README.md](ios/README.md).
+The repository also contains a SwiftUI port for iOS in `ios/`; see [ios/README.md](ios/README.md). The App Store edition can offer a one-time full unlock through StoreKit. It talks to Apple only when you purchase or restore, and it does not upload photos.
 
 ## Contributing
 

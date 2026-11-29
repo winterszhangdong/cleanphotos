@@ -219,7 +219,7 @@ struct KraftEnvelope: View {
                     .padding(.top, 12)
             }
         }
-        .frame(width: 76, height: 104)
+        .frame(width: 76, height: FilingTrayDimens.albumHeight)
         .compositingGroup()
         .offset(y: (leaning ? -FilingMotion.leanLift : 0) + (peeking ? -FilingMotion.peekLift : 0) + (bump ? FilingMotion.flapBump : 0))
         .scaleEffect((leaning ? FilingMotion.leanScale : 1) * (peeking ? FilingMotion.peekScale : 1), anchor: .bottom)
@@ -256,7 +256,7 @@ struct NewSleeveCard: View {
                 .font(DarkroomType.envelopeName)
                 .foregroundStyle(DarkroomColors.paper)
         }
-        .frame(width: 76, height: 104)
+        .frame(width: 76, height: FilingTrayDimens.albumHeight)
         .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(DarkroomColors.rim2, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
         .compositingGroup()
         .offset(y: leaning ? -FilingMotion.leanLift : 0)
@@ -306,7 +306,7 @@ struct MoreSleeveCard: View {
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(DarkroomColors.rim2, lineWidth: 1))
             .offset(y: 18)
         }
-        .frame(width: 76, height: 104, alignment: .topLeading)
+        .frame(width: 76, height: FilingTrayDimens.albumHeight, alignment: .topLeading)
         .compositingGroup()
         .offset(y: leaning ? -FilingMotion.leanLift : 0)
         .scaleEffect(leaning ? FilingMotion.leanScale : 1, anchor: .bottom)
@@ -410,6 +410,8 @@ struct SystemFavoriteSwitch: View {
             .frame(height: 32)
             .background(DarkroomColors.tray2, in: Capsule())
             .overlay(Capsule().strokeBorder(on ? DarkroomColors.amber.opacity(0.4) : DarkroomColors.rim, lineWidth: 1))
+            .frame(minHeight: FilingTrayDimens.controlsHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(on ? "on" : "off")
@@ -498,6 +500,15 @@ final class EnvelopeStripController {
 
     func scrollToStart(animated: Bool) {
         scrollView?.setContentOffset(.zero, animated: animated)
+    }
+
+    func reveal(_ frame: CGRect) {
+        guard let scrollView else { return }
+        let viewport = viewportInWindow
+        let dx = frame.minX < viewport.minX ? frame.minX - viewport.minX : frame.maxX - viewport.maxX
+        let maxX = max(0, scrollView.contentSize.width - viewport.width)
+        let x = min(max(0, scrollView.contentOffset.x + dx), maxX)
+        scrollView.setContentOffset(CGPoint(x: x, y: scrollView.contentOffset.y), animated: false)
     }
 
     var viewportInWindow: CGRect {

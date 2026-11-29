@@ -1383,6 +1383,7 @@ interface AlbumRepository {
 *   `fileToAlbum`：逐张移动（没有 relativePath 的不动，算失败）；成功的在同一次 DataStore edit 里移出收藏、记下收藏时间、写装袋记录；然后刷新照片。
 *   `undoFiling`：逐张移回 `fromPath`；成功的写回收藏时间、删掉记录；然后刷新照片。
 *   `PhotoRepositoryImpl.refreshPhotos` 在完整授权且存在性查询完整时把失效 id 的装袋记录也清掉（Favorite → Seen → Trash → 装袋记录）。id 集合不是展示列表。证据不足时整次跳过。
+*   iOS 以 PhotoKit 成功返回的相册与照片 id 更新成员和收藏。飞入需要保留的格子只存在于展示层，飞入结束后移除。撤回重新插入照片时，格子按照当前收藏状态显示。
 
 ### UseCase
 
@@ -1413,4 +1414,39 @@ RequestSystemFavoriteUseCase：Android 10 及以下返回 null
 *   iOS 单日清理会话保留当前抽出的日期和浏览历史栈。返回封皮继续使用该栈的当前日期。
 *   接口与数据源：`PlaceLookupRepository` / `PlaceLookupRepositoryImpl`（采样最多 40 张非截图/聊天项），协调 `OfflinePlaceDataSource`（读 `assets/places_v1.bin`）与 `ExifLocationDataSource`（Android 10+ 带 `ACCESS_MEDIA_LOCATION` 时通过 `MediaStore.setRequireOriginal` 读图片 EXIF 与视频 `METADATA_KEY_LOCATION`，无权限静默返回 null）。
 *   UseCase：`PickRandomDayUseCase`、`ResolveDayPlaceUseCase`、`ObserveRandomDayInviteSeenUseCase`、`SetRandomDayInviteSeenUseCase`。
+
+---
+
+## iOS 额度与买断模型
+
+仅 iOS 使用（`ios/CleanPhotos/Domain/CleanupQuotaRules.swift` 与 `Data/`）：
+
+```swift
+struct CleanupQuotaLedger: Codable, Equatable, Sendable {
+    var schemaVersion: Int = 1
+    var welcomeRemaining: Int = 200
+    var welcomeExhaustedDateKey: String? = nil // 首赠归零当天的 yyyy-MM-dd，当日剩余保持 0，次日起按每日 15 结算
+    var dailyDateKey: String? = nil
+    var dailyUsed: Int = 0
+    var latestDateKey: String? = nil           // 见过的最大日期，防止回拨系统时钟重置每日额度
+    var totalOrganized: Int = 0                // 净整理张数（撤回时减回），用于买断页战绩展示
+}
+
+struct QuotaRefund: Equatable, Sendable {
+    var welcomeCount: Int = 0
+    var dailyCount: Int = 0
+    var dailyDateKey: String? = nil
+}
+
+enum QuotaStatus: Equatable, Sendable {
+    case unlimited
+    case welcome(remaining: Int, total: Int)
+    case welcomeExhaustedToday(dailyLimit: Int)
+    case daily(remaining: Int, total: Int)
+}
+```
+
+*   **撤销与连滑合并**：`UndoBanner` 附带 `quotaRefund: QuotaRefund?`；相似对比页连续下滑合并撤回条时通过 `QuotaRefund.merged(with:)` 累加退还张数，`PhotoLibraryService.undoLast()` 触发 `onQuotaRefund` 写回账本。
+*   **本机持久层**：`QuotaKeychainStore` 使用 iOS Keychain（`service = "com.winters.cleanphotos.quota"`，访问级别 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`）存储账本 JSON（`cleanup_quota_ledger_v1`）与买断缓存标志（`full_unlock_entitlement_v1`），卸载重装不丢失；`PerfDryRun.on` 时只改内存、不写入钥匙串。
+*   **StoreKit 2**：一次性非消耗型商品 ID 为 `com.winters.cleanphotos.full_unlock`，由 `EntitlementStore` 监听 `Transaction.updates` 并校验 `Transaction.currentEntitlements`（`revocationDate == nil`）。
 

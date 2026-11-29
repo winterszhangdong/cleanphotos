@@ -174,6 +174,24 @@ final class EdgeScroller {
     }
 }
 
+/// 拖放和悬停共享袋子的可见边界。托盘的贴边滚动范围另算。
+enum FilingDropTarget {
+    static let slop: CGFloat = 8
+
+    static func hit(_ point: CGPoint, frames: [String: CGRect], viewport: CGRect) -> String? {
+        guard viewport.contains(point) else { return nil }
+        let candidates = frames.filter { _, frame in
+            let visible = frame.intersection(viewport)
+            return !visible.isEmpty && visible.insetBy(dx: -slop, dy: -slop).contains(point)
+        }
+        return candidates.min { a, b in
+            let da = abs(point.x - a.value.midX)
+            let db = abs(point.x - b.value.midX)
+            return da == db ? a.key < b.key : da < db
+        }?.key
+    }
+}
+
 /// 名签位置，单位 pt。
 enum TagPlacement {
     static func bottom(fingerY: Double, envelopeTop: Double, fingerGap: Double, fanClear: Double) -> Double {

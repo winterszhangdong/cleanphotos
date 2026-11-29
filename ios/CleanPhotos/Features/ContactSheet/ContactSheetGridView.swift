@@ -2,6 +2,11 @@ import Photos
 import SwiftUI
 import UIKit
 
+struct FilmStripSnapshot {
+    let image: UIImage
+    let frame: CGRect
+}
+
 /// 印样表胶片网格。点按、横滑连圈、竖滑滚动、长按偷看或拿起都在同一个手势里判定。
 struct ContactSheetGridView: UIViewRepresentable {
     let photos: [PhotoItem]
@@ -17,6 +22,7 @@ struct ContactSheetGridView: UIViewRepresentable {
     let onPickUp: (CGPoint) -> Void
     let onDrag: (CGPoint) -> Void
     let onDrop: (CGPoint) -> Void
+    let onCancelDrag: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -134,6 +140,8 @@ struct ContactSheetGridView: UIViewRepresentable {
             currentOrder = source.photos.map(\.id)
             itemsById = Dictionary(uniqueKeysWithValues: source.photos.map { ($0.id, $0) })
             indexById = Dictionary(uniqueKeysWithValues: source.photos.enumerated().map { ($0.element.id, $0.offset) })
+            // 已飞走的格子随快照删除，撤回后加回的同一个 id 从可见状态开始。
+            slotAlpha = slotAlpha.filter { indexById[$0.key] != nil }
             currentCircled = source.circled
             layoutColumns = FilmGeometryRules.columns(count: source.photos.count)
             layoutBottom = source.bottomInset
@@ -185,6 +193,26 @@ struct ContactSheetGridView: UIViewRepresentable {
                 if let frame = photoFrameInWindow(id) { frames[id] = frame }
             }
             return frames
+        }
+
+        func captureLastStrip(coveredBottom: CGFloat) -> FilmStripSnapshot? {
+            guard let cv = collectionView, cv.window != nil else { return nil }
+            let visible = cv.convert(cv.bounds.inset(by: UIEdgeInsets(top: 0, left: 0, bottom: coveredBottom, right: 0)), to: nil)
+            let cells = cv.visibleCells.compactMap { $0 as? FilmStripCell }.map { ($0, $0.convert($0.bounds, to: nil)) }
+            guard let row = cells.filter({ $0.1.intersects(visible) }).map({ $0.0.row }).max() else { return nil }
+            let strip = cells.filter { $0.0.row == row }
+            let frame = strip.reduce(CGRect.null) { $0.union($1.1) }.intersection(visible)
+            guard !frame.isEmpty else { return nil }
+            let image = UIGraphicsImageRenderer(size: frame.size).image { renderer in
+                for (cell, rect) in strip {
+                    let context = renderer.cgContext
+                    context.saveGState()
+                    context.translateBy(x: rect.minX - frame.minX, y: rect.minY - frame.minY)
+                    cell.layer.render(in: context)
+                    context.restoreGState()
+                }
+            }
+            return FilmStripSnapshot(image: image, frame: frame)
         }
 
         private func fill(_ cell: FilmStripCell, id: String, index: Int, playEnter: Bool) {
@@ -299,7 +327,7 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        cancelGesture(touches.first)
+        cancelGesture()
     }
 
     override func reset() {
@@ -344,14 +372,13 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
         start = point
     }
 
-    private func cancelGesture(_ touch: UITouch?) {
+    private func cancelGesture() {
         timer?.invalidate()
         let previous = mode
         defer { state = .cancelled }
         switch previous {
         case .drag:
-            let point = touch?.location(in: nil) ?? .zero
-            bridge?.parent.onDrop(point)
+            bridge?.parent.onCancelDrag()
         case .peek:
             bridge?.parent.onPeek(nil)
         case .none, .stroke, .scroll:
@@ -368,8 +395,8 @@ final class FilmTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegat
         case .none:
             if !decided, let id = bridge.id(at: start) { bridge.parent.onToggle(id) }
         case .drag:
-            let point = touch?.location(in: nil) ?? .zero
-            bridge.parent.onDrop(point)
+            if let touch { bridge.parent.onDrop(touch.location(in: nil)) }
+            else { bridge.parent.onCancelDrag() }
         case .peek:
             bridge.parent.onPeek(nil)
         case .stroke, .scroll:

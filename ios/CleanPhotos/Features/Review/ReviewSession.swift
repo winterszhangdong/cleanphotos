@@ -150,20 +150,33 @@ final class ReviewSessionModel: ObservableObject {
         (core.ledger.photosOfDay(Self.dayKey(photo.creationDate)).firstIndex { $0.id == photo.id } ?? 0) + 1
     }
 
-    func applyVertical(favorite: Bool, unfavorite: Bool, trash: Bool, library: PhotoLibraryService) {
-        guard let photo = currentPhoto else { return }
+    @discardableResult
+    func applyVertical(
+        favorite: Bool,
+        unfavorite: Bool,
+        trash: Bool,
+        library: PhotoLibraryService,
+        quotaRefund: QuotaRefund? = nil
+    ) -> Int {
+        guard let photo = currentPhoto else { return 0 }
+        let applied: Int
         let outcome: ReviewOutcome
         if favorite {
-            _ = library.favorite(ids: [photo.id], showUndo: true); outcome = .favorited
+            applied = library.favorite(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund)
+            outcome = .favorited
         } else if unfavorite {
-            _ = library.unfavorite(ids: [photo.id], showUndo: true); outcome = .unfavorited
+            applied = library.unfavorite(ids: [photo.id], showUndo: true)
+            outcome = .unfavorited
         } else {
-            _ = library.moveToTrash(ids: [photo.id], showUndo: true); outcome = .trashed
+            applied = library.moveToTrash(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund)
+            outcome = .trashed
         }
+        guard applied > 0 else { return 0 }
         library.markSeen([photo.id])
         core.act(photo.id, outcome)
         if let next = ReviewSessionCore.photoId(of: core.currentKey) { library.markSeen([next]) }
         publish()
+        return applied
     }
 
     func reinsert(_ photo: PhotoItem) {

@@ -3876,6 +3876,9 @@ App 在核心流程中崩溃
 ### 相册多时的托盘（2026-10-27 实现）
 
 - iOS `FilingCancelUITests`：用同一天的两张测试照片，圈选后拖到「新袋子」，核对「相册名」和未填名字时禁用的「放进」按钮。点「取消」后保留圈选，原格恢复显示照片。
+- iOS `FilingHandoffUITests`：同一天的两张测试照片，走新袋子、PhotoKit 写入和撤回，逐像素比对原格。袋子外松手应归位且保持圈选。装走一张后回到收藏，日期行与「已冲洗」显示最新张数。装完最后一张后能进入小结。另用同一天三张收藏、十个相册（含 Sleeve 01）验证拖到「还有 2 个」、停靠、在面板装袋和撤回。
+- iOS 动效录屏：逐帧核对新袋子先定位、照片落进真实袋口，相册面板上的照片飞进目标封面、面板随后带着暗幕降下，以及最后一条胶片从原位卷起。
+- iOS 托盘布局：`FilingHandoffUITests` 核对标题开关和袋子行之间的间距、「加系统收藏」与「取消收藏」的 48pt 热区。截图检查袋口露角和底部操作行，横向滚动并拖放后核对仍命中可见袋子。
 
 单元测试（已实现）：
 
@@ -3937,4 +3940,27 @@ ANDROID_SERIAL=<emulator> ./gradlew :app:connectedDebugAndroidTest \
 | 托盘授权期间不先降下再升起；撤回胶囊出现时底部提示让开 | ✓ | ✓ | — | — |
 
 撤回胶囊只有 4 秒：用 adb 测撤回时，装袋和点撤回放在同一条 `adb shell "…; sleep 2.3; input tap …"` 里。
+
+---
+
+## 20 iOS 免费额度与一次性买断
+
+### 单元测试（`ios/CleanPhotosTests/CleanupQuotaRulesTests.swift`）
+
+- 初始账本：首赠 200 张、`totalOrganized = 0`。
+- 首赠耗尽边界：第 2 天用完剩余首赠后当日状态立即为 `welcomeExhaustedToday`（剩余 0，不额外送 15 张），第 3 天才切到每日 15 张。
+- 每日额度重置：前一天未用完不叠加，次日恢复 15 张。
+- 回拨系统时钟：回拨至早于 `latestDateKey` 时沿用已知最新日期，不重置每日额度。
+- 批量超额拦截：剩余 8 张时批量选 12 张返回 `insufficient(needed: 12, remaining: 8)` 且不扣减；改选 8 张可通过。
+- 撤回退还：退还第 200 张首赠清除 `welcomeExhaustedDateKey`；连续下滑 `QuotaRefund.merged` 累加退还准确；跨天后撤回旧日期每日额度不误扣新一天。
+- 已买断与编解码：解锁后 `status = .unlimited` 且不扣减、继续累加 `totalOrganized`；`CleanupQuotaLedger` `Codable` 往返无损。
+
+### StoreKit 与模拟器实测
+
+- 工程挂载 `ios/CleanPhotos.storekit`（商品 `com.winters.cleanphotos.full_unlock`，Non-Consumable），供 Xcode Run / 模拟器直接跑 StoreKit 2 购买与恢复流程。
+- `UnlockFlowUITests`（`ios/CleanPhotosUITests/UnlockFlowUITests.swift`）：以 `-cpQuotaWelcomeRemaining 1` 启动模拟器，核对 `⋯` 菜单底部显示「解锁完整版 / 余 1」、从菜单打开暗房买断页且主按钮/次按钮/关闭按钮热区均 ≥ 48pt；进入清理页消耗最后 1 张后继续上滑触发回弹拦截与「200 张免费体验已用完」弹窗，撤回并执行 `-cpResetQuota` 复原。
+- Debug 启动参数（真机/模拟器测试用，验收后以 `-cpResetQuota` 复原）：
+  - `-cpQuotaWelcomeRemaining N`：覆写首赠剩余张数（如设 `1` 测 `⋯` 菜单「余 1」及清完最后 1 张后拦截弹窗）。
+  - `-cpQuotaDailyUsed N`：模拟首赠已于昨日用完、今日已用 `N` 张的每日状态。
+  - `-cpForceUnlocked 1`：模拟已买断状态；`-cpResetQuota`：清空 Keychain 额度与买断缓存。
 

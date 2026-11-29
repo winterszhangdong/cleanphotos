@@ -1,6 +1,20 @@
 import XCTest
 
 final class ContactSheetRulesTests: XCTestCase {
+    func testDropUsesVisibleBagBoundsRatherThanTheScrollBand() {
+        let viewport = CGRect(x: 0, y: 600, width: 400, height: 120)
+        let frames = [
+            "bag": CGRect(x: 100, y: 605, width: 76, height: 104),
+            "offscreen": CGRect(x: -80, y: 605, width: 76, height: 104),
+            "clipped": CGRect(x: 380, y: 605, width: 76, height: 104)
+        ]
+        XCTAssertEqual(FilingDropTarget.hit(CGPoint(x: 138, y: 658), frames: frames, viewport: viewport), "bag")
+        XCTAssertEqual(FilingDropTarget.hit(CGPoint(x: 138, y: 714), frames: frames, viewport: viewport), "bag")
+        XCTAssertNil(FilingDropTarget.hit(CGPoint(x: 138, y: 719), frames: frames, viewport: viewport))
+        XCTAssertNil(FilingDropTarget.hit(CGPoint(x: 2, y: 658), frames: frames, viewport: viewport))
+        XCTAssertEqual(FilingDropTarget.hit(CGPoint(x: 390, y: 658), frames: frames, viewport: viewport), "clipped")
+    }
+
     func testColumnsSwitchAfterThirty() {
         XCTAssertEqual(FilmGeometryRules.columns(count: 0), 3)
         XCTAssertEqual(FilmGeometryRules.columns(count: 30), 3)

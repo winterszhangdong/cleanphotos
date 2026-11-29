@@ -346,6 +346,8 @@ struct UndoBanner: Equatable, Identifiable {
     var single: Bool = false
     /// 对比页连着下滑合成的这一条。下一次下滑还在期限内就并进同一条，并重算 4 秒。
     var burst: Bool = false
+    /// 对应这次操作扣减的免费整理额度，撤回时原数退还。
+    var quotaRefund: QuotaRefund? = nil
 
     var isAmber: Bool {
         switch kind {

@@ -4,6 +4,8 @@ import SwiftUI
 struct CleanPhotosApp: App {
     @StateObject private var languageStore = LanguageStore()
     @StateObject private var library = PhotoLibraryService()
+    @StateObject private var entitlement = EntitlementStore()
+    @StateObject private var freedBytes = FreedBytesStore()
 
     init() { PerfLog.mark("appInit") }
 
@@ -15,6 +17,8 @@ struct CleanPhotosApp: App {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .environmentObject(languageStore)
                 .environmentObject(library)
+                .environmentObject(entitlement)
+                .environmentObject(freedBytes)
                 .environment(\.locale, languageStore.effectiveLocale)
                 .preferredColorScheme(.dark)
                 .tint(DarkroomColors.paper)

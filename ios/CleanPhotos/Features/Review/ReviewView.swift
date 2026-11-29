@@ -17,6 +17,8 @@ struct ReviewView: View {
     /// 撤回条在清理页里变化时敲这里。不走 library 的发布，底下的照片页就不会整棵重算。
     @ObservedObject private var undoPulse: UndoPulse
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var entitlement: EntitlementStore
+    @Environment(\.unlockPresentationScope) private var unlockScope
     @Environment(\.dismiss) private var dismiss
     @Environment(\.reviewClose) private var reviewClose
     @Environment(\.reviewSharedEntry) private var sharedEntry
@@ -1409,6 +1411,26 @@ struct ReviewView: View {
 
     private func trigger(_ photo: PhotoItem, up: Bool, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
         guard !compress.isRunning else { return }
+        let chargesQuota = !up || session.scope != .favorites
+        let refund: QuotaRefund
+        if chargesQuota {
+            switch entitlement.tryConsume(count: 1) {
+            case .allowed(_, let r):
+                refund = r
+            case .insufficient(let needed, _, _):
+                if past { setPast(false) }
+                let rel = dy == 0 ? 0 : Double(-vy / dy)
+                withAnimation(reduceMotion ? nil : SpringToken.settle.animation(initialVelocity: rel)) { dy = 0 }
+                axis = nil
+                withAnimation(.timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.short)) { chromeAlpha = 1 }
+                releasePlayback(after: DarkroomMotion.long)
+                entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
+                return
+            }
+        } else {
+            refund = .none
+        }
+
         let now = Date()
         let kind: ExitKind = up ? .up : .down
         let e = (entry?.pageId == ReviewPage.photo(photo).id) ? entry : nil
@@ -1425,6 +1447,8 @@ struct ReviewView: View {
             start: now
         )
         let bannerBefore = library.activeUndo?.shownAt
+        let activeRefund = refund.totalCount > 0 ? refund : nil
+        var appliedCount = 0
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) {
             if !reduceMotion {
@@ -1433,12 +1457,15 @@ struct ReviewView: View {
             }
             if up {
                 if session.scope == .favorites {
-                    session.applyVertical(favorite: false, unfavorite: true, trash: false, library: library)
+                    appliedCount = session.applyVertical(favorite: false, unfavorite: true, trash: false, library: library)
                 } else {
-                    session.applyVertical(favorite: true, unfavorite: false, trash: false, library: library)
+                    appliedCount = session.applyVertical(favorite: true, unfavorite: false, trash: false, library: library, quotaRefund: activeRefund)
                 }
             } else {
-                session.applyVertical(favorite: false, unfavorite: false, trash: true, library: library)
+                appliedCount = session.applyVertical(favorite: false, unfavorite: false, trash: true, library: library, quotaRefund: activeRefund)
+            }
+            if appliedCount == 0, let activeRefund {
+                entitlement.refund(activeRefund)
             }
             // 只有这次真的出了新撤回条才认领它（收藏 / 移入没生效时不改上一条的文案，也不让撤回对错照片）
             if let b = library.activeUndo, b.shownAt != bannerBefore, b.sampleId == photo.id {

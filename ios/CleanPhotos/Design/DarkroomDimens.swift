@@ -66,3 +66,17 @@ enum DarkroomDimens {
     static let playbackSoundIcon: CGFloat = 20
     static let playbackGap: CGFloat = 8
 }
+
+enum FilingTrayDimens {
+    static let handleWidth: CGFloat = 32
+    static let handleHeight: CGFloat = 4
+    static let handleTop: CGFloat = 8
+    static let controlsHeight = DarkroomDimens.minTouch
+    /// 给袋口露角的旋转和长按上浮留空间。
+    static let albumTop: CGFloat = 18
+    static let albumHeight: CGFloat = 104
+    static let albumBottom: CGFloat = 12
+    static let albumRowHeight = albumHeight + albumBottom
+    static let height = handleTop + handleHeight + controlsHeight + albumTop + albumRowHeight + controlsHeight
+    static let filmBottomGap: CGFloat = 12
+}

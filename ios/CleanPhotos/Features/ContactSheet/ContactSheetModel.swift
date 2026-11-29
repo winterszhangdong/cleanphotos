@@ -31,24 +31,17 @@ struct FilingNotice: Identifiable, Equatable {
     var text: String
 }
 
-/// 写入成功后交给视图播飞入。托盘顺序和小结要等 `finishFlight`。
+/// 写入成功后交给视图，目标决定落点和面板的退场时机。
 struct FilingFlightEvent: Identifiable, Equatable {
+    enum Destination { case tray, sheet, newAlbumForm }
+
     let id = UUID()
-    var albumId: String
-    var title: String
-    var photoIds: [String]
-    var fromMore: Bool
-    var created: Bool
-    var fromDrag: Bool
-    var intoSheet: Bool
+    let albumId: String
+    let photoIds: [String]
+    let destination: Destination
+    let fromDrag: Bool
 
     static func == (lhs: FilingFlightEvent, rhs: FilingFlightEvent) -> Bool { lhs.id == rhs.id }
-}
-
-/// 写入失败或取消。拖放落回格子；面板里点的行收回高亮、面板留着。
-struct FilingBounceEvent: Identifiable, Equatable {
-    let id = UUID()
-    var keepsSheet: Bool
 }
 
 /// 印样表：圈选这一天还在收藏里的照片，放进一个 Photos 相册（或只取消收藏）。
@@ -71,7 +64,7 @@ final class ContactSheetModel: ObservableObject {
     @Published private(set) var heldPick: HeldAlbumSnap?
     @Published private(set) var heldFlight: HeldAlbumSnap?
     @Published private(set) var flightEvent: FilingFlightEvent?
-    @Published private(set) var bounceEvent: FilingBounceEvent?
+    @Published private(set) var failedWrite: UUID?
 
     let filingLog: FilingLog
 
@@ -90,7 +83,6 @@ final class ContactSheetModel: ObservableObject {
     private var payload: UndoPayload?
     /// 飞入没播完时，这些照片已经不在收藏里，格子仍留着。
     private var flightHold: [PhotoItem] = []
-    private var flightActive = false
     private var pendingUndo: (UndoPayload, Locale)?
 
     private struct UndoPayload {
@@ -116,7 +108,9 @@ final class ContactSheetModel: ObservableObject {
 
     func libraryDidChange() {
         guard let library else { return }
-        let fromSections = library.favoriteSections.lazy.flatMap(\.days).first { $0.id == dayId }?.allItems ?? []
+        let section = library.favoriteSections.lazy.flatMap(\.days).first { $0.id == dayId }
+        // 收藏分组异步重算，飞入结束和撤回以当下已写入的收藏状态为准。
+        let fromSections = section?.allItems.filter { library.favorites.contains($0.id) } ?? []
         let have = Set(fromSections.map(\.id))
         var list = fromSections
         for item in optimistic where !have.contains(item.id) && library.favorites.contains(item.id) && DayKeyRule.key(item.creationDate) == dayId {
@@ -175,7 +169,6 @@ final class ContactSheetModel: ObservableObject {
         systemFavorite = false
         optimistic = []
         flightHold = []
-        flightActive = false
         heldPick = nil
         heldFlight = nil
         flightEvent = nil
@@ -190,19 +183,16 @@ final class ContactSheetModel: ObservableObject {
         if notice?.id == id { notice = nil }
     }
 
-    func fileExisting(id: String, fromMore: Bool, fromDrag: Bool, intoSheet: Bool, locale: Locale) async {
+    func fileExisting(id: String, destination: FilingFlightEvent.Destination, fromDrag: Bool, locale: Locale) async {
         guard let album = allAlbums.first(where: { $0.id == id }) ?? tray.first(where: { $0.id == id }) else { return }
-        await commit(albumId: id, title: album.title, create: false, fromMore: fromMore, fromDrag: fromDrag, intoSheet: intoSheet, locale: locale)
+        await commit(albumId: id, title: album.title, destination: destination, fromDrag: fromDrag, locale: locale)
     }
 
     func fileNew(name: String, fromDrag: Bool, locale: Locale) async {
         let trimmed = AlbumNameRules.sanitize(name).trimmingCharacters(in: .whitespacesAndNewlines)
         guard AlbumNameRules.isValid(trimmed) else { return }
-        if let existing = AlbumNameRules.existing(name: trimmed, albums: allAlbums) {
-            await commit(albumId: existing.id, title: existing.title, create: false, fromMore: true, fromDrag: fromDrag, intoSheet: false, locale: locale)
-            return
-        }
-        await commit(albumId: nil, title: trimmed, create: true, fromMore: true, fromDrag: fromDrag, intoSheet: false, locale: locale)
+        let existing = AlbumNameRules.existing(name: trimmed, albums: allAlbums)
+        await commit(albumId: existing?.id, title: existing?.title ?? trimmed, destination: .newAlbumForm, fromDrag: fromDrag, locale: locale)
     }
 
     func recentAssets(for albumId: String) -> [PHAsset] {
@@ -217,38 +207,27 @@ final class ContactSheetModel: ObservableObject {
         return library?.item(id: id)?.asset
     }
 
-    /// 封口合上：放开停住的张数和露角，撤回胶囊出现。托盘顺序仍等到飞入结束。
-    func markFlightReleased() {
+    /// 照片落定才放开停住的张数和露角。
+    func landFlight(_ event: FilingFlightEvent) {
+        guard flightEvent == event else { return }
         heldFlight = nil
         heldPick = nil
         patchDisplayedCounts()
+    }
+
+    /// 飞入及面板退场结束后，再移除原格并开放撤回。
+    func finishFlight(_ event: FilingFlightEvent) {
+        guard flightEvent == event else { return }
+        if event.destination == .sheet { promoteIfNeeded(event.albumId) }
+        else { realign() }
+        flightHold = []
+        flightEvent = nil
+        libraryDidChange()
+        busy = false
         if let pending = pendingUndo {
             pendingUndo = nil
             armUndo(pending.0, locale: pending.1)
         }
-    }
-
-    /// 飞入整段结束：插队、重排、允许小结。
-    func finishFlight(albumId: String, fromMore: Bool) async {
-        flightHold = []
-        flightEvent = nil
-        flightActive = false
-        busy = false
-        libraryDidChange()
-        if fromMore {
-            promoteIfNeeded(albumId)
-        } else {
-            realign()
-        }
-        refreshSummary()
-        let createdTitle = createdIds.contains(albumId) ? filedNames[albumId] : nil
-        await reloadMembership()
-        if let createdTitle, membership[albumId] == nil,
-           let match = membership.values.first(where: { AlbumNameRules.normalize($0.title) == AlbumNameRules.normalize(createdTitle) }) {
-            remap(from: albumId, to: match.id)
-            realign()
-        }
-        refreshSummary()
     }
 
     func unfavoriteCircled(locale: Locale) {
@@ -320,7 +299,7 @@ final class ContactSheetModel: ObservableObject {
         }
     }
 
-    private func commit(albumId: String?, title: String, create: Bool, fromMore: Bool, fromDrag: Bool, intoSheet: Bool, locale: Locale) async {
+    private func commit(albumId: String?, title: String, destination: FilingFlightEvent.Destination, fromDrag: Bool, locale: Locale) async {
         guard !busy, let library else { return }
         let selected = photos.filter { circled.contains($0.id) }
         guard !selected.isEmpty else { return }
@@ -338,14 +317,14 @@ final class ContactSheetModel: ObservableObject {
         var resultAlbum = albumId ?? ""
         var added: [String] = []
         var failed: [String] = []
-        let didCreate = create
+        let didCreate = albumId == nil
 
-        if create {
+        if didCreate {
             do {
                 let result = try await AlbumLibrary.create(title: title, assetIds: split.toAdd)
                 guard !result.albumId.isEmpty, !result.added.isEmpty else {
                     notice = FilingNotice(text: FilingCopy.filingFailed(max(split.toAdd.count, 1), locale: locale))
-                    failCommit(keepsSheet: intoSheet)
+                    failCommit()
                     return
                 }
                 resultAlbum = result.albumId
@@ -353,7 +332,7 @@ final class ContactSheetModel: ObservableObject {
                 failed = result.failed
             } catch {
                 notice = FilingNotice(text: FilingCopy.filingFailed(max(split.toAdd.count, 1), locale: locale))
-                failCommit(keepsSheet: intoSheet)
+                failCommit()
                 return
             }
         } else if !split.toAdd.isEmpty {
@@ -363,7 +342,7 @@ final class ContactSheetModel: ObservableObject {
                 failed = result.failed
             } catch {
                 notice = FilingNotice(text: FilingCopy.filingFailed(split.toAdd.count, locale: locale))
-                failCommit(keepsSheet: intoSheet)
+                failCommit()
                 return
             }
         }
@@ -371,7 +350,7 @@ final class ContactSheetModel: ObservableObject {
         let filedIds = split.already + added
         guard !filedIds.isEmpty else {
             if !failed.isEmpty { notice = FilingNotice(text: FilingCopy.filingFailed(failed.count, locale: locale)) }
-            failCommit(keepsSheet: intoSheet)
+            failCommit()
             return
         }
 
@@ -390,6 +369,11 @@ final class ContactSheetModel: ObservableObject {
         let held = HeldAlbumSnap(id: resultAlbum, count: frozen.count, coverId: frozen.coverId)
         heldPick = held
         heldFlight = held
+        if destination == .newAlbumForm {
+            // 新建或同名合并都要先把实际袋子放进托盘，UIKit 才有可用的袋口坐标。
+            if didCreate { realign() }
+            else { promoteIfNeeded(resultAlbum) }
+        }
 
         circled.subtract(filedSet)
         flightHold = items
@@ -402,10 +386,8 @@ final class ContactSheetModel: ObservableObject {
         }
         libraryDidChange()
         flying = true
-        flightActive = true
         flightEvent = FilingFlightEvent(
-            albumId: resultAlbum, title: title, photoIds: items.map(\.id),
-            fromMore: fromMore, created: didCreate, fromDrag: fromDrag, intoSheet: intoSheet
+            albumId: resultAlbum, photoIds: items.map(\.id), destination: destination, fromDrag: fromDrag
         )
 
         if systemFavorite {
@@ -413,10 +395,10 @@ final class ContactSheetModel: ObservableObject {
         }
     }
 
-    private func failCommit(keepsSheet: Bool) {
+    private func failCommit() {
         heldPick = nil
         heldFlight = nil
-        bounceEvent = FilingBounceEvent(keepsSheet: keepsSheet)
+        failedWrite = UUID()
     }
 
     /// 合盖后把托盘上看得见的张数和露角换成装完的，不改顺序。
@@ -475,22 +457,6 @@ final class ContactSheetModel: ObservableObject {
         membership = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
         realign()
         refreshSummary()
-    }
-
-    private func remap(from old: String, to new: String) {
-        guard old != new else { return }
-        if let count = filedCounts.removeValue(forKey: old) {
-            filedCounts[new, default: 0] += count
-        }
-        if let index = filedOrder.firstIndex(of: old) { filedOrder[index] = new }
-        filedNames[new] = filedNames[new] ?? filedNames[old]
-        if createdIds.remove(old) != nil { createdIds.insert(new) }
-        session = session?.map { $0 == old ? new : $0 }
-        promoted = promoted.map { $0 == old ? new : $0 }
-        if var current = payload, current.albumId == old {
-            current.albumId = new
-            payload = current
-        }
     }
 
     private func realign() {

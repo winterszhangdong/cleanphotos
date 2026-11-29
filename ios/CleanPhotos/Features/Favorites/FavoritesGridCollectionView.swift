@@ -278,6 +278,9 @@ struct FavoritesGridCollectionView: UIViewRepresentable {
         }
 
         func applySnapshot(from source: FavoritesGridCollectionView, animated: Bool) {
+            let oldDateCounts = dayHeadersById.mapValues(\.totalCount)
+            let oldFiledTotal = filedTotal
+            let localeChanged = source.locale.identifier != lastLocaleId || source.chinese != lastChinese
             parent = source
             lastSectionSignature = signature(for: source)
             lastExpandedFiled = source.expandedFiled
@@ -354,6 +357,18 @@ struct FavoritesGridCollectionView: UIViewRepresentable {
             } else {
                 filedTotal = 0
             }
+
+            // Diffable snapshots keep existing headers when their ids stay the same.
+            var changedHeaders: [RowItem] = []
+            for (dayId, day) in dayHeadersById {
+                if let oldCount = oldDateCounts[dayId], oldCount != day.totalCount || localeChanged {
+                    changedHeaders.append(.dayHeader(dayId))
+                }
+            }
+            if oldFiledTotal > 0, filedTotal > 0, oldFiledTotal != filedTotal || localeChanged {
+                changedHeaders.append(.filedHeader)
+            }
+            snapshot.reconfigureItems(changedHeaders)
 
             dataSource?.apply(snapshot, animatingDifferences: animated) { [weak self] in
                 guard let self, let cv = self.collectionView else { return }

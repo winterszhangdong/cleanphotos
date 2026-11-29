@@ -18,6 +18,8 @@ struct MainTabView: View {
     @State private var dimTabBar = false
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var entitlement: EntitlementStore
+    @EnvironmentObject private var freedBytes: FreedBytesStore
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var shared = PhotoOpenTransition.shared
@@ -98,6 +100,7 @@ struct MainTabView: View {
                     .onChange(of: g.size) { _, _ in screen = full(g); safe = g.safeAreaInsets }
             }
         }
+        .darkroomUnlockOverlay(scope: .main)
         .animation(DarkroomMotion.menuIn, value: hideTabBar)
         .ignoresSafeArea(.keyboard)
         // 清理页仍用 fullScreenCover 承载（挂在同一层级里时网格的 UIKit 滚动视图会吞掉上层按钮的点按），
@@ -119,6 +122,10 @@ struct MainTabView: View {
             }
             .environmentObject(library)
             .environmentObject(language)
+            .environmentObject(entitlement)
+            .environmentObject(freedBytes)
+            .environment(\.unlockPresentationScope, .review)
+            .darkroomUnlockOverlay(scope: .review)
             .reduceMotionGate()
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .presentationBackground(.clear)
@@ -131,6 +138,10 @@ struct MainTabView: View {
             }
             .environmentObject(library)
             .environmentObject(language)
+            .environmentObject(entitlement)
+            .environmentObject(freedBytes)
+            .environment(\.unlockPresentationScope, .randomDay)
+            .darkroomUnlockOverlay(scope: .randomDay)
             .reduceMotionGate()
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .presentationBackground(.clear)

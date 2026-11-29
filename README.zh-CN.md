@@ -62,7 +62,7 @@ make help                    # 列出全部命令
 
 技术栈：Kotlin、Jetpack Compose、MVVM + UseCase、Coroutines/Flow、Hilt、Navigation Compose、Coil、MediaStore、DataStore、Haze。架构是 `Compose → ViewModel → UseCase → Repository → MediaStore / DataStore`（见 `docs/architecture.md`）。设计和交互规格在 `docs/`。
 
-仓库里还有 iOS 的 SwiftUI 版，在 `ios/`，见 [ios/README.md](ios/README.md)。
+仓库里还有 iOS 的 SwiftUI 版，在 `ios/`，见 [ios/README.md](ios/README.md)。商店版可以一次性买断完整整理额度，只在购买或恢复时与 Apple 通信，不上传照片。
 
 ## 参与贡献
 

@@ -1,0 +1,41 @@
+{
+  "identifier" : "7A9D4C1E",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "18.00",
+      "familyShareable" : true,
+      "internalID" : "E4C8A190",
+      "localizations" : [
+        {
+          "description" : "一次性买断，永久无限整理相册，无订阅、无账号。",
+          "displayName" : "理照完整版",
+          "locale" : "zh_CN"
+        },
+        {
+          "description" : "One-time purchase for unlimited photo cleanup forever. No subscription, no account.",
+          "displayName" : "CleanPhotos Full Version",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.winters.cleanphotos.full_unlock",
+      "referenceName" : "CleanPhotos Full Unlock",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "zh_CN",
+    "_storefront" : "CHN",
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

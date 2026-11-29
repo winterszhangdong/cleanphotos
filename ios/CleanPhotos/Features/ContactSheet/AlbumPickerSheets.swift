@@ -2,9 +2,11 @@ import Photos
 import SwiftUI
 import UIKit
 
-struct SheetRowFrameKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+enum SheetFlightAnchor: Hashable { case parked, album(String) }
+
+struct SheetFlightFrameKey: PreferenceKey {
+    static let defaultValue: [SheetFlightAnchor: CGRect] = [:]
+    static func reduce(value: inout [SheetFlightAnchor: CGRect], nextValue: () -> [SheetFlightAnchor: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
 }
@@ -14,7 +16,10 @@ struct AlbumSheetOverlay: View {
     var albums: [FilingAlbumRef]
     var locale: Locale
     var pipeline: ThumbnailPipeline
+    var visible: Bool
+    var interactive: Bool
     var parked: Bool
+    var hidesParkedStack: Bool
     var parkedCount: Int
     var parkedAssets: [PHAsset]
     var highlighted: String?
@@ -46,10 +51,11 @@ struct AlbumSheetOverlay: View {
             let lift = min(keyboard, max(0, geo.size.height - height - geo.safeAreaInsets.top - FilingMotion.sheetTopClear))
             ZStack(alignment: .bottom) {
                 DarkroomColors.room.opacity(Double(FilingMotion.sheetScrim))
+                    .opacity(visible ? max(0, 1 - pull / max(1, height)) : 0)
                     .ignoresSafeArea()
-                    .onTapGesture(perform: onDismiss)
+                    .onTapGesture { if interactive { onDismiss() } }
                 sheet(height: height)
-                    .offset(y: pull - lift)
+                    .offset(y: visible ? pull - lift : height + geo.safeAreaInsets.bottom)
                     .gesture(drag)
             }
         }
@@ -95,11 +101,13 @@ struct AlbumSheetOverlay: View {
                     .font(DarkroomType.body)
                     .foregroundStyle(DarkroomColors.paper)
                     .focused($focused)
+                    .disabled(!interactive)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         DarkroomIconView(icon: .close, size: 14).foregroundStyle(DarkroomColors.dim)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!interactive)
                     .accessibilityLabel(FilingCopy.searchClear(locale))
                 }
             }
@@ -138,6 +146,7 @@ struct AlbumSheetOverlay: View {
                 }
                 .padding(.top, 8)
             }
+            .scrollDisabled(!interactive)
         }
         .frame(maxWidth: .infinity)
         .frame(height: height)
@@ -158,6 +167,11 @@ struct AlbumSheetOverlay: View {
         return ZStack(alignment: .topLeading) {
             ForEach(items, id: \.offset) { index, photoAsset in
                 WhitePrint(asset: photoAsset, pipeline: pipeline, width: 26, height: 26, tilt: index == 0 ? -8 : 4)
+                    .background(GeometryReader { proxy in
+                        if index == 0 {
+                            Color.clear.preference(key: SheetFlightFrameKey.self, value: [.parked: proxy.frame(in: .global)])
+                        }
+                    })
                     .offset(x: CGFloat(4 + index * 4), y: 2)
             }
             Text("\(parkedCount)")
@@ -168,14 +182,16 @@ struct AlbumSheetOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .frame(width: 40, height: 32)
+        .opacity(hidesParkedStack ? 0 : 1)
     }
 
     private var drag: some Gesture {
         DragGesture()
-            .onChanged { pull = max(0, $0.translation.height) }
+            .onChanged { if interactive { pull = max(0, $0.translation.height) } }
             .onEnded { value in
+                guard interactive else { return }
                 if value.translation.height > FilingMotion.sheetDismissDrag { onDismiss() }
-                pull = 0
+                else { withAnimation(SpringToken.settle.animation()) { pull = 0 } }
             }
     }
 
@@ -185,7 +201,7 @@ struct AlbumSheetOverlay: View {
                 PrintStack(assets: assets, pipeline: pipeline, opened: highlighted, dashedPlus: dashed, faded: dashed)
                     .background(GeometryReader { proxy in
                         if let id {
-                            Color.clear.preference(key: SheetRowFrameKey.self, value: [id: proxy.frame(in: .global)])
+                            Color.clear.preference(key: SheetFlightFrameKey.self, value: [.album(id): proxy.frame(in: .global)])
                         } else {
                             Color.clear
                         }
@@ -208,6 +224,7 @@ struct AlbumSheetOverlay: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 64)
+            .contentShape(Rectangle())
             .background(highlighted ? DarkroomColors.paper.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
                 if highlighted {
@@ -216,6 +233,7 @@ struct AlbumSheetOverlay: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(!interactive)
         .padding(.horizontal, 8)
     }
 

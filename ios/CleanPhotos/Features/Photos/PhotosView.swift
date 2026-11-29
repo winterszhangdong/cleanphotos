@@ -6,6 +6,8 @@ enum PhotosViewMode: Equatable { case dateGrouped, immersive }
 struct PhotosView: View {
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var entitlement: EntitlementStore
+    @EnvironmentObject private var freedBytes: FreedBytesStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var reviewLaunch: ReviewLaunch?
     @Binding var hideTabBar: Bool
@@ -111,6 +113,10 @@ struct PhotosView: View {
             )
             .environmentObject(library)
             .environmentObject(language)
+            .environmentObject(entitlement)
+            .environmentObject(freedBytes)
+            .environment(\.unlockPresentationScope, .similarCompare)
+            .darkroomUnlockOverlay(scope: .similarCompare)
             .presentationBackground(.clear)
         }
         .onChange(of: library.sections) { _, _ in
@@ -745,6 +751,16 @@ struct PhotosView: View {
             })
         }
         sections.append(DarkroomMenuSection(header: nil, options: languageOptions))
+        sections.append(DarkroomMenuSection(header: nil, options: [
+            DarkroomMenuOption(
+                label: UnlockCopy.menuLabel(isUnlocked: entitlement.isUnlocked, chinese: chinese),
+                trailing: UnlockCopy.menuTrailing(status: entitlement.status, chinese: chinese),
+                selected: false
+            ) {
+                closeMenu()
+                entitlement.presentUnlock(from: .main, reason: .manual)
+            },
+        ]))
         return sections
     }
 
@@ -800,8 +816,22 @@ struct PhotosView: View {
         let labelColor = enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText
         return HStack(spacing: 4) {
             Button {
-                _ = library.favorite(ids: Array(selected))
-                exitSelection()
+                let ids = Array(selected)
+                let count = library.eligibleFavoriteCount(for: ids)
+                guard count > 0 else {
+                    exitSelection()
+                    return
+                }
+                switch entitlement.tryConsume(count: count) {
+                case .allowed(_, let refund):
+                    let applied = library.favorite(ids: ids, quotaRefund: refund.totalCount > 0 ? refund : nil)
+                    if applied == 0, refund.totalCount > 0 {
+                        entitlement.refund(refund)
+                    }
+                    exitSelection()
+                case .insufficient(let needed, _, _):
+                    entitlement.presentUnlock(from: .main, reason: .quotaReached(needed: needed))
+                }
             } label: {
                 HStack(spacing: 4) {
                     DarkroomIconView(icon: .starSolid, size: 16)
@@ -815,8 +845,22 @@ struct PhotosView: View {
             }
             .buttonStyle(DarkroomButtonStyle())
             Button {
-                _ = library.moveToTrash(ids: Array(selected))
-                exitSelection()
+                let ids = Array(selected)
+                let count = library.eligibleTrashCount(for: ids)
+                guard count > 0 else {
+                    exitSelection()
+                    return
+                }
+                switch entitlement.tryConsume(count: count) {
+                case .allowed(_, let refund):
+                    let applied = library.moveToTrash(ids: ids, quotaRefund: refund.totalCount > 0 ? refund : nil)
+                    if applied == 0, refund.totalCount > 0 {
+                        entitlement.refund(refund)
+                    }
+                    exitSelection()
+                case .insufficient(let needed, _, _):
+                    entitlement.presentUnlock(from: .main, reason: .quotaReached(needed: needed))
+                }
             } label: {
                 HStack(spacing: 4) {
                     DarkroomIconView(icon: .trash, size: 16)

@@ -71,7 +71,7 @@ struct SimilarCompareView: View {
                         title: SimilarCopy.commit(removeCount: removeCount, zh: zh),
                         enabled: !session.moving && !deck.photos.isEmpty
                     ) {
-                        if session.commit(groupKey: deck.sourceKey) { onClose() }
+                        if session.commit(groupKey: deck.sourceKey, presentationScope: .similarCompare) { onClose() }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, insets.bottom + 12)

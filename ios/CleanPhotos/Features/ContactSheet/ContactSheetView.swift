@@ -11,15 +11,16 @@ struct ContactSheetScreen: View {
     @StateObject private var stage = FilingStageController()
     @State private var bridge = SheetBridge()
     @State private var strip = EnvelopeStripController()
-    @State private var showSheet = false
+    private enum AlbumPanel { case closed, opening, open, closing }
+    @State private var panel = AlbumPanel.closed
     @State private var showNew = false
     @State private var newPrefill = ""
-    @State private var parked = false
+    @State private var parkedPhotos: [PhotoItem] = []
     @State private var peekPhoto: PhotoItem?
     @State private var peekAlbum: FilingAlbumRef?
     @State private var highlighted: String?
     @State private var trayUp = false
-    @State private var rolling = false
+    @State private var finalStrip: FilmStripSnapshot?
     var onClose: () -> Void
     var onEdgeBack: (() -> Void)?
 
@@ -31,9 +32,11 @@ struct ContactSheetScreen: View {
 
     private var locale: Locale { language.effectiveLocale }
     private var dayDate: Date? { NextDayRule.date(from: model.dayId) }
+    private var showSheet: Bool { panel != .closed }
+    private var motionReduced: Bool { reduceMotion || UIAccessibility.isReduceMotionEnabled }
 
     private var edgeBackEnabled: Bool {
-        !model.busy && !stage.dragging && !rolling && !showSheet && !showNew && peekPhoto == nil && peekAlbum == nil
+        !model.busy && !stage.dragging && !showSheet && !showNew && peekPhoto == nil && peekAlbum == nil
     }
 
     private var trayRaised: Bool {
@@ -49,10 +52,8 @@ struct ContactSheetScreen: View {
                 film
             }
             if let summary = model.summary {
-                summaryPage(summary)
-                    .opacity(rolling ? 0 : 1)
+                FilingSummaryEntrance(strip: finalStrip, reduceMotion: motionReduced) { summaryPage(summary) }
             }
-            if rolling { rollStrip }
             if peekPhoto != nil { photoPeek }
             if peekAlbum != nil { albumPeek }
         }
@@ -72,17 +73,21 @@ struct ContactSheetScreen: View {
             }
         }
         .overlay {
-            FilingStageRepresentable(controller: stage)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            if showSheet {
-                albumSheet
+            ZStack {
+                if showSheet {
+                    albumSheet
+                        .ignoresSafeArea()
+                        .onPreferenceChange(SheetFlightFrameKey.self) { stage.sheetFrames = $0 }
+                        .task {
+                            guard panel == .opening else { return }
+                            withAnimation(motionReduced ? nil : SpringToken.settle.animation()) { panel = .open }
+                        }
+                }
+                FilingStageRepresentable(controller: stage)
                     .ignoresSafeArea()
-                    .onPreferenceChange(SheetRowFrameKey.self) { stage.sheetRowFrames = $0 }
+                    .allowsHitTesting(false)
+                if showNew { newAlbum }
             }
-            if showNew { newAlbum }
         }
         .environment(\.locale, locale)
         .preferredColorScheme(.dark)
@@ -95,6 +100,7 @@ struct ContactSheetScreen: View {
             wireStage()
             if AuditHooks.enabled { AuditHooks.mark("sheet-ready") }
         }
+        .onDisappear { stage.detach() }
         .task { await model.loadAlbums() }
         .onChange(of: library.favoriteSections) { _, _ in model.libraryDidChange() }
         .onChange(of: trayRaised) { _, up in
@@ -107,29 +113,21 @@ struct ContactSheetScreen: View {
         }
         .onChange(of: model.flightEvent?.id) { _, _ in
             guard let event = model.flightEvent else { return }
-            let photos = event.photoIds.compactMap { id in model.photos.first { $0.id == id } }
-            highlighted = event.intoSheet ? event.albumId : nil
-            stage.startFlight(event, photos: photos)
+            if event.destination == .newAlbumForm {
+                showNew = false
+                dismissSheet { startFlight(event) }
+            } else {
+                startFlight(event)
+            }
         }
-        .onChange(of: model.bounceEvent?.id) { _, _ in
+        .onChange(of: model.failedWrite) { _, _ in
             highlighted = nil
-            stage.putBack()
+            showNew = false
+            if !showSheet { stage.putBack() }
         }
         .onChange(of: model.summary != nil) { _, shown in
-            guard shown else {
-                rolling = false
-                return
-            }
-            if reduceMotion || UIAccessibility.isReduceMotionEnabled {
-                rolling = false
-            } else {
-                rolling = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + DarkroomMotion.long) { rolling = false }
-            }
-            if AuditHooks.enabled { AuditHooks.mark("summary") }
-        }
-        .onPreferenceChange(EnvelopeFrameKey.self) { frames in
-            stage.frames = frames
+            if !shown { finalStrip = nil }
+            if shown && AuditHooks.enabled { AuditHooks.mark("summary") }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cleanphotosContactSheetAudit)) { note in
             guard AuditHooks.enabled else { return }
@@ -151,22 +149,65 @@ struct ContactSheetScreen: View {
             if key == EnvelopeKey.more { return FilingCopy.more(model.moreCount, locale: locale) }
             return model.tray.first { $0.id == key }?.title ?? model.allAlbums.first { $0.id == key }?.title ?? ""
         }
-        stage.fileAlbum = { id, fromMore, fromDrag in
-            Task { await model.fileExisting(id: id, fromMore: fromMore, fromDrag: fromDrag, intoSheet: false, locale: locale) }
+        stage.fileAlbum = { id in
+            Task { await model.fileExisting(id: id, destination: .tray, fromDrag: true, locale: locale) }
         }
-        stage.openNew = { _ in
+        stage.openNew = {
             newPrefill = ""
             showNew = true
         }
-        stage.openMore = { _ in
-            parked = true
-            showSheet = true
-        }
-        stage.released = { model.markFlightReleased() }
-        stage.finished = { event in
+        stage.openMore = { openSheet(parked: true) }
+        stage.landed = { event in
             highlighted = nil
-            if event.intoSheet || event.created { showSheet = false }
-            Task { await model.finishFlight(albumId: event.albumId, fromMore: event.fromMore || event.created) }
+            model.landFlight(event)
+        }
+        stage.finished = { event in
+            if event.destination == .sheet {
+                dismissSheet { finishFlight(event) }
+            } else {
+                finishFlight(event)
+            }
+        }
+    }
+
+    private func startFlight(_ event: FilingFlightEvent) {
+        guard model.flightEvent == event else { return }
+        let ids = Set(event.photoIds)
+        stage.startFlight(event, photos: model.photos.filter { ids.contains($0.id) })
+    }
+
+    private func finishFlight(_ event: FilingFlightEvent) {
+        guard model.flightEvent == event else { return }
+        let ids = Set(event.photoIds)
+        if model.photos.allSatisfy({ ids.contains($0.id) }) {
+            captureFinalStrip()
+        }
+        model.finishFlight(event)
+    }
+
+    private func captureFinalStrip() {
+        guard !motionReduced else { return }
+        finalStrip = bridge.grid?.captureLastStrip(coveredBottom: trayUp ? FilingTrayDimens.height : 0)
+    }
+
+    private func openSheet(parked: Bool) {
+        guard panel == .closed, !model.busy else { return }
+        parkedPhotos = parked ? model.photos.filter { model.circled.contains($0.id) } : []
+        panel = .opening
+    }
+
+    private func dismissSheet(then completion: @escaping () -> Void) {
+        guard showSheet else {
+            completion()
+            return
+        }
+        withAnimation(motionReduced ? nil : SpringToken.settle.animation(), completionCriteria: .removed) {
+            panel = .closing
+        } completion: {
+            panel = .closed
+            parkedPhotos = []
+            stage.sheetFrames = [:]
+            completion()
         }
     }
 
@@ -219,7 +260,7 @@ struct ContactSheetScreen: View {
                 busy: model.busy,
                 edgeDate: dayDate,
                 pipeline: library.thumbnails,
-                bottomInset: trayUp ? 260 : 48,
+                bottomInset: trayUp ? FilingTrayDimens.height + FilingTrayDimens.filmBottomGap : DarkroomDimens.minTouch,
                 bridge: bridge,
                 onToggle: { model.toggle($0) },
                 onCircle: { model.circle($0) },
@@ -230,7 +271,8 @@ struct ContactSheetScreen: View {
                     stage.pickUp(photos: visible, finger: finger, homes: homes, total: model.circled.count)
                 },
                 onDrag: { stage.drag($0) },
-                onDrop: { stage.drop($0) }
+                onDrop: { stage.drop($0) },
+                onCancelDrag: { stage.putBack() }
             )
         }
     }
@@ -242,6 +284,7 @@ struct ContactSheetScreen: View {
                     Task { await model.undo(locale: locale) }
                 }
                 .padding(.horizontal, 16)
+                .disabled(model.busy)
             }
             if let notice = model.notice { DarkToast(text: notice.text) }
             if model.summary == nil && model.circled.isEmpty && model.undo == nil && !model.photos.isEmpty && !trayUp {
@@ -261,7 +304,10 @@ struct ContactSheetScreen: View {
 
     private var tray: some View {
         VStack(spacing: 0) {
-            Capsule().fill(DarkroomColors.rim2).frame(width: 32, height: 4).padding(.top, 8)
+            Capsule()
+                .fill(DarkroomColors.rim2)
+                .frame(width: FilingTrayDimens.handleWidth, height: FilingTrayDimens.handleHeight)
+                .padding(.top, FilingTrayDimens.handleTop)
             HStack {
                 Text(FilingCopy.trayTitle(locale))
                     .font(DarkroomType.trayTitle)
@@ -270,19 +316,21 @@ struct ContactSheetScreen: View {
                 SystemFavoriteSwitch(on: $model.systemFavorite, title: FilingCopy.systemFavorite(locale))
                     .disabled(model.busy)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .frame(height: 32)
-            .zIndex(1)
+            .padding(.horizontal, DarkroomDimens.screenSide)
+            .frame(height: FilingTrayDimens.controlsHeight)
             EnvelopeStrip(controller: strip, content: trayRow.onPreferenceChange(EnvelopeFrameKey.self) { stage.frames = $0 })
-                .frame(height: 120)
-                .padding(.top, 8)
+                .frame(height: FilingTrayDimens.albumRowHeight)
                 .background(GeometryReader { proxy in
                     Color.clear.preference(key: RowFrameKey.self, value: proxy.frame(in: .global))
                 })
                 .onPreferenceChange(RowFrameKey.self) { stage.rowFrame = $0 }
+                .padding(.top, FilingTrayDimens.albumTop)
             HStack {
                 Button {
+                    if model.circled.count == model.photos.count {
+                        for id in model.circled { bridge.grid?.setSlotAlpha(0, id: id) }
+                        captureFinalStrip()
+                    }
                     model.unfavoriteCircled(locale: locale)
                 } label: {
                     HStack(spacing: 6) {
@@ -291,20 +339,19 @@ struct ContactSheetScreen: View {
                             .font(Font.custom("NotoSansSC-Medium", size: 13))
                     }
                     .foregroundStyle(model.busy ? DarkroomColors.disabledButtonText : DarkroomColors.paper)
+                    .frame(minWidth: DarkroomDimens.minTouch, minHeight: FilingTrayDimens.controlsHeight, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(DarkroomButtonStyle())
                 .disabled(model.busy)
                 Spacer()
                 Text(FilingCopy.sleeveHint(locale))
                     .font(Font.custom("NotoSansSC-Regular", size: 12))
-                    .foregroundStyle(DarkroomColors.faint)
+                    .foregroundStyle(DarkroomColors.dim)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            Spacer(minLength: 0)
+            .padding(.horizontal, DarkroomDimens.screenSide)
+            .frame(height: FilingTrayDimens.controlsHeight)
         }
-        .frame(height: 248)
-        .padding(.bottom, 0)
         .frame(maxWidth: .infinity)
         .background {
             UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
@@ -333,7 +380,7 @@ struct ContactSheetScreen: View {
                     cover: model.asset(id: shown.coverId ?? ""),
                     coverId: shown.coverId,
                     pipeline: library.thumbnails,
-                    leaning: stage.hoverKey == album.id || peekAlbum?.id == album.id,
+                    leaning: stage.hoverKey == album.id,
                     peeking: peekAlbum?.id == album.id,
                     dimmed: dimmed(album.id),
                     dwellProgress: stage.hoverKey == album.id ? stage.dwellProgress : 0,
@@ -342,7 +389,7 @@ struct ContactSheetScreen: View {
                     locale: locale,
                     onTap: {
                         guard !model.busy else { return }
-                        Task { await model.fileExisting(id: album.id, fromMore: false, fromDrag: false, intoSheet: false, locale: locale) }
+                        Task { await model.fileExisting(id: album.id, destination: .tray, fromDrag: false, locale: locale) }
                     },
                     onPeek: { pressing in peekAlbum = pressing ? album : nil },
                     frameKey: album.id
@@ -355,13 +402,12 @@ struct ContactSheetScreen: View {
                     leaning: stage.hoverKey == EnvelopeKey.more,
                     dimmed: dimmed(EnvelopeKey.more)
                 ) {
-                    parked = false
-                    showSheet = true
+                    openSheet(parked: false)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DarkroomDimens.screenSide)
+        .padding(.bottom, FilingTrayDimens.albumBottom)
     }
 
     private func dimmed(_ key: String) -> Bool {
@@ -379,30 +425,30 @@ struct ContactSheetScreen: View {
             albums: model.allAlbums,
             locale: locale,
             pipeline: library.thumbnails,
-            parked: parked,
-            parkedCount: model.circled.count,
-            parkedAssets: model.photos.filter { model.circled.contains($0.id) }.map(\.asset),
+            visible: panel == .open,
+            interactive: panel == .open && !showNew && !model.busy,
+            parked: !parkedPhotos.isEmpty,
+            hidesParkedStack: model.flightEvent?.destination == .sheet,
+            parkedCount: parkedPhotos.count,
+            parkedAssets: parkedPhotos.map(\.asset),
             highlighted: highlighted,
             heldPick: model.heldPick,
             heldFlight: model.heldFlight,
             asset: { model.asset(id: $0) },
             onPick: { album in
+                guard !model.busy else { return }
                 highlighted = album.id
                 let fromDrag = stage.hasHeldStack
-                Task { await model.fileExisting(id: album.id, fromMore: true, fromDrag: fromDrag, intoSheet: true, locale: locale) }
+                Task { await model.fileExisting(id: album.id, destination: .sheet, fromDrag: fromDrag, locale: locale) }
             },
             onCreate: { name in
                 newPrefill = name
                 showNew = true
             },
             onDismiss: {
-                showSheet = false
-                parked = false
-                stage.putBack()
+                dismissSheet { stage.putBack() }
             }
         )
-        .transition(.move(edge: .bottom))
-        .zIndex(2)
     }
 
     private var newAlbum: some View {
@@ -418,13 +464,11 @@ struct ContactSheetScreen: View {
                 if !showSheet { stage.putBack() }
             },
             onCommit: { name in
-                showNew = false
-                if showSheet { strip.scrollToStart(animated: !reduceMotion) }
                 let fromDrag = stage.hasHeldStack
                 Task { await model.fileNew(name: name, fromDrag: fromDrag, locale: locale) }
             }
         )
-        .zIndex(3)
+        .disabled(model.busy)
     }
 
     private var photoPeek: some View {
@@ -455,16 +499,6 @@ struct ContactSheetScreen: View {
             }
         }
         .allowsHitTesting(false)
-    }
-
-    private var rollStrip: some View {
-        RoundedRectangle(cornerRadius: 2)
-            .fill(DarkroomColors.film)
-            .frame(height: 88)
-            .padding(.horizontal, 16)
-            .rotation3DEffect(.degrees(rolling ? FilingMotion.rollAngle : 0), axis: (x: 0, y: 1, z: 0), perspective: FilingMotion.perspective)
-            .scaleEffect(x: rolling ? FilingMotion.rollScaleX : 1, y: 1)
-            .animation(.timingCurve(0.3, 0, 0.8, 0.15, duration: DarkroomMotion.long), value: rolling)
     }
 
     private func summaryPage(_ summary: FilingSummary) -> some View {
@@ -600,8 +634,7 @@ struct ContactSheetScreen: View {
             stage.putBack()
             AuditHooks.mark("undrag")
         case "sheet":
-            parked = !model.circled.isEmpty
-            showSheet = true
+            openSheet(parked: !model.circled.isEmpty)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { AuditHooks.mark("sheet") }
         case "new":
             newPrefill = "海边"
@@ -609,15 +642,14 @@ struct ContactSheetScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { AuditHooks.mark("new") }
         case "dismiss":
             showNew = false
-            showSheet = false
-            stage.putBack()
+            dismissSheet { stage.putBack() }
             AuditHooks.mark("dismissed")
         case "file-all":
             model.circleAll()
             let target = model.tray.first?.id ?? model.allAlbums.first?.id
             guard let target else { AuditHooks.mark("summary"); return }
             Task {
-                await model.fileExisting(id: target, fromMore: false, fromDrag: false, intoSheet: false, locale: locale)
+                await model.fileExisting(id: target, destination: .tray, fromDrag: false, locale: locale)
             }
         default:
             break
@@ -633,6 +665,53 @@ private struct RowFrameKey: PreferenceKey {
     }
 }
 
+private struct FilingSummaryEntrance<Content: View>: View {
+    let strip: FilmStripSnapshot?
+    let reduceMotion: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var started = Date()
+    @State private var settled = false
+
+    private var rollDuration: Double { strip == nil ? 0 : DarkroomMotion.long }
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion || settled)) { timeline in
+            let elapsed = reduceMotion || settled ? rollDuration + DarkroomMotion.develop : timeline.date.timeIntervalSince(started)
+            let reveal = CubicBezier.standard(min(1, max(0, (elapsed - rollDuration) / DarkroomMotion.develop)))
+            ZStack {
+                content()
+                    .opacity(reveal)
+                    .allowsHitTesting(reveal >= 0.9)
+                    .accessibilityHidden(reveal < 0.9)
+                if let strip, elapsed < rollDuration {
+                    let progress = CGFloat(CubicBezier.accelerate(max(0, elapsed / rollDuration)))
+                    GeometryReader { proxy in
+                        let origin = proxy.frame(in: .global).origin
+                        Image(uiImage: strip.image)
+                            .resizable()
+                            .frame(width: strip.frame.width, height: strip.frame.height)
+                            .rotation3DEffect(.degrees(Double(progress * FilingMotion.rollAngle)), axis: (x: 0, y: 1, z: 0),
+                                              anchor: .leading, perspective: FilingMotion.perspective)
+                            .scaleEffect(x: 1 - progress * (1 - FilingMotion.rollScaleX), anchor: .leading)
+                            .opacity(1 - progress)
+                            .position(x: strip.frame.midX - origin.x, y: strip.frame.midY - origin.y)
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+        .task {
+            guard !reduceMotion else { return }
+            do {
+                try await Task.sleep(for: .seconds(rollDuration + DarkroomMotion.develop))
+                settled = true
+            } catch is CancellationError {}
+            catch { assertionFailure("Unexpected timer error: \(error)") }
+        }
+    }
+}
+
 struct FilingStageRepresentable: UIViewRepresentable {
     var controller: FilingStageController
 
@@ -643,6 +722,8 @@ struct FilingStageRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: FilingStageView, context: Context) { bind(uiView) }
+
+    static func dismantleUIView(_ uiView: FilingStageView, coordinator: Void) { uiView.teardown() }
 
     private func bind(_ view: FilingStageView) {
         controller.view = view
