@@ -248,6 +248,9 @@ private struct DarkroomUnlockOverlayModifier: ViewModifier {
             }
             .animation(reduceMotion ? nil : DarkroomMotion.menuIn, value: isSheetVisible)
             .animation(reduceMotion ? nil : DarkroomMotion.standard, value: entitlement.toast?.id)
+            .onDisappear {
+                entitlement.dismissUnlock(scope: scope)
+            }
     }
 }
 

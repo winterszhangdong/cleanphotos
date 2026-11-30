@@ -83,7 +83,7 @@ private final class SheetHostingController<Content: View>: UIHostingController<S
 }
 
 @MainActor
-final class DarkroomBottomSheetView<Content: View>: UIView {
+final class DarkroomBottomSheetView<Content: View>: UIView, EdgeSwipeBackBlockingView {
     private let scrimView = UIView()
     private let sheetContainer = UIView()
     private let sheetCardView = UIView()

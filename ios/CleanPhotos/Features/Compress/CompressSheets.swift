@@ -785,7 +785,8 @@ struct DarkroomCompressOverlayModifier: ViewModifier {
                         scope: scope,
                         chinese: chinese,
                         onConfirm: { preset in queue.confirmAndEnqueue(preset: preset) },
-                        onDismiss: { queue.dismissConfirm() }
+                        onDismiss: { queue.dismissConfirm() },
+                        onScopeDisappear: { queue.dismissConfirm(scope: scope) }
                     )
                 }
             }
@@ -876,6 +877,7 @@ private struct CompressConfirmSheetOverlay: View {
     let chinese: Bool
     let onConfirm: (VideoCompressPreset) -> Void
     let onDismiss: () -> Void
+    let onScopeDisappear: () -> Void
 
     private var scopedRequest: CompressConfirmRequest? {
         guard let req = presentation.request, req.scope == scope else { return nil }
@@ -889,6 +891,7 @@ private struct CompressConfirmSheetOverlay: View {
             onConfirm: onConfirm,
             onDismiss: onDismiss
         )
+        .onDisappear(perform: onScopeDisappear)
     }
 }
 

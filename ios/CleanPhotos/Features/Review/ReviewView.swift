@@ -114,6 +114,9 @@ struct ReviewView: View {
     }
 
     private var edgeBackEnabled: Bool { !reviewTransitioning && !endingSession }
+    private var hasBlockingModal: Bool {
+        (compressQueue?.hasActiveModal(in: unlockScope) ?? false) || entitlement.hasPresentedSheet(in: unlockScope)
+    }
 
     var body: some View {
         let _ = undoPulse.tick
@@ -210,6 +213,8 @@ struct ReviewView: View {
                 stageMotion.stop()
                 cueModel.stop()
                 compressQueue?.setReviewFocusedPhoto(nil)
+                compressQueue?.dismissConfirm(scope: unlockScope)
+                entitlement.dismissUnlock(scope: unlockScope)
                 playbackHoldToken += 1
                 playback.release()
                 EmbeddedMotionCache.cancelPrefetch()
@@ -231,6 +236,7 @@ struct ReviewView: View {
                 PlayerHostPool.warm()
             }
             .onChange(of: session.currentKey) { _, _ in
+                compressQueue?.dismissConfirm(scope: unlockScope)
                 compressQueue?.setReviewFocusedPhoto(session.currentPhoto?.id)
                 transportShown = false
                 if playbackSettled { loadCurrentPlayback() }
@@ -285,6 +291,7 @@ struct ReviewView: View {
         .edgeSwipeBack(
             controller: EdgeSwipeBackController(backdrop: edgeBackBackdrop),
             enabled: edgeBackEnabled,
+            isBlocked: { hasBlockingModal },
             onBegin: {
                 cancelDetailsToggle()
                 if playbackPinnedId == nil && session.currentPhoto != nil {
@@ -787,6 +794,8 @@ struct ReviewView: View {
     private func close(toPhotos: Bool = false) {
         guard !closing else { return }
         closing = true
+        compressQueue?.dismissConfirm(scope: unlockScope)
+        entitlement.dismissUnlock(scope: unlockScope)
         library.flushDeferredSeen()
         if toPhotos, let returnToPhotos = reviewClose.returnToPhotos {
             returnToPhotos()
@@ -804,6 +813,8 @@ struct ReviewView: View {
     private func closeFromEdgeBack() {
         guard !closing else { return }
         closing = true
+        compressQueue?.dismissConfirm(scope: unlockScope)
+        entitlement.dismissUnlock(scope: unlockScope)
         library.flushDeferredSeen()
         if let immediate = reviewClose.immediate { immediate() } else { dismiss() }
     }
@@ -965,7 +976,7 @@ struct ReviewView: View {
     // MARK: - Gesture
 
     private func shouldDeferToEdgeBack(startLocation: CGPoint, translation: CGSize) -> Bool {
-        guard edgeBackEnabled, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
+        guard edgeBackEnabled, !hasBlockingModal, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
         return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
     }
 
@@ -1589,7 +1600,9 @@ struct ReviewView: View {
         return PlaybackRules.chrome(
             isVideo: video && (identified || playback.loaded == nil),
             phase: phase,
-            gestureActive: playbackUnsettled || axis == .horizontal || axis == .vertical,
+            // 展开转场期间必须把 `reviewTransitioning && !closing` 计入 `gestureActive`，
+            // 否则 `playbackSettled == false` 会关掉 `awaitingAutoplay`，导致落地淡入顶栏时播放/返回/压缩/进度条闪一下消失。
+            gestureActive: (reviewTransitioning && !closing) || playbackUnsettled || axis == .horizontal || axis == .vertical,
             pinnedOrExiting: playbackPinnedId != nil,
             awaitingAutoplay: awaiting,
             transportShown: transportShown)

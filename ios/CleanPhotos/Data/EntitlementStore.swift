@@ -183,6 +183,15 @@ final class EntitlementStore: ObservableObject {
         }
     }
 
+    func hasPresentedSheet(in scope: UnlockPresentationScope) -> Bool {
+        presentedSheet?.scope == scope
+    }
+
+    func dismissUnlock(scope: UnlockPresentationScope) {
+        guard presentedSheet?.scope == scope else { return }
+        dismissUnlock()
+    }
+
     func dismissUnlock() {
         guard !isBusy else { return }
         notice = nil

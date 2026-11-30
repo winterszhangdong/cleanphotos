@@ -10,6 +10,8 @@ struct RandomDayFlowView: View {
 
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var entitlement: EntitlementStore
+    @Environment(\.compressQueue) private var compressQueue
 
     struct DrawnDay: Identifiable, Equatable {
         let id = UUID()
@@ -43,6 +45,9 @@ struct RandomDayFlowView: View {
         if case .review = phase { return true }
         return false
     }
+    private var hasBlockingModal: Bool {
+        (compressQueue?.hasActiveModal(in: .randomDay) ?? false) || entitlement.hasPresentedSheet(in: .randomDay)
+    }
     private var filmDays: [DrawnDay] {
         guard let preparedDraw else { return browseStack.items }
         return browseStack.items + [preparedDraw.day]
@@ -65,7 +70,8 @@ struct RandomDayFlowView: View {
                         onForward: { goForward() },
                         onBack: { goBack() },
                         onClose: onClose,
-                        edgeBackEnabled: !isReviewing
+                        edgeBackEnabled: !isReviewing,
+                        edgeBackBlocked: { hasBlockingModal }
                     )
                 }
                 .task(id: drawn.id) {
@@ -76,7 +82,7 @@ struct RandomDayFlowView: View {
                 }
             case .empty:
                 emptyState
-                    .edgeSwipeBack(enabled: true, onCommit: onClose)
+                    .edgeSwipeBack(enabled: true, isBlocked: { hasBlockingModal }, onCommit: onClose)
             case nil:
                 DarkroomColors.room.ignoresSafeArea()
             }
@@ -103,6 +109,8 @@ struct RandomDayFlowView: View {
         .onDisappear {
             placeTask?.cancel()
             placeTask = nil
+            compressQueue?.dismissConfirm(scope: .randomDay)
+            entitlement.dismissUnlock(scope: .randomDay)
         }
     }
 
@@ -250,6 +258,8 @@ struct RandomDayFlowView: View {
 
     private func returnToCover(_ drawn: DrawnDay) {
         guard case .review(let current, _) = phase, current.id == drawn.id else { return }
+        compressQueue?.dismissConfirm(scope: .randomDay)
+        entitlement.dismissUnlock(scope: .randomDay)
         var tx = Transaction(animation: nil)
         tx.disablesAnimations = true
         withTransaction(tx) {

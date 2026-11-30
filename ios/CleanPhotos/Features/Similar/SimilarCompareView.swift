@@ -9,6 +9,9 @@ struct SimilarCompareView: View {
 
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var entitlement: EntitlementStore
+    @Environment(\.unlockPresentationScope) private var unlockScope
+    @Environment(\.compressQueue) private var compressQueue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var session = SimilarSession.shared
     @StateObject private var motion: CompareDrag
@@ -34,6 +37,9 @@ struct SimilarCompareView: View {
     }
 
     private var zh: Bool { language.isChineseUI }
+    private var hasBlockingModal: Bool {
+        (compressQueue?.hasActiveModal(in: unlockScope) ?? false) || entitlement.hasPresentedSheet(in: unlockScope)
+    }
     private var liveDeck: SimilarCompareDeck? { session.deck(routeKey: groupKey) }
     private var livePhotos: [PhotoItem] { liveDeck?.photos ?? [] }
     /// 飞最后一张时，会话已经空了，顶栏和胶片条仍用飞之前的那一页。
@@ -106,9 +112,12 @@ struct SimilarCompareView: View {
         .onDisappear {
             motion.stopAnimations()
             imageStore.cancelAll()
+            compressQueue?.dismissConfirm(scope: unlockScope)
+            entitlement.dismissUnlock(scope: unlockScope)
         }
         .edgeSwipeBack(
             enabled: !flyingLast,
+            isBlocked: { hasBlockingModal },
             onBegin: { motion.cancelDragForEdgeBack() },
             onCommit: onEdgeBack
         )
@@ -328,7 +337,7 @@ struct SimilarCompareView: View {
     }
 
     private func shouldDeferToEdgeBack(startLocation: CGPoint, translation: CGSize) -> Bool {
-        guard !flyingLast, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
+        guard !flyingLast, !hasBlockingModal, EdgeSwipeBackRules.isInEdgeZone(startX: startLocation.x) else { return false }
         return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
     }
 

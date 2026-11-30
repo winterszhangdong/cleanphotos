@@ -19,6 +19,7 @@ struct RandomDayCoverView: View {
     let onBack: () -> Void
     let onClose: () -> Void
     let edgeBackEnabled: Bool
+    var edgeBackBlocked: @MainActor () -> Bool = { false }
 
     @EnvironmentObject private var library: PhotoLibraryService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,6 +88,7 @@ struct RandomDayCoverView: View {
         .edgeSwipeBack(
             controller: edgeBack,
             enabled: edgeBackEnabled,
+            isBlocked: edgeBackBlocked,
             onBegin: {
                 stripDragBase = nil
                 stripMotion.set(0)

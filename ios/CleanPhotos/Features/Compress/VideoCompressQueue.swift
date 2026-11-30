@@ -298,6 +298,15 @@ final class VideoCompressQueue: ObservableObject {
         }
     }
 
+    func hasActiveModal(in scope: UnlockPresentationScope) -> Bool {
+        confirmRequest?.scope == scope || drawerOpen
+    }
+
+    func dismissConfirm(scope: UnlockPresentationScope) {
+        guard confirmRequest?.scope == scope else { return }
+        dismissConfirm()
+    }
+
     func dismissConfirm() {
         inspectTask?.cancel()
         inspectTask = nil

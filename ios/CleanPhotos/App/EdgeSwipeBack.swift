@@ -67,6 +67,10 @@ struct EdgeBackParallaxHost<Content: View>: View {
     }
 }
 
+/// 声明会阻塞全屏左缘返回的 UIKit 模态视图（如暗房底部抽屉），避免左缘手势穿透顶层遮罩滑走底层页面。
+@MainActor
+protocol EdgeSwipeBackBlockingView: UIView {}
+
 /// 仅从屏幕左边缘 24pt 内向右起手的单指平移识别器。
 /// 非边缘触控在 `touchesBegan` 立即置为 `.failed`，不给页面其余手势增加延迟。
 @MainActor
@@ -92,7 +96,9 @@ final class LeftEdgeBackGestureRecognizer: UIPanGestureRecognizer, UIGestureReco
             return
         }
         let pt = touch.location(in: nil)
-        guard EdgeSwipeBackRules.isInEdgeZone(startX: pt.x), !isInsideScrolledHorizontalScrollView(touch.view) else {
+        guard EdgeSwipeBackRules.isInEdgeZone(startX: pt.x),
+              !isInsideEdgeBackBlockingView(touch.view),
+              !isInsideScrolledHorizontalScrollView(touch.view) else {
             startedInEdge = false
             state = .failed
             return
@@ -178,6 +184,17 @@ final class LeftEdgeBackGestureRecognizer: UIPanGestureRecognizer, UIGestureReco
         false
     }
 
+    private func isInsideEdgeBackBlockingView(_ view: UIView?) -> Bool {
+        var current = view
+        while let v = current {
+            if v is EdgeSwipeBackBlockingView {
+                return true
+            }
+            current = v.superview
+        }
+        return false
+    }
+
     private func isInsideScrolledHorizontalScrollView(_ view: UIView?) -> Bool {
         var current = view
         while let v = current {
@@ -202,6 +219,8 @@ final class EdgeSwipeBackController: ObservableObject {
     @Published private(set) var isCommitting = false
 
     var isEnabled = true
+    /// 以命令式闭包询问遮罩/抽屉状态，避免在页面 body 订阅呈现对象引发整页重算。
+    var isBlocked: @MainActor () -> Bool = { false }
     var reduceMotion = false
     var onBegin: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -229,7 +248,7 @@ final class EdgeSwipeBackController: ObservableObject {
     }
 
     func commitFromButton(width: CGFloat) {
-        guard isEnabled, !isCommitting, width > 0 else { return }
+        guard isEnabled, !isBlocked(), !isCommitting, width > 0 else { return }
         if !isDraggingOrAnimating {
             isDraggingOrAnimating = true
             backdrop.begin(token: token)
@@ -455,7 +474,7 @@ private final class EdgeBackProbeView: UIView {
         let pan = LeftEdgeBackGestureRecognizer(target: controller, action: #selector(EdgeSwipeBackController.handlePan(_:)))
         pan.isEdgeEnabled = { [weak controller] in
             guard let controller else { return false }
-            return controller.isEnabled && !controller.isCommitting
+            return controller.isEnabled && !controller.isBlocked() && !controller.isCommitting
         }
         hostView.addGestureRecognizer(pan)
         attachedView = hostView
@@ -490,6 +509,7 @@ private final class EdgeBackProbeView: UIView {
 private struct EdgeSwipeBackGestureBridge: UIViewRepresentable {
     var controller: EdgeSwipeBackController
     var enabled: Bool
+    var isBlocked: @MainActor () -> Bool
     var reduceMotion: Bool
     var onBegin: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -513,6 +533,7 @@ private struct EdgeSwipeBackGestureBridge: UIViewRepresentable {
 
     private func sync(_ view: EdgeBackProbeView) {
         controller.isEnabled = enabled
+        controller.isBlocked = isBlocked
         controller.reduceMotion = reduceMotion
         controller.onBegin = onBegin
         controller.onCancel = onCancel
@@ -525,6 +546,7 @@ private struct EdgeSwipeBackGestureBridge: UIViewRepresentable {
 private struct EdgeSwipeBackStage<Content: View>: View {
     @ObservedObject var controller: EdgeSwipeBackController
     let enabled: Bool
+    let isBlocked: @MainActor () -> Bool
     let reduceMotion: Bool
     let onBegin: (() -> Void)?
     let onCancel: (() -> Void)?
@@ -534,6 +556,7 @@ private struct EdgeSwipeBackStage<Content: View>: View {
     init(
         controller: EdgeSwipeBackController,
         enabled: Bool,
+        isBlocked: @escaping @MainActor () -> Bool,
         reduceMotion: Bool,
         onBegin: (() -> Void)?,
         onCancel: (() -> Void)?,
@@ -542,6 +565,7 @@ private struct EdgeSwipeBackStage<Content: View>: View {
     ) {
         self.controller = controller
         self.enabled = enabled
+        self.isBlocked = isBlocked
         self.reduceMotion = reduceMotion
         self.onBegin = onBegin
         self.onCancel = onCancel
@@ -585,6 +609,7 @@ private struct EdgeSwipeBackStage<Content: View>: View {
                 EdgeSwipeBackGestureBridge(
                     controller: controller,
                     enabled: enabled,
+                    isBlocked: isBlocked,
                     reduceMotion: reduceMotion,
                     onBegin: onBegin,
                     onCancel: onCancel,
@@ -596,6 +621,7 @@ private struct EdgeSwipeBackStage<Content: View>: View {
 
 private struct EdgeSwipeBackModifier: ViewModifier {
     let enabled: Bool
+    let isBlocked: @MainActor () -> Bool
     let onBegin: (() -> Void)?
     let onCancel: (() -> Void)?
     let onCommit: () -> Void
@@ -605,12 +631,14 @@ private struct EdgeSwipeBackModifier: ViewModifier {
     init(
         controller: @escaping () -> EdgeSwipeBackController,
         enabled: Bool,
+        isBlocked: @escaping @MainActor () -> Bool,
         onBegin: (() -> Void)?,
         onCancel: (() -> Void)?,
         onCommit: @escaping () -> Void
     ) {
         _controller = StateObject(wrappedValue: controller())
         self.enabled = enabled
+        self.isBlocked = isBlocked
         self.onBegin = onBegin
         self.onCancel = onCancel
         self.onCommit = onCommit
@@ -620,6 +648,7 @@ private struct EdgeSwipeBackModifier: ViewModifier {
         EdgeSwipeBackStage(
             controller: controller,
             enabled: enabled,
+            isBlocked: isBlocked,
             reduceMotion: reduceMotion,
             onBegin: onBegin,
             onCancel: onCancel,
@@ -632,13 +661,15 @@ private struct EdgeSwipeBackModifier: ViewModifier {
 
 extension View {
     /// 给全屏二级页加上 iOS 原生风格的左边缘向右滑返回。
+    /// `isBlocked` 用命令式闭包只在识别触摸和返回钮触发时读取，不把全局浮层状态绑进页面 `body`。
     func edgeSwipeBack(
         controller: @autoclosure @escaping () -> EdgeSwipeBackController = EdgeSwipeBackController(),
         enabled: Bool = true,
+        isBlocked: @escaping @MainActor () -> Bool = { false },
         onBegin: (() -> Void)? = nil,
         onCancel: (() -> Void)? = nil,
         onCommit: @escaping () -> Void
     ) -> some View {
-        modifier(EdgeSwipeBackModifier(controller: controller, enabled: enabled, onBegin: onBegin, onCancel: onCancel, onCommit: onCommit))
+        modifier(EdgeSwipeBackModifier(controller: controller, enabled: enabled, isBlocked: isBlocked, onBegin: onBegin, onCancel: onCancel, onCommit: onCommit))
     }
 }

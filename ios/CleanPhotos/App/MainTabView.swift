@@ -267,6 +267,7 @@ struct MainTabView: View {
         // 首屏 240 张还没补全时不建会话，否则账本会停在这批照片上。已打开的会话也不换队列。
         guard !preparingReview, !transition.isActive,
               ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
+        compressQueue?.dismissConfirm(scope: .main)
         let source = tab
         let providerKey = source == .favorites ? "favorites" : "photos"
         let id = launch.startPhotoId
@@ -323,6 +324,7 @@ struct MainTabView: View {
     private func openRandomDay(candidate: RandomDayCandidate? = nil, place: PlaceName? = nil) {
         guard !transition.isActive,
               ReviewOpenGate.allows(partial: library.isPartial, sessionOpen: reviewLaunch != nil || randomDayLaunch != nil) else { return }
+        compressQueue?.dismissConfirm(scope: .main)
         var tx = Transaction(animation: nil)
         tx.disablesAnimations = true
         withTransaction(tx) {
@@ -339,6 +341,8 @@ struct MainTabView: View {
 
     private func reviewDismissed() {
         guard reviewLaunch == nil else { return }
+        compressQueue?.dismissConfirm(scope: .review)
+        entitlement.dismissUnlock(scope: .review)
         transition.cancel()
         reviewSeed = nil
     }
