@@ -131,6 +131,17 @@ enum VideoCompressPlan {
         isVideo && !isLivePhoto && !isTrashed
     }
 
+    /// 清理页右上「压缩」跟返回钮一起出现。播放中轻点只抬控件、不打开详情，这时也要出现。
+    static func showsReviewPill(
+        backVisible: Bool,
+        tutorial: Bool,
+        offered: Bool,
+        runningHere: Bool,
+        queuedHere: Bool
+    ) -> Bool {
+        backVisible && !tutorial && (offered || runningHere || queuedHere)
+    }
+
     static func frameRate(_ playback: Double?, preset: VideoCompressPreset = .clear) -> Double {
         guard let playback, playback > 0, playback.isFinite else { return unknownFrameRate }
         return min(playback, preset.maxFrameRate)

@@ -236,7 +236,8 @@ internal fun ContactSheetScreen(
                 trayRowState.scrollToItem(0)
             }
         }
-        val trayTop = with(density) { maxHeight.toPx() } - with(density) { EnvelopeGeometry.TrayHeight.toPx() }
+        val trayBody = filingTrayBody()
+        val trayTop = with(density) { maxHeight.toPx() } - with(density) { trayBody.toPx() }
         val summaryVisible = state.summary != null && visuals.flight == null
 
         Column(Modifier.fillMaxSize()) {
@@ -250,7 +251,7 @@ internal fun ContactSheetScreen(
                     start = Dimens.ScreenSide,
                     end = Dimens.ScreenSide,
                     top = 12.dp,
-                    bottom = EnvelopeGeometry.TrayHeight + 48.dp,
+                    bottom = trayBody + 48.dp,
                 ),
                 stripWidth = stripWidth,
                 hits = hits,
@@ -467,11 +468,11 @@ internal fun ContactSheetScreen(
             )
         }
 
-        SheetToast(state.message, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = EnvelopeGeometry.TrayHeight + 16.dp))
+        SheetToast(state.message, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = trayBody + 16.dp))
 
         val undoBottom = when {
             summaryVisible -> 168.dp
-            trayVisible -> EnvelopeGeometry.TrayHeight + 16.dp
+            trayVisible -> trayBody + 16.dp
             else -> 32.dp
         }
         val undo = state.undo

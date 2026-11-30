@@ -680,7 +680,7 @@ struct ReviewView: View {
     static let warmBlack = Color(red: 0x0A/255, green: 0x09/255, blue: 0x08/255)
 
     /// 页面装饰（Android ReviewScreen）：进度条一直在（教学期间藏起，竖拖时跟 chromeAlpha 淡出再回来）。
-    /// 返回、日期、星期·时间、文件名在点开详情或教学时出现。视频的返回跟播放控件一起出现，日期仍只在详情打开时画。渐变只垫详情。
+    /// 返回、日期、星期·时间、文件名在点开详情或教学时出现。视频的返回跟播放控件一起出现，日期仍只在详情打开时画。「压缩」跟返回一起出现，不跟详情。渐变只垫详情。
     /// 横屏（mock 17）：顶部渐变 96、无底部渐变，进度条左 48 右 24，顶栏左 40 右 24，元信息左 48 底 20。
     private struct ChromeKey: Equatable {
         let photo: PhotoItem; let cells: [DayCellState]; let tutorial: Bool; let undoNil: Bool; let details: Bool
@@ -712,7 +712,13 @@ struct ReviewView: View {
                 isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
                 isTrashed: photo.isTrashed
             )
-            let showCompress = details && !tutorialVisible && (offerCompress || compressRunningHere || compressQueuedHere)
+            let showCompress = VideoCompressPlan.showsReviewPill(
+                backVisible: showBack,
+                tutorial: tutorialVisible,
+                offered: offerCompress,
+                runningHere: compressRunningHere,
+                queuedHere: compressQueuedHere
+            )
             ReviewChromeAlphaHost(model: chromeAlpha) {
                 EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
                                             details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,

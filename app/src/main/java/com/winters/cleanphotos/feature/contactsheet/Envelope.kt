@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
 import coil.compose.AsyncImage
@@ -99,8 +103,17 @@ internal object EnvelopeGeometry {
     val PrintBorder = 2.dp
     val Gap = 12.dp
     val TrayHeight = 248.dp
+    /** 「取消收藏」热区伸进导航栏的距离。再多会贴上系统手势条；导航栏更矮时不伸出。 */
+    val UnfavoriteIntoInset = 12.dp
     /** 托盘里袋子那一行的上沿（相对托盘顶）。 */
     val RowTop = 64.dp
+}
+
+/** 托盘顶到导航栏上沿。伸进导航栏的那一截不占这份高度。 */
+@Composable
+internal fun filingTrayBody(): Dp {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return EnvelopeGeometry.TrayHeight - min(EnvelopeGeometry.UnfavoriteIntoInset, nav)
 }
 
 /** 「新袋子」在悬停 / 位置表里用的键（真实路径都以 / 结尾，不会撞）。 */
@@ -136,7 +149,7 @@ internal fun FilingTray(
             .border(Dimens.Hairline, DarkroomColors.Rim2, shape)
             .blockTouchesBelow()
             .navigationBarsPadding()
-            .height(EnvelopeGeometry.TrayHeight),
+            .height(filingTrayBody()),
     ) {
         Box(
             Modifier
@@ -231,6 +244,8 @@ internal fun FilingTray(
         Row(
             Modifier
                 .align(Alignment.BottomStart)
+                // 下移进导航栏，热区下半截不再空在导航栏上方。位移不超过导航栏高度，没导航栏时不裁字。
+                .offset(y = EnvelopeGeometry.TrayHeight - filingTrayBody())
                 .padding(start = 8.dp, end = 16.dp, bottom = 4.dp)
                 .fillMaxWidth()
                 .height(Dimens.MinTouch),

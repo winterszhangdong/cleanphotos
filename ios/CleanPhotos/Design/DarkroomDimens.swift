@@ -78,6 +78,8 @@ enum FilingTrayDimens {
     static let albumHeight: CGFloat = 104
     static let albumBottom: CGFloat = 12
     static let albumRowHeight = albumHeight + albumBottom
+    /// 「取消收藏」热区伸进 Home Indicator 的距离。再多会贴上指示条；安全区更矮时不伸出。
+    static let bottomIntoSafeArea: CGFloat = 12
     static let height = handleTop + handleHeight + controlsHeight + albumTop + albumRowHeight + controlsHeight
     static let filmBottomGap: CGFloat = 12
 }

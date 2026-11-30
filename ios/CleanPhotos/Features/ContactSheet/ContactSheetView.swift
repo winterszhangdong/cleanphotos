@@ -20,6 +20,7 @@ struct ContactSheetScreen: View {
     @State private var peekAlbum: FilingAlbumRef?
     @State private var highlighted: String?
     @State private var trayUp = false
+    @State private var safeBottom: CGFloat = 0
     @State private var finalStrip: FilmStripSnapshot?
     var onClose: () -> Void
     var onEdgeBack: (() -> Void)?
@@ -67,6 +68,14 @@ struct ContactSheetScreen: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.summary == nil { header }
         }
+        .background {
+            // 只读安全区，不参与点击。托盘要按真实底边决定能伸进去多少。
+            GeometryReader { geo in
+                Color.clear.preference(key: SheetSafeBottomKey.self, value: geo.safeAreaInsets.bottom)
+            }
+            .ignoresSafeArea()
+        }
+        .onPreferenceChange(SheetSafeBottomKey.self) { safeBottom = $0 }
         .overlay(alignment: .bottom) { bottomStack }
         .overlay {
             if let fanId = peekAlbum?.id ?? stage.fanKey,
@@ -194,7 +203,7 @@ struct ContactSheetScreen: View {
 
     private func captureFinalStrip() {
         guard !motionReduced else { return }
-        finalStrip = bridge.grid?.captureLastStrip(coveredBottom: trayUp ? FilingTrayDimens.height : 0)
+        finalStrip = bridge.grid?.captureLastStrip(coveredBottom: trayUp ? trayCover : 0)
     }
 
     private func openSheet(parked: Bool) {
@@ -267,7 +276,7 @@ struct ContactSheetScreen: View {
                 busy: model.busy,
                 edgeDate: dayDate,
                 pipeline: library.thumbnails,
-                bottomInset: trayUp ? FilingTrayDimens.height + FilingTrayDimens.filmBottomGap : DarkroomDimens.minTouch,
+                bottomInset: trayUp ? trayCover + FilingTrayDimens.filmBottomGap : DarkroomDimens.minTouch,
                 bridge: bridge,
                 onToggle: { model.toggle($0) },
                 onCircle: { model.circle($0) },
@@ -283,6 +292,12 @@ struct ContactSheetScreen: View {
             )
         }
     }
+
+    /// 托盘实际盖住安全区的高度。热区有一截伸进 Home Indicator，胶片不用为那一截让位。
+    private var trayCover: CGFloat { FilingTrayDimens.height - trayHang }
+
+    /// 安全区比 12pt 更矮时不伸出，避免热区被屏幕底边裁掉。
+    private var trayHang: CGFloat { min(FilingTrayDimens.bottomIntoSafeArea, safeBottom) }
 
     private var bottomStack: some View {
         VStack(spacing: 8) {
@@ -300,6 +315,8 @@ struct ContactSheetScreen: View {
             }
         }
         .frame(maxWidth: .infinity)
+        // 下移进 Home Indicator。不能用底部内边距把整块往上垫，那会把空档留在字下面。
+        .offset(y: trayUp ? trayHang : 0)
     }
 
     private var tray: some View {
@@ -730,6 +747,11 @@ struct FilingStageRepresentable: UIViewRepresentable {
         view.titleFor = { [weak controller] in controller?.titleFor($0) ?? $0 }
         view.tickHover = { [weak controller] in controller?.tickHoverDwell() }
     }
+}
+
+private struct SheetSafeBottomKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// 印样表自己的 4 秒撤回条。装袋描边中性，小样保留原色；取消收藏沿用琥珀。

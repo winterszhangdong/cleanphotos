@@ -104,7 +104,8 @@ struct UnlockSheetView: View {
         }
         .padding(.top, 14)
         .padding(.horizontal, 24)
-        .padding(.bottom, 16)
+        // 「恢复购买」本身占 48pt，再留 16pt 会和 Home Indicator 叠成一块空。没有这行时，主按钮下面仍留 16pt。
+        .padding(.bottom, isUnlocked ? 16 : 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             shape

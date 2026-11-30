@@ -174,6 +174,19 @@ final class VideoCompressPlanTests: XCTestCase {
         XCTAssertFalse(VideoCompressPlan.offersEntry(isVideo: false, isLivePhoto: false, isTrashed: false))
     }
 
+    func testReviewPillFollowsBackWhilePlaying() {
+        XCTAssertTrue(VideoCompressPlan.showsReviewPill(
+            backVisible: true, tutorial: false, offered: true, runningHere: false, queuedHere: false))
+        XCTAssertFalse(VideoCompressPlan.showsReviewPill(
+            backVisible: false, tutorial: false, offered: true, runningHere: false, queuedHere: false))
+        XCTAssertFalse(VideoCompressPlan.showsReviewPill(
+            backVisible: true, tutorial: true, offered: true, runningHere: true, queuedHere: false))
+        XCTAssertTrue(VideoCompressPlan.showsReviewPill(
+            backVisible: true, tutorial: false, offered: false, runningHere: true, queuedHere: false))
+        XCTAssertTrue(VideoCompressPlan.showsReviewPill(
+            backVisible: true, tutorial: false, offered: false, runningHere: false, queuedHere: true))
+    }
+
     func testPortraitTransformLandsInsideTheOutputBox() {
         let preferred = VideoCompressAffine(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
         let display = VideoCompressGeometry.displaySize(naturalWidth: 1920, naturalHeight: 1080, transform: preferred)
