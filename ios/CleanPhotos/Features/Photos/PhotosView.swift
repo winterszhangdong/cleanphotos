@@ -722,7 +722,7 @@ struct PhotosView: View {
         var sections: [DarkroomMenuSection] = []
         if scope == .all {
             sections.append(DarkroomMenuSection(header: PhotoPageCopy.menuView(chinese: chinese), options: [
-                DarkroomMenuOption(label: PhotoPageCopy.viewByDate(chinese: chinese), trailing: L10n.string("sort_default", locale: locale), selected: viewMode == .dateGrouped) {
+                DarkroomMenuOption(label: PhotoPageCopy.viewByDate(chinese: chinese), trailing: nil, selected: viewMode == .dateGrouped) {
                     selectView(.dateGrouped)
                 },
                 DarkroomMenuOption(label: PhotoPageCopy.viewImmersive(chinese: chinese), trailing: nil, selected: viewMode == .immersive) {
@@ -732,7 +732,7 @@ struct PhotosView: View {
         }
         if scope.showsSortMenu {
             sections.append(DarkroomMenuSection(header: L10n.string("menu_sort_header", locale: locale), options: [
-                DarkroomMenuOption(label: L10n.string("sort_newest", locale: locale), trailing: L10n.string("sort_default", locale: locale), selected: library.sortOrder == .newestFirst) {
+                DarkroomMenuOption(label: L10n.string("sort_newest", locale: locale), trailing: nil, selected: library.sortOrder == .newestFirst) {
                     library.sortOrder = .newestFirst; closeMenu()
                 },
                 DarkroomMenuOption(label: L10n.string("sort_oldest", locale: locale), trailing: nil, selected: library.sortOrder == .oldestFirst) {

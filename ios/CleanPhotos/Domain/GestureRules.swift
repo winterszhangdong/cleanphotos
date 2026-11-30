@@ -27,7 +27,6 @@ enum TrashPreviewWindow {
 enum TrashPreviewWell {
     static let top: CGFloat = 144
     static let metaGap: CGFloat = 16
-    static let hintBottom: CGFloat = 100
     static let actionBottom: CGFloat = 40
     static let side: CGFloat = 24
 

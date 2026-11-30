@@ -728,7 +728,7 @@ fun AllPhotosScreen(
                                 options = listOf(
                                     MenuOption(
                                         stringResource(R.string.view_by_date),
-                                        stringResource(R.string.sort_default),
+                                        null,
                                         uiState.viewMode == AllPhotosViewMode.DateGrouped,
                                     ) {
                                         switchAllView(AllPhotosViewMode.DateGrouped)
@@ -749,7 +749,7 @@ fun AllPhotosScreen(
                             MenuSection(
                                 header = stringResource(R.string.menu_sort_header),
                                 options = listOf(
-                                    MenuOption(stringResource(R.string.sort_newest), stringResource(R.string.sort_default), uiState.sortOrder == PhotoSortOrder.NewestFirst) {
+                                    MenuOption(stringResource(R.string.sort_newest), null, uiState.sortOrder == PhotoSortOrder.NewestFirst) {
                                         onSortOrderChanged(PhotoSortOrder.NewestFirst)
                                         menuOpen = false
                                     },
@@ -946,7 +946,7 @@ private fun ScopePageBody(
                 LibraryContent.ScopeSeen -> ScopeSeenEmpty(onShowSeen = { onShowUnseenChanged(false) })
                 LibraryContent.LibraryEmpty -> {
                     Box(Modifier.fillMaxSize().padding(top = chromeTop)) {
-                        MessageState(stringResource(R.string.photos_empty_title), stringResource(R.string.photos_empty_body))
+                        MessageState(stringResource(R.string.photos_empty_title))
                     }
                 }
                 LibraryContent.Grid -> PhotoList(
@@ -1256,7 +1256,7 @@ private fun ScopeSeenEmpty(onShowSeen: () -> Unit) {
 }
 
 @Composable
-private fun MessageState(title: String, body: String) {
+private fun MessageState(title: String, body: String = "") {
     EmptyStateArea(Modifier.padding(top = 0.dp)) {
         EmptyTitleAndBody(title, body)
     }

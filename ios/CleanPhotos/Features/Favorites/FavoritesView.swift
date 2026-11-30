@@ -169,7 +169,7 @@ struct FavoritesView: View {
         let loc = language.effectiveLocale
         return EmptyStateArea {
             EmptyPileArt(sink: false).padding(.bottom, 32)
-            EmptyTitleAndBody(L10n.string("favorites_empty_title", locale: loc), L10n.string("favorites_empty_body", locale: loc))
+            EmptyTitleAndBody(L10n.string("favorites_empty_title", locale: loc))
             GhostButton(title: L10n.string("go_review", locale: loc),
                         mono: L10n.pluralFormat("unseen_count", count: library.unseenCount, locale: loc,
                                                 NumberFormatter.localizedString(from: NSNumber(value: library.unseenCount), number: .decimal)),

@@ -302,19 +302,6 @@ internal fun ContactSheetScreen(
                 modifier = Modifier.weight(1f),
             )
         }
-        // 撤回胶囊和提示在同一高度：胶囊出现时提示让开
-        AnimatedVisibility(
-            visible = state.loaded && state.photos.isNotEmpty() && state.undo == null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 32.dp),
-            enter = fadeIn(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)),
-            exit = fadeOut(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)),
-        ) {
-            Text(stringResource(R.string.sheet_hint), style = DarkroomText.PvHint)
-        }
-
         // 偷看：印样表压暗，袋子上方是相册名、张数和真实路径
         val peek = visuals.peek
         if (peek != null) {

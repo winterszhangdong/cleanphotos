@@ -10,24 +10,22 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.winters.cleanphotos.core.design.DarkroomColors
 import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
@@ -83,16 +82,14 @@ internal object TutorialTimeline {
     val star = listOf(0f to 0f, .18f to 0f, .22f to 1f, .28f to 1f, .36f to 0f, 1f to 0f)
     val bin = listOf(0f to 0f, .51f to 0f, .554f to 1f, .61f to 1f, .69f to 0f, 1f to 0f)
 
-    /** tut-row：线性，0–31% 亮、34% 起 0.38；第 2、3 行分别提前 4.8s / 2.4s（即相位 +1/3、+2/3）。 */
-    fun rowOpacity(t: Float, row: Int): Float {
-        val phase = (t - row / 3f + 1f) % 1f
-        return keyframes(phase, listOf(0f to 1f, .31f to 1f, .34f to .38f, 1f to .38f), LinearEasing)
-    }
+    private val hintFade = listOf(0f to 0f, .08f to 1f, .92f to 1f, 1f to 0f)
+    fun hintOpacity(t: Float): Float = keyframes(t * 3f % 1f, hintFade, LinearEasing)
+
 }
 
 /**
  * 首次教学：照片压暗到 32%（在舞台里做），中间光点依次演示上滑（琥珀）、下滑、左右（相纸白），
- * 每段 2.4s；三行文字依次点亮；「知道了」或完成任意一次滑动后永久关闭。不拦截滑动手势（只有按钮可点）。
+ * 每段 2.4s；单行提示跟随演示阶段；「知道了」或完成任意一次滑动后永久关闭。不拦截滑动手势（只有按钮可点）。
  */
 @Composable
 internal fun ReviewTutorialOverlay(topInset: Dp, bottomInset: Dp, onKnow: () -> Unit) {
@@ -113,16 +110,26 @@ internal fun ReviewTutorialOverlay(topInset: Dp, bottomInset: Dp, onKnow: () -> 
         ) {
             TutorialStage(time)
         }
-        Column(
-            Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = topInset + ROWS_TOP, start = 32.dp, end = 32.dp)
-                .fillMaxWidth(),
-        ) {
-            TutRow(0, time, DarkroomIcons.Up, DarkroomColors.Amber, stringResource(R.string.tut_up), stringResource(R.string.tut_up_desc), last = false)
-            TutRow(1, time, DarkroomIcons.Down, DarkroomColors.Paper, stringResource(R.string.tut_down), stringResource(R.string.tut_down_desc), last = false)
-            TutRow(2, time, DarkroomIcons.LeftRight, DarkroomColors.Paper, stringResource(R.string.tut_lr), stringResource(R.string.tut_lr_desc), last = true)
+        val phase by remember(time) { derivedStateOf { (time.value * 3).toInt().coerceIn(0, 2) } }
+        val hintRes = if (animations) {
+            when (phase) {
+                0 -> R.string.tut_up
+                1 -> R.string.tut_down
+                else -> R.string.tut_lr
+            }
+        } else {
+            R.string.tut_static
         }
+        Text(
+            stringResource(hintRes),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = DarkroomText.TutHint.fontSize),
+            style = DarkroomText.TutHint.copy(color = if (animations && phase == 0) DarkroomColors.Amber else DarkroomColors.Paper),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topInset + HINT_TOP, start = 16.dp, end = 16.dp)
+                .graphicsLayer { alpha = if (animations) TutorialTimeline.hintOpacity(time.value) else 1f },
+        )
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -134,28 +141,6 @@ internal fun ReviewTutorialOverlay(topInset: Dp, bottomInset: Dp, onKnow: () -> 
                 .padding(horizontal = 32.dp),
             contentAlignment = Alignment.Center,
         ) { Text(stringResource(R.string.tut_ok), style = DarkroomText.TutOk) }
-    }
-}
-
-@Composable
-private fun TutRow(index: Int, time: State<Float>, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, right: String, last: Boolean) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .graphicsLayer { alpha = TutorialTimeline.rowOpacity(time.value, index) }
-            .drawBehind {
-                if (!last) drawRect(DarkroomColors.Rim, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
-            },
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
-        }
-        Text(title, style = DarkroomText.TutRowTitle)
-        Spacer(Modifier.weight(1f))
-        Text(right, style = DarkroomText.TutRowRight)
     }
 }
 
@@ -252,7 +237,7 @@ private fun TutEnd(time: State<Float>, stops: List<Pair<Float, Float>>, amber: B
 }
 
 private val STAGE_TOP = 100.dp
-private val ROWS_TOP = 400.dp
+private val HINT_TOP = 380.dp
 private val DOT_FILL = Color(0xFFFFF8EE).copy(alpha = 0.92f)
 private val DOT_RING = Color(0xFFFFF6E8).copy(alpha = 0.12f)
 private val DOT_GLOW = Color(0xFFFFF6E8).copy(alpha = 0.5f)

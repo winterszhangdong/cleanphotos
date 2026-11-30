@@ -94,13 +94,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You've been through all %1$@ photos. New photos will show up here."
+            "value" : "You've been through all %1$@ photos."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ 张照片都过了一遍。新拍的照片会出现在这里。"
+            "value" : "%1$@ 张照片都过了一遍。"
           }
         }
       }
@@ -111,13 +111,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You've been through %1$@ photo. New photos will show up here."
+            "value" : "You've been through %1$@ photo."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ 张照片都过了一遍。新拍的照片会出现在这里。"
+            "value" : "%1$@ 张照片都过了一遍。"
           }
         }
       }
@@ -625,57 +625,6 @@
         }
       }
     },
-    "cue_sub_favorite" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Goes to Favorites"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "放进收藏"
-          }
-        }
-      }
-    },
-    "cue_sub_trash" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recoverable until emptied"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清空前都能找回"
-          }
-        }
-      }
-    },
-    "cue_sub_unfavorite" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stays in your library"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "还在相册里"
-          }
-        }
-      }
-    },
     "date_unknown" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -750,13 +699,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This frees %1$@. It can't be undone, and the system will ask for permission once more."
+            "value" : "Frees %1$@. This can't be undone."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "会释放 %1$@。删除后无法撤回，系统还会再请求一次授权。"
+            "value" : "将释放 %1$@，删除后无法恢复。"
           }
         }
       }
@@ -1146,23 +1095,6 @@
         }
       }
     },
-    "favorites_empty_body" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "While reviewing, swipe a photo up to keep it here."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在清理页把好照片向上一推，它就会留在这里。"
-          }
-        }
-      }
-    },
     "favorites_empty_title" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1272,23 +1204,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清空后可释放"
-          }
-        }
-      }
-    },
-    "free_sub" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only marked in the app until you empty it"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只在 App 内标记，清空时才真正删除"
           }
         }
       }
@@ -1687,66 +1602,18 @@
         }
       }
     },
-    "perm_eyebrow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Before you start"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开始之前"
-          }
-        }
-      }
-    },
-    "perm_item1_body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Photos are never uploaded. The app has no internet access."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "照片不会上传，App 不联网。"
-          }
-        }
-      }
-    },
     "perm_item1_title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stays on this phone"
+            "value" : "Stays on this device, completely offline"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只在这台手机上处理"
-          }
-        }
-      }
-    },
-    "perm_item2_body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It's only a mark in the app. Photos are deleted when you empty the trash."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只是 App 里的标记，清空时才真正删除。"
+            "value" : "照片仅在本机处理，不联网上传"
           }
         }
       }
@@ -1756,45 +1623,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trash is always recoverable"
+            "value" : "Trash is reversible until you empty it"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移到垃圾桶随时能找回"
-          }
-        }
-      }
-    },
-    "perm_item3_body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permanent deletion is approved in a system dialog. You decide."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "永久删除由系统弹窗授权，你说了算。"
-          }
-        }
-      }
-    },
-    "perm_item3_title" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You confirm before deleting"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除前会再确认一次"
+            "value" : "移入垃圾桶随时可恢复，清空才真删"
           }
         }
       }
@@ -1811,23 +1646,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "去系统设置开启"
-          }
-        }
-      }
-    },
-    "perm_partial" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select some photos"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只选部分照片"
           }
         }
       }
@@ -1861,23 +1679,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "图片加载失败"
-          }
-        }
-      }
-    },
-    "photos_empty_body" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Photos you take will show up here."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拍的照片会出现在这里。"
           }
         }
       }
@@ -2040,23 +1841,6 @@
         }
       }
     },
-    "sel_sum_back" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " · back to library"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " · 回到相册"
-          }
-        }
-      }
-    },
     "sel_sum_hint" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2104,23 +1888,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示全部照片"
-          }
-        }
-      }
-    },
-    "sort_default" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认"
           }
         }
       }
@@ -2499,23 +2266,6 @@
         }
       }
     },
-    "trash_empty_body" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "While reviewing, swipe a photo down and it waits here. It's recoverable until you empty the trash."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在清理页把照片向下一拉，它会先放在这里，清空前都能找回。"
-          }
-        }
-      }
-    },
     "trash_empty_confirm" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2680,23 +2430,6 @@
         }
       }
     },
-    "trash_restore_hint" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Returns to %1$@ in Photos"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移出后回到照片页的 %1$@"
-          }
-        }
-      }
-    },
     "trash_select" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2822,30 +2555,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swipe down"
+            "value" : "Swipe down to trash"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向下滑动"
-          }
-        }
-      }
-    },
-    "tut_down_desc" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Move to trash"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移到垃圾桶"
+            "value" : "下滑移走"
           }
         }
       }
@@ -2856,30 +2572,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swipe left / right"
+            "value" : "Swipe to browse"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "左右滑动"
-          }
-        }
-      }
-    },
-    "tut_lr_desc" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switch photos"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换照片"
+            "value" : "左右切换"
           }
         }
       }
@@ -2901,36 +2600,36 @@
         }
       }
     },
+    "tut_static" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Up to favorite · Down to trash · Sideways to browse"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上滑收藏 · 下滑移走 · 左右切换"
+          }
+        }
+      }
+    },
     "tut_up" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swipe up"
+            "value" : "Swipe up to favorite"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向上滑动"
-          }
-        }
-      }
-    },
-    "tut_up_desc" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Favorite photo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收藏照片"
+            "value" : "上滑收藏"
           }
         }
       }

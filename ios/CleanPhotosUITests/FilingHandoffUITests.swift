@@ -120,14 +120,14 @@ final class FilingHandoffUITests: XCTestCase {
             forDuration: 0.6, thenDragTo: more.coordinate(withNormalizedOffset: center),
             withVelocity: .slow, thenHoldForDuration: 0
         )
-        let parked = app.staticTexts["点一个相册放进去"]
-        XCTAssertTrue(parked.waitForExistence(timeout: 5))
+        let search = app.textFields["搜索相册"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         let album = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sleeve 01、")).firstMatch
         XCTAssertTrue(album.isHittable)
         album.tap()
         let undo = app.buttons["撤回"]
         XCTAssertTrue(undo.waitForExistence(timeout: 8))
-        XCTAssertFalse(parked.exists)
+        XCTAssertFalse(search.exists)
         undo.tap()
         XCTAssertTrue(app.staticTexts["3 张待整理"].waitForExistence(timeout: 6))
         XCTAssertEqual(try pixels(in: sample, of: app), before, "面板装袋撤回应恢复原格照片")

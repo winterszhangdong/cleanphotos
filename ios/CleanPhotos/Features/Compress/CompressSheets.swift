@@ -139,14 +139,7 @@ struct CompressConfirmSheet: View {
         let canStart = (estimate?.runnableCount ?? 0) > 0
 
         VStack(alignment: .leading, spacing: 0) {
-            Capsule()
-                .fill(DarkroomColors.paper.opacity(0.22))
-                .frame(width: 32, height: 4)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 14)
-
-            HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     let eyebrow = buildEyebrow(request: request)
                     if !eyebrow.isEmpty {
@@ -168,15 +161,14 @@ struct CompressConfirmSheet: View {
                 SheetCloseButton(chinese: chinese, onClick: onDismiss)
             }
 
-            Spacer().frame(height: 14)
+            Spacer().frame(height: 12)
 
-            estimateCard(inspection: inspection, estimate: estimate)
+            estimateSummary(inspection: inspection, estimate: estimate)
 
             Spacer().frame(height: 12)
 
             PresetOptionCard(
                 title: CompressCopy.presetClearTitle(zh: chinese),
-                badge: CompressCopy.presetClearTag(zh: chinese),
                 subtitle: clearSubtitle,
                 estimatedBytes: (clearEstimate?.knownSizeCount ?? 0) > 0 && (clearEstimate?.runnableCount ?? 0) > 0
                     ? clearEstimate?.totalEstimatedOutputBytes
@@ -189,8 +181,7 @@ struct CompressConfirmSheet: View {
 
             PresetOptionCard(
                 title: CompressCopy.presetCompactTitle(zh: chinese),
-                badge: nil,
-                subtitle: CompressCopy.presetCompactSubtitle(zh: chinese),
+                subtitle: CompressCopy.presetCompactSubtitle,
                 estimatedBytes: (compactEstimate?.knownSizeCount ?? 0) > 0 && (compactEstimate?.runnableCount ?? 0) > 0
                     ? compactEstimate?.totalEstimatedOutputBytes
                     : nil,
@@ -198,39 +189,12 @@ struct CompressConfirmSheet: View {
                 onClick: { selectedPreset = .compact }
             )
 
-            if estimate?.hasToneMapToSdr == true {
-                Spacer().frame(height: 10)
-                Text(CompressCopy.confirmHdrWarning(zh: chinese))
-                    .font(Font.custom("NotoSansSC-Regular", size: 12))
-                    .foregroundStyle(DarkroomColors.paper.opacity(0.86))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(DarkroomColors.paper.opacity(0.06))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(DarkroomColors.rim, lineWidth: 1)
-                            )
-                    )
-            }
-
-            if (estimate?.runnableCount ?? 0) > 0, totalSkipped > 0 {
+            if request.photos.count > 1, canStart, totalSkipped > 0 {
                 Spacer().frame(height: 8)
                 Text(CompressCopy.confirmSkipNote(zh: chinese, skipped: totalSkipped))
                     .font(DarkroomFonts.plexMono(size: 11))
                     .foregroundStyle(DarkroomColors.dim)
             }
-
-            Spacer().frame(height: 10)
-
-            Text(CompressCopy.confirmBody(zh: chinese))
-                .font(Font.custom("NotoSansSC-Regular", size: 11))
-                .lineSpacing(3)
-                .foregroundStyle(DarkroomColors.dim)
-                .fixedSize(horizontal: false, vertical: true)
 
             Spacer().frame(height: 16)
 
@@ -248,6 +212,7 @@ struct CompressConfirmSheet: View {
             .accessibilityIdentifier("compress-confirm-start")
         }
         .padding(.horizontal, 18)
+        .padding(.top, 18)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
         .background {
@@ -260,115 +225,51 @@ struct CompressConfirmSheet: View {
     }
 
     @ViewBuilder
-    private func estimateCard(
+    private func estimateSummary(
         inspection: CompressConfirmInspection?,
         estimate: VideoCompressPlan.PresetEstimate?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let inspection, let estimate {
-                if estimate.runnableCount == 0 {
-                    let text: String = {
-                        if inspection.requests.isEmpty && inspection.notOnDeviceCount > 0 {
-                            return CompressCopy.failure(.notOnDevice, zh: chinese) ?? CompressCopy.confirmAllSkipped(zh: chinese)
-                        }
-                        if inspection.requests.isEmpty && inspection.unsupportedCount > 0 {
-                            return CompressCopy.failure(.unsupported, zh: chinese) ?? CompressCopy.confirmAllSkipped(zh: chinese)
-                        }
-                        return CompressCopy.confirmAllSkipped(zh: chinese)
-                    }()
-                    Text(text)
-                        .font(DarkroomType.body)
-                        .foregroundStyle(DarkroomColors.dim)
-                } else if estimate.knownSizeCount == 0 || estimate.totalOriginalBytes <= 0 {
-                    Text(CompressCopy.estimateUnknown(zh: chinese))
-                        .font(DarkroomType.body)
-                        .foregroundStyle(DarkroomColors.dim)
-                } else {
-                    let origText = FileSizeFormatter.format(estimate.totalOriginalBytes)
-                    let outText = FileSizeFormatter.format(estimate.totalEstimatedOutputBytes)
-                    let freeText = FileSizeFormatter.format(estimate.estimatedSavedBytes)
-                    let ratio = min(1.0, max(0.01, Double(estimate.totalEstimatedOutputBytes) / Double(estimate.totalOriginalBytes)))
-                    let keptPercent = min(100, max(1, Int((ratio * 100.0).rounded())))
-                    let savedPercent = min(99, max(0, 100 - keptPercent))
-
-                    HStack(alignment: .center, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline, spacing: 0) {
-                            Text(origText)
-                                .font(DarkroomFonts.plexMono(size: 13))
-                                .foregroundStyle(DarkroomColors.dim)
-                                .strikethrough()
-                            Text(" → ")
-                                .font(DarkroomFonts.plexMono(size: 13))
-                                .foregroundStyle(DarkroomColors.dim)
-                            Text(outText)
-                                .font(DarkroomFonts.schibsted(size: 21, weight: .semibold))
-                                .foregroundStyle(DarkroomColors.paper)
-                        }
-                        Spacer(minLength: 8)
-                        Text(CompressCopy.estimateFree(zh: chinese, sizeText: freeText))
-                            .font(DarkroomFonts.plexMono(size: 11))
-                            .foregroundStyle(DarkroomColors.paper)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(DarkroomColors.paper.opacity(0.09), in: Capsule())
-                            .overlay(Capsule().strokeBorder(DarkroomColors.rim, lineWidth: 1))
-                    }
-
-                    Spacer().frame(height: 10)
-
-                    GeometryReader { barGeo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(DarkroomColors.paper.opacity(0.09))
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(DarkroomColors.paper)
-                                .frame(width: max(6, barGeo.size.width * CGFloat(max(0.02, ratio))))
-                        }
-                    }
-                    .frame(height: 6)
-
-                    Spacer().frame(height: 8)
-
-                    HStack {
-                        Text(CompressCopy.estimateRatio(zh: chinese, keptPercent: keptPercent))
-                            .font(DarkroomFonts.plexMono(size: 11))
-                            .foregroundStyle(DarkroomColors.dim)
-                        Spacer()
-                        Text(CompressCopy.estimatePercentDiff(savedPercent))
-                            .font(DarkroomFonts.plexMono(size: 11))
-                            .foregroundStyle(DarkroomColors.paper)
-                    }
-                }
-            } else {
-                Text(CompressCopy.confirmProbing(zh: chinese))
-                    .font(DarkroomType.body)
+        if let estimate,
+           estimate.runnableCount > 0, estimate.knownSizeCount > 0, estimate.totalOriginalBytes > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(FileSizeFormatter.format(estimate.totalOriginalBytes))
+                    .font(DarkroomFonts.plexMono(size: 13))
+                    .foregroundStyle(DarkroomColors.dim)
+                    .strikethrough()
+                Text(" → ")
+                    .font(DarkroomFonts.plexMono(size: 13))
+                    .foregroundStyle(DarkroomColors.dim)
+                Text(FileSizeFormatter.format(estimate.totalEstimatedOutputBytes))
+                    .font(DarkroomFonts.schibsted(size: 20, weight: .semibold))
+                    .foregroundStyle(DarkroomColors.paper)
+                Spacer(minLength: 8)
+                Text(CompressCopy.estimateFree(zh: chinese, sizeText: FileSizeFormatter.format(estimate.estimatedSavedBytes)))
+                    .font(DarkroomFonts.plexMono(size: 11))
                     .foregroundStyle(DarkroomColors.dim)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        } else {
+            Text(estimateStatus(inspection: inspection, estimate: estimate))
+                .font(DarkroomType.body)
+                .foregroundStyle(DarkroomColors.dim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(DarkroomColors.tray2)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(DarkroomColors.rim, lineWidth: 1)
-                )
-        )
+    }
+
+    private func estimateStatus(inspection: CompressConfirmInspection?, estimate: VideoCompressPlan.PresetEstimate?) -> String {
+        guard let inspection, let estimate else { return CompressCopy.confirmProbing(zh: chinese) }
+        if estimate.runnableCount > 0 { return CompressCopy.estimateUnknown(zh: chinese) }
+        if inspection.requests.isEmpty {
+            if inspection.notOnDeviceCount > 0, let text = CompressCopy.failure(.notOnDevice, zh: chinese) { return text }
+            if inspection.unsupportedCount > 0, let text = CompressCopy.failure(.unsupported, zh: chinese) { return text }
+        }
+        return CompressCopy.confirmAllSkipped(zh: chinese)
     }
 
     private func buildEyebrow(request: CompressConfirmRequest) -> String {
-        guard !request.photos.isEmpty else { return "" }
-        if request.photos.count > 1 {
-            let totalBytes = request.photos.reduce(Int64(0)) { sum, photo in
-                sum + AssetSizeCache.shared.info(for: photo.asset).bytes
-            }
-            return CompressCopy.confirmBatchMeta(
-                zh: chinese,
-                count: request.photos.count,
-                sizeText: FileSizeFormatter.format(totalBytes)
-            )
-        }
+        guard request.photos.count == 1 else { return "" }
         let photo = request.photos[0]
         let info = AssetSizeCache.shared.info(for: photo.asset)
         let name = info.originalFilename ?? info.name ?? "—"
@@ -389,7 +290,6 @@ struct CompressConfirmSheet: View {
 
 private struct PresetOptionCard: View {
     let title: String
-    let badge: String?
     let subtitle: String
     let estimatedBytes: Int64?
     let selected: Bool
@@ -414,19 +314,9 @@ private struct PresetOptionCard: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(title)
-                            .font(Font.custom("NotoSansSC-SemiBold", size: 15))
-                            .foregroundStyle(DarkroomColors.paper)
-                        if let badge {
-                            Text(badge)
-                                .font(DarkroomFonts.plexMono(size: 10))
-                                .foregroundStyle(DarkroomColors.paper)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(DarkroomColors.paper.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                    }
+                    Text(title)
+                        .font(Font.custom("NotoSansSC-SemiBold", size: 15))
+                        .foregroundStyle(DarkroomColors.paper)
                     Text(subtitle)
                         .font(Font.custom("NotoSansSC-Regular", size: 12))
                         .foregroundStyle(DarkroomColors.dim)
@@ -457,16 +347,10 @@ private struct SheetCloseButton: View {
 
     var body: some View {
         Button(action: onClick) {
-            ZStack {
-                Circle()
-                    .fill(DarkroomColors.tray2)
-                    .overlay(Circle().strokeBorder(DarkroomColors.rim, lineWidth: 1))
-                    .frame(width: 32, height: 32)
-                DarkroomIconView(icon: .close, size: 16)
-                    .foregroundStyle(DarkroomColors.dim)
-            }
-            .frame(width: DarkroomDimens.minTouch, height: DarkroomDimens.minTouch)
-            .contentShape(Rectangle())
+            DarkroomIconView(icon: .close, size: 18)
+                .foregroundStyle(DarkroomColors.dim)
+                .frame(width: DarkroomDimens.minTouch, height: DarkroomDimens.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(CompressCopy.close(zh: chinese))
@@ -546,18 +430,6 @@ struct CompressQueuePill: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
 
-            if !isPaused {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(DarkroomColors.paper.opacity(0.08))
-                        Rectangle()
-                            .fill(DarkroomColors.paper)
-                            .frame(width: geo.size.width * CGFloat(percent) / 100.0)
-                    }
-                }
-                .frame(height: 2)
-            }
         }
         .background(DarkroomColors.tray.opacity(0.92), in: shape)
         .clipShape(shape)
@@ -605,13 +477,6 @@ struct CompressQueueDrawer: View {
 
     private var drawerContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Capsule()
-                .fill(DarkroomColors.paper.opacity(0.22))
-                .frame(width: 32, height: 4)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
-
             HStack {
                 Text(CompressCopy.drawerTitle(zh: chinese))
                     .font(DarkroomType.title)
@@ -788,6 +653,7 @@ struct CompressQueueDrawer: View {
             }
         }
         .padding(.horizontal, 18)
+        .padding(.top, 18)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
         .background {

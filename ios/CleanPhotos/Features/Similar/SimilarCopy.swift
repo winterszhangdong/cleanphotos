@@ -59,10 +59,10 @@ enum SimilarCopy {
 
     static func cue(up: Bool, past: Bool, zh: Bool) -> String {
         if zh {
-            if up { return past ? "松手留下" : "继续上滑留下" }
-            return past ? "松手移到垃圾桶" : "继续下滑移到垃圾桶"
+            if up { return past ? "松手留下" : "上滑留下" }
+            return past ? "松手移走" : "下滑移走"
         }
-        if up { return past ? "Release to keep" : "Keep swiping up to keep" }
-        return past ? "Release to move to trash" : "Keep swiping down to trash"
+        if up { return past ? "Release to keep" : "Swipe to keep" }
+        return past ? "Release to remove" : "Swipe to remove"
     }
 }

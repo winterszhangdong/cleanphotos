@@ -220,13 +220,6 @@ struct RandomDayCoverView: View {
 
             filmStripStage(screenWidth: screenWidth, compact: compact)
 
-            Text(RandomDayCopy.hint(canGoBack: canGoBack, zh: chinese))
-                .font(Font.custom("NotoSansSC-Regular", size: 11.5))
-                .foregroundStyle(DarkroomColors.paper.opacity(0.48))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .padding(.top, compact ? 10 : 18)
-
             Spacer(minLength: compact ? 10 : 24)
         }
         .frame(width: screenWidth)

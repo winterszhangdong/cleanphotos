@@ -173,7 +173,7 @@ struct TrashView: View {
         selected = GridDragSelectRules.toggleSelectAll(selected: selected, allIds: library.trashItems.map(\.id))
     }
 
-    /// 最早一张移入已满 30 个 24 小时日时返回整天数，否则 nil（副文字保持 free_sub）。
+    /// 最早一张移入已满 30 个 24 小时日时返回整天数，未满时不显示副文字。
     private func oldestDaysNow() -> Int? {
         oldestDays(of: library.trashItems)
     }
@@ -262,17 +262,16 @@ struct TrashView: View {
 
     // MARK: - Empty
 
-    /// 空状态：一叠相纸往下沉（垃圾桶图标、箭头朝下）+「垃圾桶是空的」+ 正文（刚清空时为「刚刚释放了 X」）。
-    /// 累计已释放 > 0 时，正文下方再加一行（只在这一页）。
+    /// 空状态：一叠相纸往下沉（垃圾桶图标、箭头朝下）+「垃圾桶是空的」；刚清空时显示「刚刚释放了 X」。
+    /// 累计已释放 > 0 时显示累计行。
     private var emptyState: some View {
         let bodyText = justFreed.map { L10n.format("trash_just_freed", locale: loc, FileSizeFormatter.format($0)) }
-            ?? L10n.string("trash_empty_body", locale: loc)
         return EmptyStateArea {
             EmptyPileArt(sink: true).padding(.bottom, 32)
             if freedBytes.total > 0 {
                 emptyTitleBodyAndTotal(bodyText)
             } else {
-                EmptyTitleAndBody(L10n.string("trash_empty_title", locale: loc), bodyText)
+                EmptyTitleAndBody(L10n.string("trash_empty_title", locale: loc), bodyText ?? "")
             }
         }
         .opacity(min(1, max(0, emptyRise)))
@@ -281,21 +280,23 @@ struct TrashView: View {
     }
 
     /// 有累计行时自己排正文：间距 8，累计行用 11pt 等宽 faint，下边距仍是 24。
-    private func emptyTitleBodyAndTotal(_ bodyText: String) -> some View {
+    private func emptyTitleBodyAndTotal(_ bodyText: String?) -> some View {
         VStack(spacing: 0) {
             Text(L10n.string("trash_empty_title", locale: loc))
                 .font(Font.custom("NotoSansSC-SemiBold", size: 18))
                 .foregroundStyle(DarkroomColors.paper)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 24)
-            Text(bodyText)
-                .font(Font.custom("NotoSansSC-Regular", size: 13))
-                .lineSpacing(5)
-                .foregroundStyle(DarkroomColors.dim)
-                .multilineTextAlignment(.center)
-                .frame(width: 232)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+            if let bodyText {
+                Text(bodyText)
+                    .font(Font.custom("NotoSansSC-Regular", size: 13))
+                    .lineSpacing(5)
+                    .foregroundStyle(DarkroomColors.dim)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 232)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
             Text(TrashCopy.totalFreed(FileSizeFormatter.format(freedBytes.total), locale: loc))
                 .font(DarkroomFonts.plexMono(size: 11))
                 .foregroundStyle(DarkroomColors.faint)
@@ -536,14 +537,6 @@ struct TrashPreview: View {
                             .padding(.horizontal, TrashPreviewWell.side)
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
-                        Text(L10n.format("trash_restore_hint", locale: loc, cleanDate(item.creationDate)))
-                            .font(Font.custom("NotoSansSC-Regular", size: 11))
-                            .foregroundStyle(DarkroomColors.faint)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, TrashPreviewWell.side)
-                            .padding(.bottom, TrashPreviewWell.hintBottom)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .allowsHitTesting(false)
                     }
                 }
                 .frame(width: pageW, height: pageH)

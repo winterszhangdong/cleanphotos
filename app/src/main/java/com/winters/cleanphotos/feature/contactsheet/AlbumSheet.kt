@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -75,8 +74,6 @@ import com.winters.cleanphotos.core.design.DarkroomIcons
 import com.winters.cleanphotos.core.design.DarkroomText
 import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.FilingMotion
-import com.winters.cleanphotos.core.design.MotionDurations
-import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.design.OdometerText
 import com.winters.cleanphotos.core.design.blockTouchesBelow
@@ -230,10 +227,13 @@ internal fun AlbumSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (parked != null) ParkedStack(parked, visuals)
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.tray_title), style = DarkroomText.TrayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (parked != null) ParkedHint()
-                    }
+                    Text(
+                        stringResource(R.string.tray_title),
+                        style = DarkroomText.TrayTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     Text(
                         if (query.isBlank()) pluralStringResource(R.plurals.sheet_album_total, albums.size, albums.size)
                         else pluralStringResource(R.plurals.sheet_album_results, results.size, results.size),
@@ -291,20 +291,6 @@ private fun ParkedStack(parked: DragStack, visuals: FilingVisuals) {
             Text("${parked.photos.size}", style = DarkroomText.EnvelopeCount.copy(color = DarkroomColors.Room))
         }
     }
-}
-
-/** 停靠时标题下一行淡入的提示（MEDIUM 淡入，停靠结束跟着小叠一起消失）。 */
-@Composable
-private fun ParkedHint() {
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { alpha.animateTo(1f, tween(MotionDurations.MEDIUM, easing = MotionEasings.Standard)) }
-    Text(
-        stringResource(R.string.sheet_parked_hint),
-        style = DarkroomText.SheetParkedHint,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
-    )
 }
 
 @Composable
@@ -435,7 +421,7 @@ private fun CreateRow(name: String, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.sheet_create, name), style = DarkroomText.SheetRowName, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                stringResource(R.string.new_album_path_new, AlbumRules.pathFor(name).trimEnd('/')),
+                AlbumRules.pathFor(name).trimEnd('/'),
                 style = DarkroomText.SheetRowMeta,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

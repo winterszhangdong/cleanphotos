@@ -213,7 +213,7 @@ internal fun NewAlbumSheet(
                         when {
                             !valid -> "${AlbumRules.NEW_ALBUM_ROOT}…"
                             existing != null -> stringResource(R.string.new_album_path_merge, existing.relativePath.trimEnd('/'))
-                            else -> stringResource(R.string.new_album_path_new, AlbumRules.pathFor(name).trimEnd('/'))
+                            else -> AlbumRules.pathFor(name).trimEnd('/')
                         },
                         style = DarkroomText.NewAlbumPath,
                         maxLines = 1,

@@ -75,15 +75,6 @@ struct UnlockSheetView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
 
-            if !isUnlocked {
-                Text(UnlockCopy.reassurance(chinese: chinese))
-                    .font(Font.custom("NotoSansSC-Regular", size: 12))
-                    .lineSpacing(4)
-                    .foregroundStyle(DarkroomColors.faint)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
-            }
-
             if let notice = entitlement.notice {
                 Text(UnlockCopy.notice(notice, chinese: chinese))
                     .font(Font.custom("NotoSansSC-Regular", size: 12))

@@ -61,13 +61,6 @@ enum RandomDayCopy {
         return "\(total) \(photoWord)"
     }
 
-    static func hint(canGoBack: Bool, zh: Bool) -> String {
-        if canGoBack {
-            return zh ? "从早到晚重走这一天 · 左右滑切换" : "Relive the day in order · Swipe to browse"
-        }
-        return zh ? "从早到晚重走这一天 · 左滑换一天" : "Relive the day in order · Swipe left to shuffle"
-    }
-
     static func inviteEyebrow(age: String, place: String?, zh: Bool) -> String {
         let tag = coverTag(zh: zh)
         if let place, !place.isEmpty {
@@ -77,12 +70,8 @@ enum RandomDayCopy {
     }
 
     static func inviteSubtitle(total: Int, zh: Bool) -> String {
-        if zh {
-            return "不知道从哪开始？翻开这一天的 \(total) 张照片"
-        }
-        return total == 1
-            ? "Not sure where to start? Open 1 photo from this day"
-            : "Not sure where to start? Open \(total) photos from this day"
+        if zh { return "\(total) 张照片" }
+        return total == 1 ? "1 photo" : "\(total) photos"
     }
 
     static func inviteDismissLabel(zh: Bool) -> String {

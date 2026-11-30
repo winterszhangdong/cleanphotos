@@ -118,7 +118,7 @@ struct EmptyStateArea<Content: View>: View {
 struct EmptyTitleAndBody: View {
     let title: String
     let body_: String
-    init(_ title: String, _ body: String) { self.title = title; self.body_ = body }
+    init(_ title: String, _ body: String = "") { self.title = title; self.body_ = body }
     var body: some View {
         VStack(spacing: 0) {
             Text(title)
@@ -126,16 +126,18 @@ struct EmptyTitleAndBody: View {
                 .foregroundStyle(DarkroomColors.paper)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 24)
-            Text(body_)
-                .font(Font.custom("NotoSansSC-Regular", size: 13))
-                .lineSpacing(5)
-                .foregroundStyle(DarkroomColors.dim)
-                .multilineTextAlignment(.center)
-                .frame(width: 232)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+            if !body_.isEmpty {
+                Text(body_)
+                    .font(Font.custom("NotoSansSC-Regular", size: 13))
+                    .lineSpacing(5)
+                    .foregroundStyle(DarkroomColors.dim)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 232)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
         }
+        .padding(.bottom, 24)
     }
 }
 

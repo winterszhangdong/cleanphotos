@@ -80,7 +80,7 @@ final class UnlockFlowUITests: XCTestCase {
         swipeUp(in: app)
 
         XCTAssertTrue(sheet.waitForExistence(timeout: 4), "用完额度后继续上滑应弹性回弹并弹出买断页")
-        XCTAssertTrue(app.staticTexts["200 张免费体验已用完"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["200 张体验已用完"].waitForExistence(timeout: 3))
         saveShot(name: "03-unlock-sheet-exhausted.png", in: out)
 
         close.tap()

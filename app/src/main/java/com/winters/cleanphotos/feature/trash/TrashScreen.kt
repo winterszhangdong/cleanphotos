@@ -296,16 +296,17 @@ fun TrashScreen(
                     uiState.photos.isEmpty() && !uiState.isLoading -> RisingEmpty(rise = uiState.justFreedBytes != null) {
                         EmptyPileArt(sink = true, modifier = Modifier.padding(bottom = 32.dp))
                         val body = uiState.justFreedBytes?.let { stringResource(R.string.trash_just_freed, FileSizeFormatter.format(it, currentLocale())) }
-                            ?: stringResource(R.string.trash_empty_body)
                         if (uiState.totalFreedBytes > 0L) {
-                            // 有累计行时自己排正文，间距用 CountSubGap；下边距沿用 DialogSide（与空状态说明的 24dp 下边距同值）。
+                            // 累计行与本次释放之间用 CountSubGap，整组下边距沿用空状态的 24dp。
                             Text(stringResource(R.string.trash_empty_title), style = DarkroomText.EmptyH4, textAlign = TextAlign.Center)
-                            Text(
-                                body,
-                                style = DarkroomText.EmptyP,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = Dimens.CountSubGap).width(Dimens.EmptyTextWidth),
-                            )
+                            if (body != null) {
+                                Text(
+                                    body,
+                                    style = DarkroomText.EmptyP,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = Dimens.CountSubGap).width(Dimens.EmptyTextWidth),
+                                )
+                            }
                             Text(
                                 stringResource(R.string.trash_total_freed, FileSizeFormatter.format(uiState.totalFreedBytes, currentLocale())),
                                 style = DarkroomText.MenuItemRight,
@@ -315,7 +316,7 @@ fun TrashScreen(
                                     .width(Dimens.EmptyTextWidth),
                             )
                         } else {
-                            EmptyTitleAndBody(stringResource(R.string.trash_empty_title), body)
+                            EmptyTitleAndBody(stringResource(R.string.trash_empty_title), body.orEmpty())
                         }
                     }
                     else -> ListFade()
@@ -372,7 +373,7 @@ fun TrashScreen(
         }
 }
 
-/** .free：「清空后可释放」卡片（外边距 4 16 16，网格自身 2dp 间隔从下边距里扣掉）。[oldestDays] 满 30 天才换副文字。 */
+/** .free：「清空后可释放」卡片（外边距 4 16 16，网格自身 2dp 间隔从下边距里扣掉）。[oldestDays] 满 30 天才显示副文字。 */
 @Composable
 private fun FreeCard(totalBytes: Long, oldestDays: Int?, onClear: () -> Unit) {
     val shape = RoundedCornerShape(Dimens.FreeCorner)
@@ -394,12 +395,13 @@ private fun FreeCard(totalBytes: Long, oldestDays: Int?, onClear: () -> Unit) {
                 Text(num, style = DarkroomText.FreeNum, modifier = Modifier.alignByBaseline())
                 Text(unit, style = DarkroomText.FreeUnit, modifier = Modifier.alignByBaseline())
             }
-            val sub = if (oldestDays != null) {
-                pluralStringResource(R.plurals.free_oldest_days, oldestDays, oldestDays)
-            } else {
-                stringResource(R.string.free_sub)
+            if (oldestDays != null) {
+                Text(
+                    pluralStringResource(R.plurals.free_oldest_days, oldestDays, oldestDays),
+                    style = DarkroomText.FreeSub,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
-            Text(sub, style = DarkroomText.FreeSub, modifier = Modifier.padding(top = 4.dp))
         }
         DeleteOutlineButton(stringResource(R.string.empty_trash), onClick = onClear)
     }
@@ -456,15 +458,9 @@ private fun SelectionSummary(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val selectedSize = FileSizeFormatter.format(selectedBytes, currentLocale())
-        val backLabel = stringResource(R.string.sel_sum_back)
         Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = DarkroomColors.Paper, fontWeight = FontWeight.Medium)) {
-                    append(selectedSize)
-                }
-                append(backLabel)
-            },
-            style = DarkroomText.SelSumMono,
+            selectedSize,
+            style = DarkroomText.SelSumMono.copy(color = DarkroomColors.Paper, fontWeight = FontWeight.Medium),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -499,7 +495,7 @@ private fun EmptyTrashConfirmDialog(count: Int, totalBytes: Long, onDismiss: () 
         Box(Modifier.fillMaxSize().background(DarkroomColors.DialogScrim).plainClickable(onClick = onDismiss))
         val shape = RoundedCornerShape(Dimens.DialogCorner)
         val (num, unit) = FileSizeFormatter.parts(totalBytes, currentLocale())
-        // 「会释放 1.2 GB。……」里数字加粗：按占位符位置拆开拼
+        // 「将释放 1.2 GB，……」里数字加粗：按占位符位置拆开拼
         val body = stringResource(R.string.dialog_delete_body, "\u0000")
         val bodyBefore = body.substringBefore('\u0000')
         val bodyAfter = body.substringAfter('\u0000')

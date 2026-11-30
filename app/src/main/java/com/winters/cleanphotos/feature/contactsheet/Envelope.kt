@@ -244,14 +244,6 @@ internal fun FilingTray(
                 Icon(DarkroomIcons.Star, null, tint = DarkroomColors.Dim, modifier = Modifier.size(16.dp))
                 Text(stringResource(R.string.action_unfavorite), style = DarkroomText.TextButton)
             }
-            Text(
-                stringResource(R.string.tray_hint),
-                style = DarkroomText.TraySwitch.copy(color = DarkroomColors.Faint),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            )
         }
     }
 }
@@ -468,7 +460,6 @@ private fun MoreCard(count: Int, state: EnvelopeState, onClick: () -> Unit, modi
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
             )
-            Text(stringResource(R.string.tray_more_search), style = DarkroomText.GhostMono.copy(fontSize = 10.sp), maxLines = 1)
         }
     }
 }

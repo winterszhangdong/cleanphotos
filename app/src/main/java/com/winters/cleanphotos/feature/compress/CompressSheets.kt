@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -159,25 +160,15 @@ fun CompressConfirmSheet(
                     .border(Dimens.Hairline, DarkroomColors.Rim2, sheetShape)
                     .blockTouchesBelow()
                     .navigationBarsPadding()
-                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 24.dp),
             ) {
-                // Drag handle
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 32.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(DarkroomColors.Paper.copy(alpha = 0.22f)),
-                )
-                Spacer(Modifier.height(14.dp))
-
                 // Top header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val eyebrow = buildConfirmEyebrow(activePhotos, activeInspected, locale)
+                        val eyebrow = buildConfirmEyebrow(activePhotos, activeInspected)
                         if (eyebrow.isNotEmpty()) {
                             Text(
                                 text = eyebrow,
@@ -204,10 +195,9 @@ fun CompressConfirmSheet(
                     SheetCloseButton(onClick = onDismiss)
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Estimate card
-                ConfirmEstimateCard(
+                ConfirmEstimateSummary(
                     inspected = activeInspected,
                     estimate = estimate,
                     locale = locale,
@@ -219,13 +209,15 @@ fun CompressConfirmSheet(
                 val clearEstimate = summary?.estimates?.get(CompressVideoPlan.Preset.Clear)
                 val compactEstimate = summary?.estimates?.get(CompressVideoPlan.Preset.Compact)
                 val clearSubtitle = stringResource(
-                    if (clearEstimate?.keepsHdr == true) R.string.compress_preset_clear_subtitle_keep_hdr
-                    else R.string.compress_preset_clear_subtitle,
+                    when {
+                        clearEstimate?.convertsDolbyVisionToHlg == true -> R.string.compress_preset_clear_subtitle_hlg
+                        clearEstimate?.keepsHdr == true -> R.string.compress_preset_clear_subtitle_keep_hdr
+                        else -> R.string.compress_preset_clear_subtitle
+                    },
                 )
 
                 PresetOptionCard(
                     title = stringResource(R.string.compress_preset_clear_title),
-                    badge = stringResource(R.string.compress_preset_clear_tag),
                     subtitle = clearSubtitle,
                     estimatedBytes = clearEstimate?.takeIf { it.knownSizeCount > 0 && it.runnableCount > 0 }?.totalEstimatedOutputBytes,
                     selected = selectedPreset == CompressVideoPlan.Preset.Clear,
@@ -235,7 +227,6 @@ fun CompressConfirmSheet(
                 Spacer(Modifier.height(8.dp))
                 PresetOptionCard(
                     title = stringResource(R.string.compress_preset_compact_title),
-                    badge = null,
                     subtitle = stringResource(R.string.compress_preset_compact_subtitle),
                     estimatedBytes = compactEstimate?.takeIf { it.knownSizeCount > 0 && it.runnableCount > 0 }?.totalEstimatedOutputBytes,
                     selected = selectedPreset == CompressVideoPlan.Preset.Compact,
@@ -243,57 +234,28 @@ fun CompressConfirmSheet(
                     onClick = { selectedPreset = CompressVideoPlan.Preset.Compact },
                 )
 
-                val hdrNote = when {
-                    estimate?.triesDolbyVision == true -> R.string.compress_confirm_dolby_vision
-                    estimate?.convertsDolbyVisionToHlg == true -> R.string.compress_confirm_dolby_to_hlg
-                    else -> null
-                }
-                if (hdrNote != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(DarkroomColors.Paper.copy(alpha = 0.06f))
-                            .border(Dimens.Hairline, DarkroomColors.Rim, RoundedCornerShape(11.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    ) {
+                if (activePhotos.size > 1 && estimate != null && estimate.runnableCount > 0) {
+                    val skipped = listOfNotNull(
+                        estimate.blockedHdrCount.takeIf { it > 0 }?.let {
+                            stringResource(R.string.compress_confirm_hdr_skipped, it)
+                        },
+                        estimate.skippedCount.takeIf { it > 0 }?.let {
+                            stringResource(R.string.compress_confirm_skip_note, it)
+                        },
+                        (activePhotos.size - (activeInspected?.size ?: 0)).takeIf { it > 0 }?.let {
+                            stringResource(R.string.compress_confirm_unsupported_skipped, it)
+                        },
+                    )
+                    if (skipped.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            text = stringResource(hdrNote),
-                            style = DarkroomText.DialogBody.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = DarkroomColors.Paper.copy(alpha = 0.86f),
-                            ),
+                            text = skipped.joinToString(" · "),
+                            maxLines = 1,
+                            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp),
+                            style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Dim),
                         )
                     }
                 }
-
-                if (estimate != null && estimate.runnableCount > 0 && estimate.blockedHdrCount > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.compress_confirm_hdr_skipped, estimate.blockedHdrCount),
-                        style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Dim),
-                    )
-                }
-
-                if (estimate != null && estimate.runnableCount > 0 && estimate.skippedCount > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.compress_confirm_skip_note, estimate.skippedCount),
-                        style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Dim),
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.compress_confirm_body),
-                    style = DarkroomText.DialogBody.copy(
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = DarkroomColors.Dim,
-                    ),
-                )
 
                 Spacer(Modifier.height(16.dp))
                 val canStart = estimate != null && estimate.runnableCount > 0
@@ -325,21 +287,11 @@ fun CompressConfirmSheet(
     }
 }
 
-@Composable
 private fun buildConfirmEyebrow(
     photos: List<PhotoItem>,
     inspected: List<CompressVideoPlan.Request>?,
-    locale: Locale,
 ): String {
-    if (photos.isEmpty()) return ""
-    if (photos.size > 1) {
-        val totalBytes = photos.sumOf { it.size ?: 0L }
-        return stringResource(
-            R.string.compress_confirm_batch_meta,
-            photos.size,
-            FileSizeFormatter.format(totalBytes, locale),
-        )
-    }
+    if (photos.size != 1) return ""
     val photo = photos.first()
     val name = photo.displayName ?: "—"
     val req = inspected?.firstOrNull() ?: return name
@@ -363,139 +315,50 @@ private fun buildConfirmEyebrow(
 }
 
 @Composable
-private fun ConfirmEstimateCard(
+private fun ConfirmEstimateSummary(
     inspected: List<CompressVideoPlan.Request>?,
     estimate: CompressVideoPlan.PresetEstimate?,
     locale: Locale,
 ) {
-    val cardShape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(DarkroomColors.Tray2)
-            .border(Dimens.Hairline, DarkroomColors.Rim, cardShape)
-            .padding(14.dp),
-    ) {
-        if (inspected == null || estimate == null) {
-            Text(
-                text = stringResource(R.string.compress_confirm_probing),
-                style = DarkroomText.DialogBody.copy(color = DarkroomColors.Dim),
-            )
-            return
-        }
-
-        if (estimate.runnableCount == 0) {
-            val blockedText = if (estimate.blockedHdrCount > 0) {
-                stringResource(R.string.compress_error_hdr)
-            } else {
-                stringResource(R.string.compress_confirm_all_skipped)
-            }
-            Text(
-                text = blockedText,
-                style = DarkroomText.DialogBody.copy(color = DarkroomColors.Dim),
-            )
-            return
-        }
-
-        if (estimate.knownSizeCount == 0 || estimate.totalOriginalBytes <= 0L) {
-            Text(
-                text = stringResource(R.string.compress_estimate_unknown),
-                style = DarkroomText.DialogBody.copy(color = DarkroomColors.Dim),
-            )
-            return
-        }
-
-        val origText = FileSizeFormatter.format(estimate.totalOriginalBytes, locale)
-        val outText = FileSizeFormatter.format(estimate.totalEstimatedOutputBytes, locale)
-        val freeText = FileSizeFormatter.format(estimate.estimatedSavedBytes, locale)
-        val ratio = (estimate.totalEstimatedOutputBytes.toDouble() / estimate.totalOriginalBytes.toDouble())
-            .coerceIn(0.01, 1.0)
-        val keptPercent = (ratio * 100.0).roundToInt().coerceIn(1, 100)
-        val savedPercent = (100 - keptPercent).coerceIn(0, 99)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = origText,
-                    style = DarkroomText.Mono.copy(
-                        fontSize = 13.sp,
-                        color = DarkroomColors.Dim,
-                        textDecoration = TextDecoration.LineThrough,
-                    ),
-                )
-                Text(
-                    text = " → ",
-                    style = DarkroomText.Mono.copy(fontSize = 13.sp, color = DarkroomColors.Dim),
-                )
-                Text(
-                    text = outText,
-                    style = DarkroomText.Num.copy(
-                        fontSize = 21.sp,
-                        lineHeight = 24.sp,
-                        color = DarkroomColors.Paper,
-                    ),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DarkroomColors.Paper.copy(alpha = 0.09f))
-                    .border(Dimens.Hairline, DarkroomColors.Rim, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.compress_estimate_free, freeText),
-                    style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Paper),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(DarkroomColors.Paper.copy(alpha = 0.09f)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(ratio.toFloat().coerceIn(0.02f, 1f))
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(DarkroomColors.Paper),
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.compress_estimate_ratio, keptPercent),
-                style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Dim),
-            )
-            Text(
-                text = stringResource(R.string.compress_estimate_percent_diff, savedPercent),
-                style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Paper),
-            )
-        }
+    val status = when {
+        inspected == null || estimate == null -> R.string.compress_confirm_probing
+        inspected.isEmpty() -> R.string.compress_error_decode
+        estimate.runnableCount == 0 && estimate.blockedHdrCount > 0 -> R.string.compress_confirm_hdr_unavailable
+        estimate.runnableCount == 0 -> R.string.compress_confirm_all_skipped
+        estimate.knownSizeCount == 0 || estimate.totalOriginalBytes <= 0L -> R.string.compress_estimate_unknown
+        else -> null
+    }
+    if (estimate == null || status != null) {
+        Text(
+            stringResource(status ?: R.string.compress_confirm_probing),
+            style = DarkroomText.DialogBody.copy(color = DarkroomColors.Dim),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = DarkroomText.DialogBody.fontSize),
+        )
+        return
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val small = DarkroomText.Mono.copy(fontSize = 13.sp, color = DarkroomColors.Dim)
+        Text(
+            text = FileSizeFormatter.format(estimate.totalOriginalBytes, locale),
+            style = small.copy(textDecoration = TextDecoration.LineThrough),
+        )
+        Text(" → ", style = small)
+        Text(
+            text = FileSizeFormatter.format(estimate.totalEstimatedOutputBytes, locale),
+            style = DarkroomText.Num.copy(fontSize = 20.sp, lineHeight = 24.sp, color = DarkroomColors.Paper),
+        )
+        Spacer(Modifier.weight(1f).width(8.dp))
+        Text(
+            text = stringResource(R.string.compress_estimate_free, FileSizeFormatter.format(estimate.estimatedSavedBytes, locale)),
+            style = DarkroomText.Mono.copy(fontSize = 11.sp, color = DarkroomColors.Dim),
+        )
     }
 }
 
 @Composable
 private fun PresetOptionCard(
     title: String,
-    badge: String?,
     subtitle: String,
     estimatedBytes: Long?,
     selected: Boolean,
@@ -535,26 +398,10 @@ private fun PresetOptionCard(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = DarkroomText.SheetRowName.copy(fontWeight = FontWeight.SemiBold),
-                )
-                if (badge != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(DarkroomColors.Paper.copy(alpha = 0.10f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = badge,
-                            style = DarkroomText.Mono.copy(fontSize = 10.sp, color = DarkroomColors.Paper),
-                        )
-                    }
-                }
-            }
+            Text(
+                text = title,
+                style = DarkroomText.SheetRowName.copy(fontWeight = FontWeight.SemiBold),
+            )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
@@ -584,21 +431,12 @@ private fun SheetCloseButton(onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(DarkroomColors.Tray2)
-                .border(Dimens.Hairline, DarkroomColors.Rim, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = DarkroomIcons.Close,
-                contentDescription = null,
-                tint = DarkroomColors.Dim,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+        Icon(
+            imageVector = DarkroomIcons.Close,
+            contentDescription = null,
+            tint = DarkroomColors.Dim,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -691,19 +529,6 @@ fun CompressQueuePill(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(DarkroomColors.Paper.copy(alpha = 0.08f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(DarkroomColors.Paper),
-                )
-            }
         }
     }
 }
@@ -753,16 +578,8 @@ fun CompressQueueDrawer(
                     .border(Dimens.Hairline, DarkroomColors.Rim2, sheetShape)
                     .blockTouchesBelow()
                     .navigationBarsPadding()
-                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 24.dp),
             ) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 32.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(DarkroomColors.Paper.copy(alpha = 0.22f)),
-                )
-                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

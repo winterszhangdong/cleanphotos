@@ -274,7 +274,6 @@ struct NewSleeveCard: View {
 
 struct MoreSleeveCard: View {
     var title: String
-    var search: String
     var leaning: Bool
     var dimmed: Bool
     var onTap: () -> Void
@@ -297,9 +296,6 @@ struct MoreSleeveCard: View {
                     .foregroundStyle(DarkroomColors.paper)
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
-                Text(search)
-                    .font(DarkroomType.envelopeCount)
-                    .foregroundStyle(DarkroomColors.dim)
             }
             .frame(width: 68, height: 86)
             .background(DarkroomColors.tray2, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

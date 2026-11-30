@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -81,14 +83,17 @@ fun EmptyStateArea(modifier: Modifier = Modifier, content: @Composable ColumnSco
 
 /** .empty h4 + p（p 最宽 232，上 8 下 24）。 */
 @Composable
-fun EmptyTitleAndBody(title: String, body: String) {
+fun EmptyTitleAndBody(title: String, body: String = "") {
     Text(title, style = DarkroomText.EmptyH4, textAlign = TextAlign.Center)
-    Text(
-        body,
-        style = DarkroomText.EmptyP,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(top = 8.dp, bottom = 24.dp).width(Dimens.EmptyTextWidth),
-    )
+    if (body.isNotEmpty()) {
+        Text(
+            body,
+            style = DarkroomText.EmptyP,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp).width(Dimens.EmptyTextWidth),
+        )
+    }
+    Spacer(Modifier.height(24.dp))
 }
 
 /** CSS 的 rotate(θ) translateX(dx)：先旋转坐标系再平移，等价于平移向量随之旋转。 */

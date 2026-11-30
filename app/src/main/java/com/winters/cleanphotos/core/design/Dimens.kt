@@ -174,14 +174,12 @@ object Dimens {
     /** .done-art 248×152。 */
     val DoneArtWidth = 248.dp
     val DoneArtHeight = 152.dp
-    /** .perm 侧边 24，主按钮距底 72，次按钮距底 36。 */
+    /** 首次授权左右 24，主按钮距安全区底部 36。 */
     val PermSide = 24.dp
-    val PermGoBottom = 72.dp
-    val PermAltBottom = 36.dp
-    /** .pv-act 距底 40、左右 24；.pv-hint 距底 100。meta 左右同 24，控件和文件信息间距 8 复用 [GhostGap]。 */
+    val PermGoBottom = 36.dp
+    /** .pv-act 距底 40、左右 24。meta 左右同 24，控件和文件信息间距 8 复用 [GhostGap]。 */
     val PreviewSide = 24.dp
     val PreviewActionBottom = 40.dp
-    val PreviewHintBottom = 100.dp
     /** 排序提示（mini 228px ↔ 360dp，× 1.579）：高 24→38、圆角 12→19、左右 12→19；顶边在屏高 342/494 处。 */
     val ToastHeight = 38.dp
     val ToastPaddingH = 19.dp

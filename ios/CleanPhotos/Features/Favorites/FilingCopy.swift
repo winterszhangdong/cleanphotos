@@ -22,10 +22,6 @@ enum FilingCopy {
         chinese(locale) ? "已冲洗 · \(n) 张" : "Filed · \(n)"
     }
 
-    static func sheetHint(_ locale: Locale) -> String {
-        chinese(locale) ? "点照片圈选 · 手指划过连圈 · 长按看大图" : "Tap to circle · Swipe across for more · Hold to view"
-    }
-
     static func circleAll(_ locale: Locale) -> String { chinese(locale) ? "全圈" : "Circle all" }
     static func clear(_ locale: Locale) -> String { chinese(locale) ? "清除" : "Clear" }
 
@@ -48,10 +44,6 @@ enum FilingCopy {
 
     static func searchHint(_ locale: Locale) -> String { chinese(locale) ? "搜索相册" : "Search albums" }
     static func searchClear(_ locale: Locale) -> String { chinese(locale) ? "清空" : "Clear" }
-    static func parkedHint(_ locale: Locale) -> String {
-        chinese(locale) ? "点一个相册放进去" : "Tap an album to put them in"
-    }
-
     static func createRow(_ name: String, locale: Locale) -> String {
         chinese(locale) ? "新建「\(name)」" : "New “\(name)”"
     }
@@ -63,10 +55,6 @@ enum FilingCopy {
 
     static func albumPlaceholder(_ locale: Locale) -> String { chinese(locale) ? "相册名" : "Album name" }
     static func mergeHint(_ locale: Locale) -> String { chinese(locale) ? "已有，合并进去" : "Already exists, will merge" }
-    static func pathNew(_ name: String, locale: Locale) -> String {
-        chinese(locale) ? "\(name) · 新建" : "\(name) · new"
-    }
-
     static func putIn(_ locale: Locale) -> String { chinese(locale) ? "放进" : "Put in" }
 
     static func summaryTitle(_ locale: Locale) -> String { chinese(locale) ? "这一天冲洗完了" : "This day is filed" }
@@ -112,10 +100,6 @@ enum FilingCopy {
         return n == 1 ? "\(n) photo" : "\(n) photos"
     }
 
-    static func sleeveHint(_ locale: Locale) -> String {
-        chinese(locale) ? "袋子 = 系统相册" : "Sleeves are Photos albums"
-    }
-
     static func albumTotal(_ n: Int, locale: Locale) -> String {
         if chinese(locale) { return "共 \(n) 个" }
         return n == 1 ? "\(n) album" : "\(n) albums"
@@ -125,8 +109,6 @@ enum FilingCopy {
         if chinese(locale) { return "\(n) 个结果" }
         return n == 1 ? "\(n) result" : "\(n) results"
     }
-
-    static func searchWord(_ locale: Locale) -> String { chinese(locale) ? "搜索" : "Search" }
 
     static func cancel(_ locale: Locale) -> String { chinese(locale) ? "取消" : "Cancel" }
 

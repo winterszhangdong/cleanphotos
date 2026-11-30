@@ -869,12 +869,14 @@ struct TrashFreeCardView: View {
                 }
                 .frame(height: 36)
                 .padding(.top, 4)
-                Text(model.oldestDays.map { TrashCopy.oldestDays($0, locale: model.locale) } ?? L10n.string("free_sub", locale: model.locale))
-                    .font(Font.custom("NotoSansSC-Regular", size: 11))
-                    .foregroundStyle(DarkroomColors.faint)
-                    .lineLimit(2)
-                    .frame(minHeight: 16, alignment: .leading)
-                    .padding(.top, 4)
+                if let days = model.oldestDays {
+                    Text(TrashCopy.oldestDays(days, locale: model.locale))
+                        .font(Font.custom("NotoSansSC-Regular", size: 11))
+                        .foregroundStyle(DarkroomColors.faint)
+                        .lineLimit(2)
+                        .frame(minHeight: 16, alignment: .leading)
+                        .padding(.top, 4)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             DeleteOutlineButton(title: L10n.string("empty_trash", locale: model.locale), enabled: model.enabled, action: model.onEmpty)
@@ -898,12 +900,9 @@ struct TrashSelectionSummaryView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            (Text(FileSizeFormatter.format(selectedBytes))
-                .foregroundColor(DarkroomColors.paper)
+            Text(FileSizeFormatter.format(selectedBytes))
+                .foregroundStyle(DarkroomColors.paper)
                 .font(DarkroomFonts.plexMono(size: 12, weight: .medium))
-             + Text(L10n.string("sel_sum_back", locale: locale))
-                .foregroundColor(DarkroomColors.dim)
-                .font(DarkroomFonts.plexMono(size: 12)))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -1283,7 +1283,7 @@ private struct PhotosEmptyHostView: View {
                 case .scopeEmpty:
                     message(PhotoPageCopy.emptyTitle(model.scope, chinese: model.chinese), button: L10n.string("show_all_photos", locale: model.locale), action: onSelectAllScope)
                 case .libraryEmpty:
-                    message(L10n.string("photos_empty_title", locale: model.locale), body: L10n.string("photos_empty_body", locale: model.locale), button: nil, action: {})
+                    message(L10n.string("photos_empty_title", locale: model.locale), button: nil, action: {})
                 case .grid, .similar:
                     EmptyView()
                 }

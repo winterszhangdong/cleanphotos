@@ -25,28 +25,28 @@ enum UnlockCopy {
         if isUnlocked {
             return chinese ? "理照 · 完整版" : "CLEANPHOTOS · FULL"
         }
-        return chinese ? "理照 · 一次性买断" : "CLEANPHOTOS · ONE-TIME UNLOCK"
+        return chinese ? "理照" : "CLEANPHOTOS"
     }
 
     static func title(status: QuotaStatus, reason: UnlockSheetReason, chinese: Bool) -> String {
         if case .unlimited = status {
-            return chinese ? "已解锁全部整理额度" : "Unlimited cleanup unlocked"
+            return chinese ? "已解锁完整版" : "Full version unlocked"
         }
         switch reason {
         case .manual:
-            return chinese ? "一次买断，永久无限整理" : "One-time unlock, forever"
+            return chinese ? "解锁完整版" : "Unlock Full Version"
         case .quotaReached(let needed):
             switch status {
             case .welcome(let remaining, _):
-                return chinese ? "本次需要 \(needed) 张，仅剩 \(remaining) 张" : "\(needed) needed, \(remaining) left"
+                return chinese ? "本次需要 \(needed) 张，还剩 \(remaining) 张" : "\(needed) needed, \(remaining) left"
             case .welcomeExhaustedToday:
-                return chinese ? "\(CleanupQuotaRules.welcomeLimit) 张免费体验已用完" : "\(CleanupQuotaRules.welcomeLimit)-photo trial complete"
-            case .daily(let remaining, let dailyLimit) where remaining > 0:
-                return chinese ? "今日还剩 \(remaining) 张免费额度" : "\(remaining) of \(dailyLimit) left today"
+                return chinese ? "\(CleanupQuotaRules.welcomeLimit) 张体验已用完" : "\(CleanupQuotaRules.welcomeLimit)-photo trial complete"
+            case .daily(let remaining, _) where remaining > 0:
+                return chinese ? "今日还剩 \(remaining) 张额度" : "\(remaining) left today"
             case .daily(_, let dailyLimit):
                 return chinese ? "今日 \(dailyLimit) 张免费额度已用完" : "Today's \(dailyLimit) free cleanups used"
             case .unlimited:
-                return chinese ? "已解锁全部整理额度" : "Unlimited cleanup unlocked"
+                return chinese ? "已解锁完整版" : "Full version unlocked"
             }
         }
     }
@@ -56,42 +56,36 @@ enum UnlockCopy {
         switch status {
         case .unlimited:
             return chinese
-                ? "你可以随时无限整理照片与视频，没有订阅，也无需注册账号。"
-                : "Organize as many photos and videos as you like, with no subscription or account."
+                ? "永久无限整理，无订阅、无账号。"
+                : "Unlimited cleanup forever. No subscription or account."
         case .welcome(let remaining, let total):
-            if case .quotaReached(let needed) = reason {
+            if case .quotaReached = reason {
                 return chinese
-                    ? "这批多选需要 \(needed) 张额度，当前体验还剩 \(remaining) 张（可减少几张再试）。一次买断即可永久解除上限，无订阅、无账号。"
-                    : "This batch needs \(needed) cleanups and \(remaining) of your \(total) starter cleanups remain. Unlock once for unlimited cleanup forever—no subscription, no account."
+                    ? "体验还剩 \(remaining) 张，一次买断即可永久无限整理。"
+                    : "\(remaining) starter cleanups left. Unlock once for unlimited cleanup."
             }
             return chinese
-                ? "新手体验还剩 \(remaining) / \(total) 张，之后每天免费 \(daily) 张。一次买断即可永久无限整理，无订阅、无账号。"
-                : "You have \(remaining) of \(total) starter cleanups left, then \(daily) free each day starting tomorrow. Unlock once for unlimited cleanup forever—no subscription, no account."
+                ? "体验还剩 \(remaining) / \(total) 张，之后每日免费 \(daily) 张。一次买断，无订阅。"
+                : "\(remaining) of \(total) starter cleanups left, then \(daily) free daily. One-time unlock, no subscription."
         case .welcomeExhaustedToday(let dailyLimit):
             return chinese
-                ? "明天起每天仍可免费整理 \(dailyLimit) 张（不累计）；一次买断即可立即无限整理，无订阅、无账号。"
-                : "Starting tomorrow you still get \(dailyLimit) free cleanups each day (non-accumulating), or unlock once to keep going without limits. No subscription, no account."
+                ? "明天起每日免费 \(dailyLimit) 张，或一次买断永久无限整理。"
+                : "\(dailyLimit) free cleanups daily starting tomorrow, or unlock once forever."
         case .daily(let remaining, let dailyLimit):
-            if remaining > 0, case .quotaReached(let needed) = reason {
+            if remaining > 0, case .quotaReached = reason {
                 return chinese
-                    ? "这批多选需要 \(needed) 张额度，今日还剩 \(remaining) 张（可减少几张再试）。一次买断即可随时无限整理，无订阅、无账号。"
-                    : "This batch needs \(needed) cleanups and \(remaining) remain today. Unlock once for unlimited cleanup anytime—no subscription, no account."
+                    ? "今日还剩 \(remaining) 张，一次买断即可永久无限整理。"
+                    : "\(remaining) left today. Unlock once for unlimited cleanup."
             }
             if remaining > 0 {
                 return chinese
-                    ? "今日还可免费整理 \(remaining) / \(dailyLimit) 张（不累计）。一次买断即可永久解除每日上限，一口气理完整个相册。"
-                    : "\(remaining) of \(dailyLimit) free cleanups left today. Unlock once to remove the daily limit forever and clean at your own pace."
+                    ? "今日还剩 \(remaining) / \(dailyLimit) 张。一次买断，无订阅。"
+                    : "\(remaining) of \(dailyLimit) left today. One-time unlock, no subscription."
             }
             return chinese
-                ? "明天将恢复 \(dailyLimit) 张免费额度（不累计）；一次买断即可立即无限整理，无订阅、无账号。"
-                : "Your \(dailyLimit) free cleanups reset tomorrow, or unlock once to remove the daily limit and clean as much as you want. No subscription, no account."
+                ? "明天恢复 \(dailyLimit) 张免费额度，或一次买断永久无限整理。"
+                : "Resets to \(dailyLimit) free tomorrow, or unlock once forever."
         }
-    }
-
-    static func reassurance(chinese: Bool) -> String {
-        chinese
-            ? "垃圾桶与收藏里的照片随时免费恢复、清空和整理，绝不锁定。"
-            : "Photos already in Trash or Favorites always stay free to view, restore, empty, and file."
     }
 
     static func sortedLabel(chinese: Bool) -> String {
@@ -116,9 +110,9 @@ enum UnlockCopy {
             return chinese ? "好" : "Done"
         }
         if let displayPrice {
-            return chinese ? "一次性买断 \(displayPrice)" : "Unlock once · \(displayPrice)"
+            return chinese ? "买断解锁 \(displayPrice)" : "Unlock · \(displayPrice)"
         }
-        return chinese ? "一次性买断完整版" : "Unlock full version"
+        return chinese ? "买断解锁" : "Unlock"
     }
 
     static func restoreButton(chinese: Bool) -> String {

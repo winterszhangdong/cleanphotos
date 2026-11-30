@@ -19,49 +19,33 @@ enum CompressCopy {
     static func confirmBatchTitle(zh: Bool, count: Int) -> String {
         zh ? "压缩 \(count) 条视频" : "Compress \(count) videos"
     }
-    static func confirmBatchMeta(zh: Bool, count: Int, sizeText: String) -> String {
-        zh ? "\(count) 条视频 · \(sizeText)" : "\(count) videos · \(sizeText)"
-    }
     static func confirmProbing(zh: Bool) -> String { zh ? "正在检查视频…" : "Checking video…" }
 
     static func presetClearTitle(zh: Bool) -> String { zh ? "高清压缩" : "Clear" }
-    static func presetClearTag(zh: Bool) -> String { zh ? "默认" : "Default" }
     static func presetClearSubtitle(zh: Bool, hasHdr: Bool, keepHdr: Bool) -> String {
         guard hasHdr else {
-            return zh ? "1080p · 保持原帧率" : "1080p · Keep frame rate"
+            return zh ? "1080p · 原帧率" : "1080p · Original fps"
         }
         if keepHdr {
-            return zh ? "1080p · 保持原帧率 · 保留 HDR" : "1080p · Keep frame rate · Keep HDR"
+            return zh ? "1080p · 原帧率 · 保留 HDR" : "1080p · Original fps · Keep HDR"
         }
-        return zh ? "1080p · 保持原帧率 · 转为普通色彩" : "1080p · Keep frame rate · Standard color"
+        return zh ? "1080p · 原帧率 · 转普通色彩" : "1080p · Original fps · Standard color"
     }
 
     static func presetCompactTitle(zh: Bool) -> String { zh ? "极致压缩" : "Compact" }
-    static func presetCompactSubtitle(zh: Bool) -> String { zh ? "720p · 30fps · 更小文件" : "720p · 30fps · Smaller file" }
+    static let presetCompactSubtitle = "720p · 30fps"
 
     static func estimateFree(zh: Bool, sizeText: String) -> String {
-        zh ? "可空出 \(sizeText)" : "Save \(sizeText)"
+        zh ? "省 \(sizeText)" : "Save \(sizeText)"
     }
-    static func estimateRatio(zh: Bool, keptPercent: Int) -> String {
-        zh ? "压缩后约占 \(keptPercent)%" : "About \(keptPercent)% of original"
-    }
-    static func estimatePercentDiff(_ savedPercent: Int) -> String { "−\(savedPercent)%" }
     static func estimateUnknown(zh: Bool) -> String { zh ? "体积未知" : "Size unknown" }
 
-    static func confirmHdrWarning(zh: Bool) -> String {
-        zh ? "当前设备不支持 HDR 编码，压缩后将转为普通色彩。" : "HDR isn't supported on this device; compressed video will use standard color."
-    }
-    static func confirmBody(zh: Bool) -> String {
-        zh
-            ? "原片移入垃圾桶，清空后才会空出空间；拍摄时间、地点与所属相册原样保留。"
-            : "Originals move to the trash, and space is freed after emptying. Capture time, location, and albums are preserved."
-    }
     static func confirmStart(zh: Bool) -> String { zh ? "开始压缩" : "Start compressing" }
     static func confirmAllSkipped(zh: Bool) -> String {
         zh ? "所选视频已经足够小，无需再压缩" : "Already small enough to skip"
     }
     static func confirmSkipNote(zh: Bool, skipped: Int) -> String {
-        zh ? "其中 \(skipped) 条已足够小，将自动跳过" : "\(skipped) already small will be skipped"
+        zh ? "其中 \(skipped) 条已足够小，将自动跳过" : "\(skipped) skipped"
     }
 
     static func percent(_ value: Int) -> String { "\(value)%" }
@@ -110,7 +94,7 @@ enum CompressCopy {
     }
 
     static func doneBatchSubtitle(zh: Bool) -> String {
-        zh ? "原片已进垃圾桶，清空即可释放" : "Originals in trash; empty to free space."
+        zh ? "原片已进垃圾桶" : "Originals moved to trash"
     }
     static func doneGoTrash(zh: Bool) -> String { zh ? "去清空" : "Empty trash" }
 

@@ -294,12 +294,6 @@ struct ContactSheetScreen: View {
                 .disabled(model.busy)
             }
             if let notice = model.notice { DarkToast(text: notice.text) }
-            if model.summary == nil && model.circled.isEmpty && model.undo == nil && !model.photos.isEmpty && !trayUp {
-                Text(FilingCopy.sheetHint(locale))
-                    .font(DarkroomType.eyebrow)
-                    .foregroundStyle(DarkroomColors.dim)
-                    .padding(.bottom, 8)
-            }
             if trayUp {
                 tray
                     .transition(.move(edge: .bottom))
@@ -351,9 +345,6 @@ struct ContactSheetScreen: View {
                 .buttonStyle(DarkroomButtonStyle())
                 .disabled(model.busy)
                 Spacer()
-                Text(FilingCopy.sleeveHint(locale))
-                    .font(Font.custom("NotoSansSC-Regular", size: 12))
-                    .foregroundStyle(DarkroomColors.dim)
             }
             .padding(.horizontal, DarkroomDimens.screenSide)
             .frame(height: FilingTrayDimens.controlsHeight)
@@ -404,7 +395,6 @@ struct ContactSheetScreen: View {
             if model.moreCount > 0 {
                 MoreSleeveCard(
                     title: FilingCopy.more(model.moreCount, locale: locale),
-                    search: FilingCopy.searchWord(locale),
                     leaning: stage.hoverKey == EnvelopeKey.more,
                     dimmed: dimmed(EnvelopeKey.more)
                 ) {

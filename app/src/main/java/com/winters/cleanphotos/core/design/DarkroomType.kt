@@ -179,14 +179,10 @@ object DarkroomText {
     val PvSub = MonoBase.copy(fontSize = 10.5.sp, lineHeight = 16.sp).cssLines()
     /** .pv-meta.mono：10.5/16 dim 居中。 */
     val PvMeta = MonoBase.copy(fontSize = 10.5.sp, lineHeight = 16.sp).cssLines()
-    /** .pv-hint：11sp faint。 */
-    val PvHint = Sans.copy(fontSize = 11.sp, color = DarkroomColors.Faint).cssLines()
     /** .perm h4：24/32 600。 */
     val PermH4 = Sans.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold).cssLines()
-    /** .perm-list b：14/20 500；span 12/18 dim；.n.mono 11 dim。 */
+    /** 首次授权承诺：14/20 500。 */
     val PermItemTitle = Sans.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium).cssLines()
-    val PermItemBody = Sans.copy(fontSize = 12.sp, lineHeight = 18.sp, color = DarkroomColors.Dim).cssLines()
-    val PermItemNo = MonoBase.copy(fontSize = 11.sp).cssLines()
     /** .dg-body：13/20 dim。 */
     val DialogBody = Sans.copy(fontSize = 13.sp, lineHeight = 20.sp, color = DarkroomColors.Dim).cssLines()
 
@@ -214,8 +210,6 @@ object DarkroomText {
     val CueTitle = Sans.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.04.em).cssLines()
     /** .pre .cue b：14/20 500，字距 0.04em。 */
     val CuePre = Sans.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.04.em).cssLines()
-    /** .cue small.mono：11/16。 */
-    val CueSmall = MonoBase.copy(fontSize = 11.sp, lineHeight = 16.sp).cssLines()
     /** .undo .txt：14 500（行高 1.45）。 */
     val UndoTitle = Sans.copy(fontSize = 14.sp, lineHeight = 20.3.sp, fontWeight = FontWeight.Medium).cssLines()
     /** .undo .txt small：11 dim（行高 1.45）。 */
@@ -241,9 +235,8 @@ object DarkroomText {
     val NextSub = Sans.copy(fontSize = 12.sp, lineHeight = 16.sp, color = DarkroomColors.Fade).cssLines()
     /** .later：13 dim。 */
     val Later = Sans.copy(fontSize = 13.sp, color = DarkroomColors.Dim).cssLines()
-    /** .tut-row b：15 500；span 13 dim。 */
-    val TutRowTitle = Sans.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium).cssLines()
-    val TutRowRight = Sans.copy(fontSize = 13.sp, color = DarkroomColors.Dim).cssLines()
+    /** 首次教学单行提示：15 500。 */
+    val TutHint = Sans.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium).cssLines()
     /** .tut-ok：14 600 暗室色。 */
     val TutOk = Sans.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.Room).cssLines()
     /** 会话首尾提示 / 出错提示：12 相纸白 70%。 */
@@ -270,8 +263,6 @@ object DarkroomText {
     val SheetRowMeta = MonoBase.copy(fontSize = 11.sp, lineHeight = 15.sp, color = DarkroomColors.Dim).cssLines()
     val SheetRowTime = MonoBase.copy(fontSize = 11.sp, lineHeight = 15.sp, color = DarkroomColors.Faint).cssLines()
     val SheetSearch = Sans.copy(fontSize = 14.sp, lineHeight = 20.sp, color = DarkroomColors.Paper).cssLines()
-    /** 照片叠停靠在面板标题旁时的一行提示 12/16 dim。 */
-    val SheetParkedHint = Sans.copy(fontSize = 12.sp, lineHeight = 16.sp, color = DarkroomColors.Dim).cssLines()
     /** 偷看名牌 17/24 600。 */
     val PeekName = Sans.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold).cssLines()
     /** 拖动提示胶囊 12.5 500。 */
@@ -288,7 +279,6 @@ object DarkroomText {
         letterSpacing = (-0.4).sp, fontFeatureSettings = DarkroomFonts.TABULAR, color = DarkroomColors.Paper,
     ).cssLines()
     val CoverMeta = MonoBase.copy(fontSize = 11.5.sp, lineHeight = 16.sp, color = DarkroomColors.Paper.copy(alpha = 0.62f)).cssLines()
-    val CoverHint = Sans.copy(fontSize = 11.5.sp, lineHeight = 16.sp, color = DarkroomColors.Paper.copy(alpha = 0.48f)).cssLines()
     val CoverFilmEdge = MonoBase.copy(fontSize = 8.5.sp, lineHeight = 11.sp, letterSpacing = 1.1.sp, color = DarkroomColors.FilmEdgeText).cssLines()
     val CoverFrameTime = MonoBase.copy(
         fontSize = 9.sp, lineHeight = 12.sp, color = DarkroomColors.Paper.copy(alpha = 0.88f),

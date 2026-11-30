@@ -416,14 +416,6 @@ fun TrashPreviewOverlay(
                     textAlign = TextAlign.Center,
                 )
             }
-            Text(
-                text = stringResource(R.string.trash_restore_hint, DayDisplay.photoDate(currentPhoto)?.let { DayDisplay.cleanDate(it, locale) } ?: stringResource(R.string.date_unknown)),
-                style = DarkroomText.PvHint,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = Dimens.PreviewHintBottom),
-            )
         }
         PrimaryButton(
             text = stringResource(R.string.restore_from_trash),

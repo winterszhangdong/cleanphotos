@@ -390,24 +390,6 @@ internal fun RandomDayCover(
                         )
                     }
 
-                    Spacer(Modifier.height(if (isCompact) 10.dp else 16.dp))
-
-                    val hintText = when {
-                        phase.totalCandidateCount <= 1 -> null
-                        phase.canGoBack -> stringResource(R.string.random_day_hint_browse)
-                        else -> stringResource(R.string.random_day_hint_shuffle)
-                    }
-                    if (hintText != null) {
-                        Text(
-                            text = hintText,
-                            style = DarkroomText.CoverHint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = Dimens.CoverBottomSide),
-                        )
-                    } else {
-                        Spacer(Modifier.height(16.dp))
-                    }
                 }
 
                 // 底部按钮区

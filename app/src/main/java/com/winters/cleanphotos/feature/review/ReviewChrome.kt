@@ -442,11 +442,6 @@ internal fun ReviewCue(state: ReviewStageState, up: Boolean, scope: ReviewScope,
                 stringResource(if (up) (if (unfav) R.string.cue_release_unfavorite else R.string.cue_release_favorite) else R.string.cue_release_trash),
                 style = DarkroomText.CueTitle.copy(color = accent),
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(if (up) (if (unfav) R.string.cue_sub_unfavorite else R.string.cue_sub_favorite) else R.string.cue_sub_trash),
-                style = DarkroomText.CueSmall.copy(color = if (up) DarkroomColors.Amber else DarkroomColors.Dim),
-            )
         }
     }
 }

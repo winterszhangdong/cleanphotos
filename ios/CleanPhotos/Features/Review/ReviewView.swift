@@ -1864,10 +1864,6 @@ struct ReviewCueView: View {
                 Text(L10n.string(up ? (unfavorite ? "cue_release_unfavorite" : "cue_release_favorite") : "cue_release_trash", locale: cueLocale))
                     .font(Font.custom("NotoSansSC-SemiBold", size: 15))
                     .foregroundStyle(accent)
-                Spacer().frame(height: 4)
-                Text(L10n.string(up ? (unfavorite ? "cue_sub_unfavorite" : "cue_sub_favorite") : "cue_sub_trash", locale: cueLocale))
-                    .font(DarkroomFonts.plexMono(size: 11))
-                    .foregroundStyle(up ? DarkroomColors.amber : DarkroomColors.dim)
             }
         }
     }

@@ -139,7 +139,7 @@ fun FavoritesScreen(
                         EmptyTitleAndBody(stringResource(R.string.favorites_error_title), uiState.errorMessage.asString())
                     } else {
                         FavoritePileArt(Modifier.padding(bottom = 32.dp))
-                        EmptyTitleAndBody(stringResource(R.string.favorites_empty_title), stringResource(R.string.favorites_empty_body))
+                        EmptyTitleAndBody(stringResource(R.string.favorites_empty_title))
                         GhostButton(stringResource(R.string.go_review), onClick = onNavigateBack, mono = pluralStringResource(R.plurals.unseen_count, uiState.unseenCount, NumberFormatter.formatCount(uiState.unseenCount, currentLocale())))
                     }
                 }

@@ -43,16 +43,13 @@ enum TutorialTimeline {
     static let trailSideScale: [(Double, Double)] = [(0, 0), (0.708, 0), (0.88, 1), (1, 1)]
     static let star: [(Double, Double)] = [(0, 0), (0.18, 0), (0.22, 1), (0.28, 1), (0.36, 0), (1, 0)]
     static let bin: [(Double, Double)] = [(0, 0), (0.51, 0), (0.554, 1), (0.61, 1), (0.69, 0), (1, 0)]
-    /// tut-row：线性，0–31% 亮、34% 起 0.38；第 2、3 行相位 +1/3、+2/3。
-    static func rowOpacity(_ t: Double, row: Int) -> Double {
-        let phase = (t - Double(row) / 3 + 1).truncatingRemainder(dividingBy: 1)
-        return keyframes(phase, [(0, 1), (0.31, 1), (0.34, 0.38), (1, 0.38)], linear: true)
-    }
+    static let hintFade: [(Double, Double)] = [(0, 0), (0.08, 1), (0.92, 1), (1, 0)]
+
 }
 
 /// 首次教学（Android ReviewTutorialOverlay / mock 13）：照片压暗到 32%（舞台里做），中间光点依次演示
-/// 上滑（琥珀）、下滑、左右（相纸白），每段 2.4s；三行文字依次点亮；「知道了」或完成任意一次滑动后永久关闭。
-/// 不拦截滑动手势（只有按钮可点）。Reduce Motion 时停在 0.2 相位。
+/// 上滑（琥珀）、下滑、左右（相纸白），每段 2.4s；单行提示跟随演示阶段；「知道了」或完成任意一次滑动后永久关闭。
+/// 不拦截滑动手势（只有按钮可点）。减弱动态效果时停在 0.2 相位，静态显示三个方向。
 struct ReviewTutorialOverlay: View {
     var topInset: CGFloat
     var bottomInset: CGFloat
@@ -72,10 +69,10 @@ struct ReviewTutorialOverlay: View {
             ZStack(alignment: .top) {
                 Color.clear.allowsHitTesting(false)
                 if g.size.width > g.size.height {
-                    // 横屏：高度只有 ~390，竖排会把三行说明挤出屏幕 —— 光点演示在左、说明在右，整体在按钮上方居中
+                    // 横屏时舞台和提示并排，留出底部按钮的位置。
                     HStack(spacing: 48) {
                         stage(t).frame(width: 200, height: 264)
-                        rows(t).frame(width: 360)
+                        hint(t).frame(width: 360)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, topInset)
@@ -83,9 +80,9 @@ struct ReviewTutorialOverlay: View {
                     .allowsHitTesting(false)
                 } else {
                     stage(t).frame(width: 200, height: 264).padding(.top, topInset + 100).allowsHitTesting(false)
-                    rows(t)
-                        .padding(.horizontal, 32)
-                        .padding(.top, topInset + 400)
+                    hint(t)
+                        .padding(.horizontal, 16)
+                        .padding(.top, topInset + 380)
                         .allowsHitTesting(false)
                 }
                 VStack {
@@ -107,24 +104,15 @@ struct ReviewTutorialOverlay: View {
         }
     }
 
-    private func rows(_ t: Double) -> some View {
-        VStack(spacing: 0) {
-            row(0, t, .up, DarkroomColors.amber, "tut_up", "tut_up_desc", last: false)
-            row(1, t, .down, DarkroomColors.paper, "tut_down", "tut_down_desc", last: false)
-            row(2, t, .leftRight, DarkroomColors.paper, "tut_lr", "tut_lr_desc", last: true)
-        }
-    }
-
-    private func row(_ i: Int, _ t: Double, _ icon: DarkroomIcon, _ tint: Color, _ title: String, _ right: String, last: Bool) -> some View {
-        HStack(spacing: 12) {
-            DarkroomIconView(icon: icon, size: 18).foregroundStyle(tint).frame(width: 24)
-            Text(L10n.string(title, locale: locale)).font(Font.custom("NotoSansSC-Medium", size: 15)).foregroundStyle(DarkroomColors.paper)
-            Spacer()
-            Text(L10n.string(right, locale: locale)).font(Font.custom("NotoSansSC-Regular", size: 13)).foregroundStyle(DarkroomColors.dim)
-        }
-        .frame(height: 48)
-        .overlay(alignment: .bottom) { if !last { Rectangle().fill(DarkroomColors.rim).frame(height: 1) } }
-        .opacity(TutorialTimeline.rowOpacity(t, row: i))
+    private func hint(_ t: Double) -> some View {
+        let phase = min(2, max(0, Int(t * 3)))
+        let key = reduceMotion ? "tut_static" : ["tut_up", "tut_down", "tut_lr"][phase]
+        return Text(L10n.string(key, locale: locale))
+            .font(Font.custom("NotoSansSC-Medium", size: 15))
+            .foregroundStyle(!reduceMotion && phase == 0 ? DarkroomColors.amber : DarkroomColors.paper)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .opacity(reduceMotion ? 1 : TutorialTimeline.keyframes(t * 3 - Double(phase), TutorialTimeline.hintFade, linear: true))
     }
 
     private func stage(_ t: Double) -> some View {

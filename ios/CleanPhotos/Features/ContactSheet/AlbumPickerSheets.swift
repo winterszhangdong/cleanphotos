@@ -74,19 +74,10 @@ struct AlbumSheetOverlay: View {
                 if parked {
                     parkedStack
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(FilingCopy.trayTitle(locale))
-                        .font(DarkroomType.trayTitle)
-                        .foregroundStyle(DarkroomColors.paper)
-                        .lineLimit(1)
-                    if parked {
-                        Text(FilingCopy.parkedHint(locale))
-                            .font(DarkroomType.dayMeta)
-                            .foregroundStyle(DarkroomColors.dim)
-                            .lineLimit(1)
-                            .transition(.opacity)
-                    }
-                }
+                Text(FilingCopy.trayTitle(locale))
+                    .font(DarkroomType.trayTitle)
+                    .foregroundStyle(DarkroomColors.paper)
+                    .lineLimit(1)
                 Spacer()
                 Text(query.isEmpty ? FilingCopy.albumTotal(albums.count, locale: locale) : FilingCopy.searchCount(filtered.count, locale: locale))
                     .font(DarkroomType.dayRight)
@@ -349,10 +340,12 @@ struct NewAlbumOverlay: View {
                         if clean != new { name = clean }
                     }
                 Rectangle().fill(DarkroomColors.labelInk.opacity(0.45)).frame(height: 1.5)
-                Text(status)
-                    .font(DarkroomType.newAlbumPath)
-                    .foregroundStyle(DarkroomColors.labelInk.opacity(0.6))
-                    .lineLimit(1)
+                if !status.isEmpty {
+                    Text(status)
+                        .font(DarkroomType.newAlbumPath)
+                        .foregroundStyle(DarkroomColors.labelInk.opacity(0.6))
+                        .lineLimit(1)
+                }
             }
             .padding(14)
             .frame(width: 180, height: 96, alignment: .leading)
@@ -363,8 +356,6 @@ struct NewAlbumOverlay: View {
     }
 
     private var status: String {
-        if !valid { return trimmed.isEmpty ? "" : trimmed }
-        if merge { return "\(trimmed) · \(FilingCopy.mergeHint(locale))" }
-        return FilingCopy.pathNew(trimmed, locale: locale)
+        valid && merge ? FilingCopy.mergeHint(locale) : ""
     }
 }
