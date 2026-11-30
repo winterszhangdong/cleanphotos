@@ -78,6 +78,12 @@ clear-data: ## 清除应用数据（含 DataStore）
 # Debug 或 Release。ios-install / ios-install-release 各自指定，不要在命令行改这个。
 IOS_CONFIG ?= Debug
 
+# project.yml 没变就别跑 xcodegen。它会改写 xcodeproj 的时间戳，命令行增量编译会整包重来。
+XCODEGEN_IF_NEEDED = if [ ! -f ios/CleanPhotos.xcodeproj/project.pbxproj ] || [ ios/project.yml -nt ios/CleanPhotos.xcodeproj/project.pbxproj ]; then ( cd ios && xcodegen generate ); fi
+
+# 命令行编译不写索引、不生成 dSYM。优化等级仍由 -configuration 决定。用 Xcode 打开工程时索引还在。
+XCODE_LOCAL_BUILD_SETTINGS = COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf
+
 run-ios: ios-install ## 同 ios-install
 run-ios-release: ios-install-release ## 同 ios-install-release
 
@@ -109,10 +115,12 @@ ios-reset-purchase: ## 清除 iOS 本地 StoreKit 买断测试交易（保留免
 	  test -f ios/Secrets.xcconfig || { echo "缺少 ios/Secrets.xcconfig（真机签名用的 Team）"; exit 1; }; \
 	  destination="platform=iOS,id=$$device"; \
 	fi; \
-	( cd ios && xcodegen generate && \
+	$(XCODEGEN_IF_NEEDED); \
+	( cd ios && \
 	  TEST_RUNNER_CP_RESET_LOCAL_PURCHASE=1 xcodebuild -project CleanPhotos.xcodeproj -scheme CleanPhotos \
 	  -configuration Debug -destination "$$destination" -derivedDataPath build/reset-purchase \
 	  -parallel-testing-enabled NO -allowProvisioningUpdates \
+	  $(XCODE_LOCAL_BUILD_SETTINGS) \
 	  -only-testing:CleanPhotosUITests/UnlockFlowUITests/testResetLocalPurchase test )
 
 # 配方写给 macOS 自带的 GNU Make 3.81 和 /bin/sh（bash 3.2）：
@@ -121,7 +129,7 @@ ios-reset-purchase: ## 清除 iOS 本地 StoreKit 买断测试交易（保留免
 ios-device:
 	@set -euo pipefail; \
 	command -v xcodegen >/dev/null || { echo "缺少 xcodegen，先 brew install xcodegen"; exit 1; }; \
-	( cd ios && xcodegen generate ); \
+	$(XCODEGEN_IF_NEEDED); \
 	test -f ios/Secrets.xcconfig || { echo "缺少 ios/Secrets.xcconfig（真机签名用的 Team）"; exit 1; }; \
 	device='$(IOS_DEVICE)'; \
 	if [ -z "$$device" ]; then \
@@ -141,6 +149,7 @@ ios-device:
 	  -destination "platform=iOS,id=$$device" \
 	  -derivedDataPath build/device \
 	  -allowProvisioningUpdates \
+	  $(XCODE_LOCAL_BUILD_SETTINGS) \
 	  build ); \
 	xcrun devicectl device install app --device "$$device" \
 	  ios/build/device/Build/Products/$(IOS_CONFIG)-iphoneos/CleanPhotos.app; \
@@ -158,7 +167,7 @@ ios-install-sim-release: ios-simulator ## 编译 release，装到模拟器并打
 ios-simulator:
 	@set -euo pipefail; \
 	command -v xcodegen >/dev/null || { echo "缺少 xcodegen，先 brew install xcodegen"; exit 1; }; \
-	( cd ios && xcodegen generate ); \
+	$(XCODEGEN_IF_NEEDED); \
 	list=$$(mktemp); \
 	xcrun simctl list devices available -j > "$$list"; \
 	pick=$$(python3 ios/scripts/pick-simulator.py "$$list" "$(IOS_SIMULATOR)") || { rm -f "$$list"; exit 1; }; \
@@ -176,6 +185,7 @@ ios-simulator:
 	  -configuration $(IOS_CONFIG) \
 	  -destination "platform=iOS Simulator,id=$$udid" \
 	  -derivedDataPath build/simulator \
+	  $(XCODE_LOCAL_BUILD_SETTINGS) \
 	  build ); \
 	xcrun simctl install "$$udid" \
 	  ios/build/simulator/Build/Products/$(IOS_CONFIG)-iphonesimulator/CleanPhotos.app; \
