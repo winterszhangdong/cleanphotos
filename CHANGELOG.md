@@ -7,6 +7,52 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.7.15] - 2026-11-30
+
+### 新增
+
+- 安卓和 iOS：视频可以选两档再压。清理页里，普通视频点一下，右上角就有「压缩」。照片多选里只要含有普通视频，底栏中间是「压缩视频」，只压这些视频。确认托盘默认「高清压缩」（1080p），可以换成「极致压缩」（720p）。一行写着原来多大、预估多大、能省多少。
+- 安卓和 iOS：确认后进入一条全局队列，一次压一条。翻页、缩放和整理不用等它结束。正在压的那一条不能上下滑。顶部有进度，点「队列」可以取消当前的、拿掉还没开始的，或停掉剩下的。
+- 安卓：杜比视界优先压成杜比视界，不行就留 HLG。保不住 HDR 就留下原片。
+- iOS：优先保留 10-bit HDR。成品加回原来的用户相册。在前台时屏幕保持常亮，切到后台接着压。被系统挂起时，已经压完的都留着，回到前台可以继续剩下的。
+
+### 修复
+
+- 安卓：开始压缩时不再因为前台服务类型被滤掉而闪退。
+- iOS：压缩确认、压缩队列和买断托盘打开时，从左缘滑不再把底下的页面带走。离开这一页或换成别的照片时，这些托盘清掉。
+- iOS：刚打开一条视频时，播放、返回、压缩和进度不再先闪一下再消失。
+- iOS：压缩抽屉的底板、文字、档位和按钮一起从底部进来。收回时抽屉留在暗幕上面。
+
+### 变更
+
+- 安卓和 iOS：压完必须时长对得上，并且至少省出 15%，否则半成品删掉，原片不动。文件名加上 `_1080p` 或 `_720p`。原片进垃圾桶，清空后才腾出空间。还停在这条上可以撤回；一批压完或已经离开这一页时，底部提示去清空。
+- 安卓和 iOS：各页收掉重复说明。首次教学改成一行，随手势换成「上滑收藏 / 下滑移走 / 左右切换」。相似对比的提示缩短。清空确认只说明会释放多少、删了不能恢复。菜单里不再标「默认」。印样表底部不再放操作说明。
+- iOS：播放中轻点也会露出「压缩」，和返回一起出现。印样表「取消收藏」的热区伸进系统底边，胶片少让出 12。买断托盘有「恢复购买」时，安全区上面只再留一点空隙。
+- 这次只发安卓，不附 iOS 安装包。iOS 仍从源码编译。
+
+---
+
+### Added
+
+- Android and iOS: video compress offers two presets. On the review page, a tap on an ordinary video shows Compress at the top right. In photo multi-select, if the selection includes an ordinary video, Compress sits in the middle and only those videos are compressed. The tray opens on Clear (1080p) and can switch to Compact (720p). One line shows the original size, the estimate, and how much it saves.
+- Android and iOS: confirming adds the videos to one global queue that compresses one at a time. Paging, zooming, and reviewing do not wait for it. The video being compressed cannot be swiped up or down. A progress capsule at the top opens the queue, where you can cancel the current item, remove ones that have not started, or stop the rest.
+- Android: Dolby Vision is kept as Dolby Vision when it can, otherwise as HLG. If HDR cannot be kept, the original stays.
+- iOS: 10-bit HDR is kept when the hardware can. The result is added back to the original user albums. The screen stays awake while the queue runs in the foreground, and compression continues in the background. If the system suspends it, finished items stay, and the rest can be resumed on return.
+
+### Fixed
+
+- Android: starting a compress no longer crashes because the foreground service type was filtered out.
+- iOS: while the compress confirm tray, the queue tray, or the unlock sheet is open, a left-edge swipe no longer takes the page underneath away. Leaving the page or switching photos clears those sheets.
+- iOS: opening a video no longer flashes play, back, compress, and the progress bar before they disappear.
+- iOS: the compress sheet’s panel, text, presets, and buttons enter together from the bottom. On the way out, the sheet stays above the dim scrim.
+
+### Changed
+
+- Android and iOS: a result is kept only when the duration matches and it saves at least 15%. Otherwise the partial file is deleted and the original stays. The name gains `_1080p` or `_720p`. The original moves to the trash, and space is freed only after the trash is emptied. Undo is available while you are still on that video. After a batch, or after you have left the page, a capsule offers to open the trash.
+- Android and iOS: repeated explanations are gone. The first tutorial is one line that changes with the gesture: swipe up to favorite, swipe down to move away, swipe sideways to switch. Similar-compare cues are shorter. Emptying the trash says how much will be freed and that it cannot be undone. Menus no longer mark a choice as Default. The contact sheet no longer carries operating instructions at the bottom.
+- iOS: a tap during playback also shows Compress, together with Back. On the contact sheet, Unfavorite’s hit area reaches into the system bottom inset, and the film yields 12 less. When the unlock tray includes Restore purchase, only a small gap remains above the safe area.
+- This release is Android only and does not include an iOS build. iOS is still built from source.
+
 ## [1.7.14] - 2026-11-29
 
 ### 新增
@@ -795,7 +841,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Dark "darkroom" design system with graceful degradation by API level and respect for the system animation scale.
 - No network permission; all state stored locally in DataStore.
 
-[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.14...HEAD
+[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.15...HEAD
+[1.7.15]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.14...v1.7.15
 [1.7.14]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.13...v1.7.14
 [1.7.13]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.12...v1.7.13
 [1.7.12]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.11...v1.7.12
