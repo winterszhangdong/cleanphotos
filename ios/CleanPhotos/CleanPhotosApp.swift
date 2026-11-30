@@ -20,7 +20,7 @@ struct CleanPhotosApp: App {
                 .environmentObject(library)
                 .environmentObject(entitlement)
                 .environmentObject(freedBytes)
-                .environmentObject(compressQueue)
+                .environment(\.compressQueue, compressQueue)
                 .environment(\.locale, languageStore.effectiveLocale)
                 .preferredColorScheme(.dark)
                 .tint(DarkroomColors.paper)

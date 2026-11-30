@@ -77,7 +77,7 @@ struct ReviewView: View {
     @GestureState private var dragLive = false
     @GestureState private var pinchLive = false
     @StateObject private var playback = PlaybackEngine()
-    @EnvironmentObject private var compressQueue: VideoCompressQueue
+    @Environment(\.compressQueue) private var compressQueue
     /// 这次进入清理页记住的静音。默认静音，不写盘。实况照片不改这个开关。
     @State private var playbackMuted = true
     @State private var transportShown = false
@@ -176,7 +176,7 @@ struct ReviewView: View {
             .ignoresSafeArea()
             .onAppear {
                 library.reviewActive = true
-                compressQueue.setReviewFocusedPhoto(session.currentPhoto?.id)
+                compressQueue?.setReviewFocusedPhoto(session.currentPhoto?.id)
                 stageMotion.onZoomedChanged = { zoomedPhoto = $0 }
                 if let id = startPhotoId, let seed { images.seed(id, seed) }
                 markSeenCurrent()
@@ -209,7 +209,7 @@ struct ReviewView: View {
                 drag.stop()
                 stageMotion.stop()
                 cueModel.stop()
-                compressQueue.setReviewFocusedPhoto(nil)
+                compressQueue?.setReviewFocusedPhoto(nil)
                 playbackHoldToken += 1
                 playback.release()
                 EmbeddedMotionCache.cancelPrefetch()
@@ -231,32 +231,10 @@ struct ReviewView: View {
                 PlayerHostPool.warm()
             }
             .onChange(of: session.currentKey) { _, _ in
-                compressQueue.setReviewFocusedPhoto(session.currentPhoto?.id)
+                compressQueue?.setReviewFocusedPhoto(session.currentPhoto?.id)
                 transportShown = false
                 if playbackSettled { loadCurrentPlayback() }
                 prepareSoon(size: size, insets: insets); markSeenCurrent(); resetZoom()
-            }
-            .onChange(of: compressQueue.lastAdoption?.generation) { _, _ in
-                guard let event = compressQueue.lastAdoption else { return }
-                let wasCurrent = (session.currentPhoto?.id == event.sourcePhoto.id)
-                session.replacePhoto(oldId: event.sourcePhoto.id, with: event.created)
-                prepare(size: size, insets: insets)
-                if wasCurrent {
-                    compressQueue.markAdoptedInReview(event.sourcePhoto.id)
-                    let zh = language.isChineseUI
-                    let saved = max(0, event.originalBytes - event.outputBytes)
-                    library.presentCompressedUndo(
-                        sourceId: event.sourcePhoto.id,
-                        sampleId: event.created.id,
-                        title: CompressCopy.doneSingleTitle(zh: zh, saved: FileSizeFormatter.format(saved)),
-                        subtitle: CompressCopy.doneSingleSubtitle(
-                            zh: zh,
-                            orig: FileSizeFormatter.format(event.originalBytes),
-                            out: FileSizeFormatter.format(event.outputBytes)
-                        )
-                    )
-                    loadCurrentPlayback()
-                }
             }
             .onChange(of: playbackMuted) { _, muted in playback.applyMute(remembered: muted) }
             .onChange(of: scenePhase) { _, phase in
@@ -269,6 +247,11 @@ struct ReviewView: View {
                     settled: playbackSettled && playbackHostPhotoId == session.currentPhoto?.id,
                     animationsEnabled: !reduceMotion
                 )
+                if let compressQueue {
+                    ReviewCompressAdoptionBridge(queue: compressQueue) { event in
+                        handleCompressAdoption(event, size: size, insets: insets)
+                    }
+                }
             }
             .onChange(of: dragLive) { _, live in if !live { DispatchQueue.main.async { dragCancelledIfNeeded(size: size) } } }
             .onChange(of: pinchLive) { _, live in if !live { DispatchQueue.main.async { pinchCancelledIfNeeded(size: size, insets: insets) } } }
@@ -688,9 +671,6 @@ struct ReviewView: View {
         let showCenter: Bool; let showPause: Bool; let showProgress: Bool; let showBack: Bool
         let motion: Bool; let muted: Bool
         let fileDuration: Bool
-        let compressRunningHere: Bool
-        let compressQueuedHere: Bool
-        let compressPercent: Int
         let size: CGSize; let insets: EdgeInsets; let locale: String
     }
 
@@ -704,36 +684,16 @@ struct ReviewView: View {
             let showProgress = decision.showProgress && library.activeUndo == nil && !tutorialVisible
             let showBack = decision.showBack
             let motion = isCurrentMotion(photo) && details && !tutorialVisible
-            let compressRunningHere = compressQueue.activeSourceId == photo.id
-            let compressQueuedHere = !compressRunningHere && compressQueue.isQueuedOrRunning(photo.id)
-            let compressPercent = compressRunningHere ? compressQueue.currentPercent : 0
-            let offerCompress = VideoCompressPlan.offersEntry(
-                isVideo: photo.isVideo,
-                isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
-                isTrashed: photo.isTrashed
-            )
-            let showCompress = VideoCompressPlan.showsReviewPill(
-                backVisible: showBack,
-                tutorial: tutorialVisible,
-                offered: offerCompress,
-                runningHere: compressRunningHere,
-                queuedHere: compressQueuedHere
-            )
             ReviewChromeAlphaHost(model: chromeAlpha) {
                 EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
                                             details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
                                             showCenter: showCenter,
                                             showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
                                             muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress,
-                                            compressRunningHere: compressRunningHere,
-                                            compressQueuedHere: compressQueuedHere,
-                                            compressPercent: compressPercent,
                                             size: size, insets: insets, locale: language.effectiveLocale.identifier)) {
                     chromeBody(photo, cells: cells, size: size, insets: insets, details: details,
                                showCenter: showCenter, showPause: decision.showPauseIcon,
-                               showProgress: showProgress, showBack: showBack, motion: motion,
-                               showCompress: showCompress, compressRunningHere: compressRunningHere,
-                               compressQueuedHere: compressQueuedHere, compressPercent: compressPercent)
+                               showProgress: showProgress, showBack: showBack, motion: motion)
                 }
                 .equatable()
             }
@@ -746,8 +706,7 @@ struct ReviewView: View {
     }
 
     private func chromeBody(_ photo: PhotoItem, cells: [DayCellState], size: CGSize, insets: EdgeInsets,
-                            details: Bool, showCenter: Bool, showPause: Bool, showProgress: Bool, showBack: Bool, motion: Bool,
-                            showCompress: Bool, compressRunningHere: Bool, compressQueuedHere: Bool, compressPercent: Int) -> some View {
+                            details: Bool, showCenter: Bool, showPause: Bool, showProgress: Bool, showBack: Bool, motion: Bool) -> some View {
             let land = size.width > size.height
             let zh = language.isChineseUI
             let bottom = insets.bottom + (land ? 20 : 32)
@@ -783,9 +742,7 @@ struct ReviewView: View {
                         .padding(.top, insets.top + (land ? 12 : 8))
                         .opacity(tutorialVisible ? 0 : 1)
                         .allowsHitTesting(false)
-                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown, showShuffle: showShuffle,
-                           showCompress: showCompress, compressRunningHere: compressRunningHere,
-                           compressQueuedHere: compressQueuedHere, compressPercent: compressPercent)
+                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown, showShuffle: showShuffle)
                         .padding(.leading, land ? 40 - 12 + insets.leading : 0)
                         .padding(.trailing, land ? 24 - 12 + insets.trailing : 0)
                         .padding(.top, land ? 12 : 12)
@@ -852,40 +809,57 @@ struct ReviewView: View {
     }
 
     /// .rv-top：40pt 玻璃返回 + 日期 15/20 500 + mono 10.5「星期 · 时间」相纸白 66%。
-    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool, showShuffle: Bool,
-                        showCompress: Bool, compressRunningHere: Bool, compressQueuedHere: Bool, compressPercent: Int) -> some View {
-        ZStack {
+    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool, showShuffle: Bool) -> some View {
+        let offerCompress = VideoCompressPlan.offersEntry(
+            isVideo: photo.isVideo,
+            isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
+            isTrashed: photo.isTrashed
+        )
+        return ZStack {
             HStack {
                 ReviewBackButton(shown: showBack) { close() }
                     .frame(width: 40, height: 40)
                     .accessibilityLabel(Text(L10n.string("cd_back", locale: language.effectiveLocale)))
                     .accessibilityIdentifier("review-back")
                 Spacer()
-                if showShuffle && (motion || showCompress) {
+                if let compressQueue {
+                    ReviewTopBarTrailingSlot(
+                        queue: compressQueue,
+                        photo: photo,
+                        showBack: showBack,
+                        tutorialVisible: tutorialVisible,
+                        offerCompress: offerCompress,
+                        motion: motion,
+                        showShuffle: showShuffle,
+                        chinese: language.isChineseUI,
+                        onShuffle: { triggerShuffleDay() },
+                        onReplayMotion: {
+                            playback.replayMotion()
+                            showDetails = false
+                        },
+                        onPresentCompress: {
+                            compressQueue.presentConfirm(photos: [photo], origin: .review, scope: unlockScope)
+                        }
+                    )
+                } else if showShuffle && motion {
                     HStack(spacing: 8) {
                         ToolIconButton(icon: .dice, glass: true, diameter: 40) {
                             triggerShuffleDay()
                         }
                         .accessibilityLabel(Text(RandomDayCopy.anotherDay(zh: language.isChineseUI)))
                         .accessibilityIdentifier("review-shuffle-day")
-                        if showCompress {
-                            compressPill(photo, runningHere: compressRunningHere, queuedHere: compressQueuedHere, percent: compressPercent)
-                        } else if motion {
-                            PlaybackMotionPill(
-                                title: PlaybackCopy.motion(zh: language.isChineseUI),
-                                label: PlaybackCopy.replay(zh: language.isChineseUI)
-                            ) {
-                                playback.replayMotion()
-                                showDetails = false
-                            }
+                        PlaybackMotionPill(
+                            title: PlaybackCopy.motion(zh: language.isChineseUI),
+                            label: PlaybackCopy.replay(zh: language.isChineseUI)
+                        ) {
+                            playback.replayMotion()
+                            showDetails = false
                         }
                     }
                 } else if showShuffle {
                     ReviewShufflePill(title: RandomDayCopy.anotherDay(zh: language.isChineseUI)) {
                         triggerShuffleDay()
                     }
-                } else if showCompress {
-                    compressPill(photo, runningHere: compressRunningHere, queuedHere: compressQueuedHere, percent: compressPercent)
                 } else if motion {
                     PlaybackMotionPill(
                         title: PlaybackCopy.motion(zh: language.isChineseUI),
@@ -995,25 +969,32 @@ struct ReviewView: View {
         return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
     }
 
-    private func compressPill(_ photo: PhotoItem, runningHere: Bool, queuedHere: Bool, percent: Int) -> some View {
-        ReviewCompressPill(
-            isRunningHere: runningHere,
-            isQueuedHere: queuedHere,
-            percent: percent,
-            chinese: language.isChineseUI
-        ) {
-            if runningHere || queuedHere {
-                compressQueue.openDrawer()
-            } else {
-                compressQueue.presentConfirm(photos: [photo], origin: .review, scope: unlockScope)
-            }
+    private func handleCompressAdoption(_ event: CompressAdoptionEvent, size: CGSize, insets: EdgeInsets) {
+        let wasCurrent = (session.currentPhoto?.id == event.sourcePhoto.id)
+        session.replacePhoto(oldId: event.sourcePhoto.id, with: event.created)
+        prepare(size: size, insets: insets)
+        if wasCurrent {
+            compressQueue?.markAdoptedInReview(event.sourcePhoto.id)
+            let zh = language.isChineseUI
+            let saved = max(0, event.originalBytes - event.outputBytes)
+            library.presentCompressedUndo(
+                sourceId: event.sourcePhoto.id,
+                sampleId: event.created.id,
+                title: CompressCopy.doneSingleTitle(zh: zh, saved: FileSizeFormatter.format(saved)),
+                subtitle: CompressCopy.doneSingleSubtitle(
+                    zh: zh,
+                    orig: FileSizeFormatter.format(event.originalBytes),
+                    out: FileSizeFormatter.format(event.outputBytes)
+                )
+            )
+            loadCurrentPlayback()
         }
     }
 
     private func dragGesture(size: CGSize, insets: EdgeInsets) -> some Gesture {
         DragGesture(minimumDistance: ReviewTokens.touchSlop, coordinateSpace: .global)
             .onChanged { v in
-                let isCompressingCurrent = session.currentPhoto.map { compressQueue.activeSourceId == $0.id } ?? false
+                let isCompressingCurrent = session.currentPhoto.map { compressQueue?.activeSourceId == $0.id } ?? false
                 let t = v.translation
                 if pinched { return } // 这次触摸里捏合过：单指位移交给缩放
                 if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: t) { return }
@@ -1033,7 +1014,7 @@ struct ReviewView: View {
                 update(t, size: size)
             }
             .onEnded { v in
-                let isCompressingCurrent = session.currentPhoto.map { compressQueue.activeSourceId == $0.id } ?? false
+                let isCompressingCurrent = session.currentPhoto.map { compressQueue?.activeSourceId == $0.id } ?? false
                 if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: v.translation) { return }
                 // 方向已经定过时，最后一段只出现在 onEnded 的 translation 里，也要并进 dx/dy 再判定。
                 switch ReviewGestureEnd.finish(pinched: pinched, axis: endAxis, translation: v.translation, panBase: panBase) {
@@ -1261,7 +1242,7 @@ struct ReviewView: View {
 
     /// 读屏自定义操作：和过阈值松手走同一条路径（离场 + 撤回条）。
     private func a11ySwipe(up: Bool, size: CGSize, insets: EdgeInsets) {
-        guard !session.isOnSummary, let photo = session.currentPhoto, compressQueue.activeSourceId != photo.id else { return }
+        guard !session.isOnSummary, let photo = session.currentPhoto, compressQueue?.activeSourceId != photo.id else { return }
         hideDetails()
         trigger(photo, up: up, vy: up ? -1500 : 1500, size: size, insets: insets)
     }
@@ -1274,7 +1255,7 @@ struct ReviewView: View {
     }
 
     private func trigger(_ photo: PhotoItem, up: Bool, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
-        guard compressQueue.activeSourceId != photo.id else {
+        guard compressQueue?.activeSourceId != photo.id else {
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             axis = nil
             chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
@@ -2516,5 +2497,88 @@ private struct ReviewShufflePill: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("review-shuffle-day")
+    }
+}
+
+/// 隔离清理页右上角「压缩 / 队列 / 百分比」与随机一天、动态照片的槽位订阅，避免压缩进度刷新触发整页重算。
+private struct ReviewTopBarTrailingSlot: View {
+    @ObservedObject var queue: VideoCompressQueue
+    let photo: PhotoItem
+    let showBack: Bool
+    let tutorialVisible: Bool
+    let offerCompress: Bool
+    let motion: Bool
+    let showShuffle: Bool
+    let chinese: Bool
+    let onShuffle: () -> Void
+    let onReplayMotion: () -> Void
+    let onPresentCompress: () -> Void
+
+    var body: some View {
+        let runningHere = queue.activeSourceId == photo.id
+        let queuedHere = !runningHere && queue.isQueuedOrRunning(photo.id)
+        let percent = runningHere ? queue.currentPercent : 0
+        let showCompress = VideoCompressPlan.showsReviewPill(
+            backVisible: showBack,
+            tutorial: tutorialVisible,
+            offered: offerCompress,
+            runningHere: runningHere,
+            queuedHere: queuedHere
+        )
+
+        if showShuffle && (motion || showCompress) {
+            HStack(spacing: 8) {
+                ToolIconButton(icon: .dice, glass: true, diameter: 40, action: onShuffle)
+                    .accessibilityLabel(Text(RandomDayCopy.anotherDay(zh: chinese)))
+                    .accessibilityIdentifier("review-shuffle-day")
+                if showCompress {
+                    compressPill(runningHere: runningHere, queuedHere: queuedHere, percent: percent)
+                } else if motion {
+                    PlaybackMotionPill(
+                        title: PlaybackCopy.motion(zh: chinese),
+                        label: PlaybackCopy.replay(zh: chinese),
+                        action: onReplayMotion
+                    )
+                }
+            }
+        } else if showShuffle {
+            ReviewShufflePill(title: RandomDayCopy.anotherDay(zh: chinese), action: onShuffle)
+        } else if showCompress {
+            compressPill(runningHere: runningHere, queuedHere: queuedHere, percent: percent)
+        } else if motion {
+            PlaybackMotionPill(
+                title: PlaybackCopy.motion(zh: chinese),
+                label: PlaybackCopy.replay(zh: chinese),
+                action: onReplayMotion
+            )
+        }
+    }
+
+    private func compressPill(runningHere: Bool, queuedHere: Bool, percent: Int) -> some View {
+        ReviewCompressPill(
+            isRunningHere: runningHere,
+            isQueuedHere: queuedHere,
+            percent: percent,
+            chinese: chinese
+        ) {
+            if runningHere || queuedHere {
+                queue.openDrawer()
+            } else {
+                onPresentCompress()
+            }
+        }
+    }
+}
+
+private struct ReviewCompressAdoptionBridge: View {
+    @ObservedObject var queue: VideoCompressQueue
+    let onAdopt: (CompressAdoptionEvent) -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: queue.lastAdoption?.generation) { _, _ in
+                guard let event = queue.lastAdoption else { return }
+                onAdopt(event)
+            }
     }
 }

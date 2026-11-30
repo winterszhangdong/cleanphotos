@@ -18,9 +18,13 @@ enum VideoCompressor {
         case ready(VideoCompressMediaFacts, AVAsset)
     }
 
-    static func supportsHevcEncode() -> Bool {
+    private static let hevcEncodeSupported: Bool = {
         AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality) ||
             VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    }()
+
+    static func supportsHevcEncode() -> Bool {
+        hevcEncodeSupported
     }
 
     static func supportsHevc10BitHdrEncode() -> Bool {
@@ -56,9 +60,7 @@ enum VideoCompressor {
             guard duration.isFinite, duration > 0 else { return .unsupported }
             let tracks = try await av.loadTracks(withMediaType: .video)
             guard let track = tracks.first else { return .unsupported }
-            let natural = try await track.load(.naturalSize)
-            let preferred = try await track.load(.preferredTransform)
-            let nominal = try await track.load(.nominalFrameRate)
+            let (natural, preferred, nominal) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
             let formatDescriptions = (try? await track.load(.formatDescriptions)) ?? []
 
             let affine = VideoCompressAffine(
@@ -160,8 +162,7 @@ enum VideoCompressor {
         guard duration.isNumeric, duration.seconds > 0 else { throw VideoCompressWriteError.unsupported }
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         guard let videoTrack = videoTracks.first else { throw VideoCompressWriteError.unsupported }
-        let natural = try await videoTrack.load(.naturalSize)
-        let preferred = try await videoTrack.load(.preferredTransform)
+        let (natural, preferred) = try await videoTrack.load(.naturalSize, .preferredTransform)
         let mapped = VideoCompressGeometry.outputTransform(
             naturalWidth: Double(natural.width),
             naturalHeight: Double(natural.height),

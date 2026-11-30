@@ -1,7 +1,19 @@
 import AVFoundation
 import Foundation
 import Photos
+import SwiftUI
 import UIKit
+
+private struct CompressQueueKey: EnvironmentKey {
+    static let defaultValue: VideoCompressQueue? = nil
+}
+
+extension EnvironmentValues {
+    var compressQueue: VideoCompressQueue? {
+        get { self[CompressQueueKey.self] }
+        set { self[CompressQueueKey.self] = newValue }
+    }
+}
 
 enum CompressOrigin: Equatable, Sendable {
     case review
@@ -20,8 +32,8 @@ enum CompressQueueStatus: Equatable, Sendable {
 struct CompressQueueEntry: Identifiable, Equatable {
     let id: String
     let photo: PhotoItem
-    let filename: String
-    let byteSize: Int64
+    var filename: String
+    var byteSize: Int64
     let preset: VideoCompressPreset
     let origin: CompressOrigin
     var status: CompressQueueStatus
@@ -57,6 +69,8 @@ struct CompressErrorEvent: Equatable {
 
 struct CompressConfirmInspection: Equatable {
     var requests: [VideoCompressPlan.Request]
+    var summary: VideoCompressPlan.PreviewSummary
+    var singleFilename: String?
     var notOnDeviceCount: Int
     var unsupportedCount: Int
 }
@@ -66,6 +80,7 @@ struct CompressConfirmRequest: Identifiable {
     let photos: [PhotoItem]
     let origin: CompressOrigin
     let scope: UnlockPresentationScope
+    let initialFilename: String?
     var inspection: CompressConfirmInspection?
     let onEnqueued: () -> Void
 }
@@ -73,12 +88,35 @@ struct CompressConfirmRequest: Identifiable {
 /// 全局串行视频压缩队列。离开清理页或切回照片页不中断任务；前台常亮，切后台申请系统窗口，到期保留已完成项并可续传。
 @MainActor
 final class VideoCompressQueue: ObservableObject {
+    /// 确认托盘呈现状态拆出，开关与异步预估更新不触发 `VideoCompressQueue` 订阅者重算。
+    @MainActor
+    final class ConfirmPresentation: ObservableObject {
+        @Published fileprivate(set) var request: CompressConfirmRequest?
+    }
+
+    /// 队列抽屉显隐拆出，打开/关闭不广播给底层页面或无关浮层。
+    @MainActor
+    final class DrawerPresentation: ObservableObject {
+        @Published fileprivate(set) var isOpen: Bool = false
+    }
+
     @Published private(set) var entries: [CompressQueueEntry] = []
-    @Published var drawerOpen: Bool = false
-    @Published var confirmRequest: CompressConfirmRequest?
     @Published private(set) var lastAdoption: CompressAdoptionEvent?
     @Published private(set) var completionBanner: CompressCompletionBanner?
     @Published private(set) var lastError: CompressErrorEvent?
+
+    let confirmPresentation = ConfirmPresentation()
+    let drawerPresentation = DrawerPresentation()
+
+    var confirmRequest: CompressConfirmRequest? {
+        get { confirmPresentation.request }
+        set { confirmPresentation.request = newValue }
+    }
+
+    var drawerOpen: Bool {
+        get { drawerPresentation.isOpen }
+        set { drawerPresentation.isOpen = newValue }
+    }
 
     private weak var library: PhotoLibraryService?
     private var inspectTask: Task<Void, Never>?
@@ -195,22 +233,30 @@ final class VideoCompressQueue: ObservableObject {
         let candidates = eligibleVideos(from: photos)
         guard !candidates.isEmpty else { return }
         inspectTask?.cancel()
+        let initialFilename: String? = candidates.count == 1
+            ? AssetSizeCache.shared.cachedInfo(candidates[0].id).flatMap { $0.originalFilename ?? $0.name }
+            : nil
         let request = CompressConfirmRequest(
             photos: candidates,
             origin: origin,
             scope: scope,
+            initialFilename: initialFilename,
             inspection: nil,
             onEnqueued: onEnqueued
         )
         let requestId = request.id
         confirmRequest = request
-        inspectTask = Task { [weak self] in
+        inspectTask = Task.detached(priority: .userInitiated) { [weak self] in
             var requests: [VideoCompressPlan.Request] = []
+            var singleFilename: String?
             var notOnDeviceCount = 0
             var unsupportedCount = 0
-            for photo in candidates {
+            for (index, photo) in candidates.enumerated() {
                 if Task.isCancelled { return }
                 let info = AssetSizeCache.shared.info(for: photo.asset)
+                if index == 0, candidates.count == 1 {
+                    singleFilename = info.originalFilename ?? info.name
+                }
                 let loaded = await VideoCompressor.load(photo.asset, byteSize: info.bytes)
                 switch loaded {
                 case .notOnDevice:
@@ -236,13 +282,17 @@ final class VideoCompressQueue: ObservableObject {
                 }
             }
             guard !Task.isCancelled else { return }
+            let summary = VideoCompressPlan.previewSummary(requests: requests)
+            let inspection = CompressConfirmInspection(
+                requests: requests,
+                summary: summary,
+                singleFilename: singleFilename,
+                notOnDeviceCount: notOnDeviceCount,
+                unsupportedCount: unsupportedCount
+            )
             await MainActor.run {
                 guard let self, var current = self.confirmRequest, current.id == requestId else { return }
-                current.inspection = CompressConfirmInspection(
-                    requests: requests,
-                    notOnDeviceCount: notOnDeviceCount,
-                    unsupportedCount: unsupportedCount
-                )
+                current.inspection = inspection
                 self.confirmRequest = current
             }
         }
@@ -282,13 +332,13 @@ final class VideoCompressQueue: ObservableObject {
         })
         let fresh = candidates.compactMap { photo -> CompressQueueEntry? in
             guard !activeIds.contains(photo.id) else { return nil }
-            let info = AssetSizeCache.shared.info(for: photo.asset)
-            let name = info.originalFilename ?? info.name ?? "Video"
+            let info = AssetSizeCache.shared.cachedInfo(photo.id)
+            let name = info?.originalFilename ?? info?.name ?? "Video"
             return CompressQueueEntry(
                 id: photo.id,
                 photo: photo,
                 filename: name,
-                byteSize: info.bytes,
+                byteSize: info?.bytes ?? 0,
                 preset: preset,
                 origin: origin,
                 status: pausedByBackground ? .paused : .pending
@@ -408,9 +458,21 @@ final class VideoCompressQueue: ObservableObject {
         if flag.isCancelled || Task.isCancelled { return .cancelled }
 
         let photo = entry.photo
-        let info = AssetSizeCache.shared.info(for: photo.asset)
+        let assetBox = UncheckedBox(photo.asset)
+        let prep = await Task.detached(priority: .userInitiated) { () -> (info: AssetSizeCache.Info, albumIds: [String]) in
+            let asset = assetBox.value
+            let info = AssetSizeCache.shared.info(for: asset)
+            let albumIds = VideoCompressor.userAlbumIds(for: asset)
+            return (info, albumIds)
+        }.value
+        if flag.isCancelled || Task.isCancelled { return .cancelled }
+
+        let info = prep.info
+        let resolvedName = info.originalFilename ?? info.name
+        if entry.byteSize != info.bytes || (resolvedName != nil && entry.filename == "Video") {
+            updateEntryMetadata(id: entry.id, filename: resolvedName ?? entry.filename, byteSize: info.bytes)
+        }
         let location = photo.asset.location?.coordinate
-        let albumIds = VideoCompressor.userAlbumIds(for: photo.asset)
         let source = VideoCompressSource(
             id: photo.id,
             creationDate: photo.asset.creationDate,
@@ -419,7 +481,7 @@ final class VideoCompressQueue: ObservableObject {
             originalFilename: info.originalFilename,
             appFavorite: library.favorites.contains(photo.id),
             systemFavorite: photo.asset.isFavorite,
-            userAlbumIds: albumIds
+            userAlbumIds: prep.albumIds
         )
         let loaded = await VideoCompressor.load(photo.asset, byteSize: info.bytes)
         let media: VideoCompressMedia
@@ -521,6 +583,12 @@ final class VideoCompressQueue: ObservableObject {
                 lastError = CompressErrorEvent(generation: eventGeneration, failure: failure)
             }
         }
+    }
+
+    private func updateEntryMetadata(id: String, filename: String, byteSize: Int64) {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[idx].filename = filename
+        entries[idx].byteSize = byteSize
     }
 
     private func updateStatus(id: String, status: CompressQueueStatus) {

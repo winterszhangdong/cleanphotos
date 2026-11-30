@@ -8,7 +8,7 @@ struct PhotosView: View {
     @EnvironmentObject private var language: LanguageStore
     @EnvironmentObject private var entitlement: EntitlementStore
     @EnvironmentObject private var freedBytes: FreedBytesStore
-    @EnvironmentObject private var compressQueue: VideoCompressQueue
+    @Environment(\.compressQueue) private var compressQueue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var reviewLaunch: ReviewLaunch?
     @Binding var hideTabBar: Bool
@@ -117,7 +117,7 @@ struct PhotosView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
-            .environmentObject(compressQueue)
+            .environment(\.compressQueue, compressQueue)
             .environment(\.unlockPresentationScope, .similarCompare)
             .darkroomUnlockOverlay(scope: .similarCompare)
             .darkroomCompressOverlay(scope: .similarCompare, isActive: true, hasBottomBar: false) {
@@ -822,7 +822,26 @@ struct PhotosView: View {
     }
 
     private var compressibleSelectedVideos: [PhotoItem] {
-        library.photosOrdered.filter { photo in
+        guard !selected.isEmpty else { return [] }
+        if selected.count * 4 < library.photosOrdered.count {
+            let matches: [PhotoItem] = selected.compactMap { id in
+                guard let photo = library.allById[id],
+                      !photo.isFavorite,
+                      VideoCompressPlan.offersEntry(
+                          isVideo: photo.isVideo,
+                          isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
+                          isTrashed: photo.isTrashed
+                      ) else { return nil }
+                return photo
+            }
+            return matches.sorted { lhs, rhs in
+                if lhs.creationDate != rhs.creationDate {
+                    return lhs.creationDate > rhs.creationDate
+                }
+                return lhs.id < rhs.id
+            }
+        }
+        return library.photosOrdered.filter { photo in
             selected.contains(photo.id) && VideoCompressPlan.offersEntry(
                 isVideo: photo.isVideo,
                 isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
@@ -872,7 +891,7 @@ struct PhotosView: View {
 
             if hasCompress {
                 Button {
-                    compressQueue.presentConfirm(photos: videos, origin: .batch, scope: .main) {
+                    compressQueue?.presentConfirm(photos: videos, origin: .batch, scope: .main) {
                         exitSelection()
                     }
                 } label: {

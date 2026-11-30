@@ -21,7 +21,7 @@ struct MainTabView: View {
     @EnvironmentObject private var language: LanguageStore
     @EnvironmentObject private var entitlement: EntitlementStore
     @EnvironmentObject private var freedBytes: FreedBytesStore
-    @EnvironmentObject private var compressQueue: VideoCompressQueue
+    @Environment(\.compressQueue) private var compressQueue
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var edgeBackVisibility = EdgeBackBackdrop.shared.visibility
@@ -157,7 +157,7 @@ struct MainTabView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
-            .environmentObject(compressQueue)
+            .environment(\.compressQueue, compressQueue)
             .environment(\.unlockPresentationScope, .review)
             .darkroomUnlockOverlay(scope: .review)
             .reduceMotionGate()
@@ -183,7 +183,7 @@ struct MainTabView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
-            .environmentObject(compressQueue)
+            .environment(\.compressQueue, compressQueue)
             .environment(\.unlockPresentationScope, .randomDay)
             .darkroomUnlockOverlay(scope: .randomDay)
             .reduceMotionGate()

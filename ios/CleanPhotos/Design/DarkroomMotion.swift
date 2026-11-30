@@ -1,6 +1,17 @@
+import QuartzCore
 import SwiftUI
 
 enum DarkroomMotion {
+    static let highRefreshRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+
+    static func standardTimingFunction() -> CAMediaTimingFunction {
+        CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+    }
+
+    static func accelerateTimingFunction() -> CAMediaTimingFunction {
+        CAMediaTimingFunction(controlPoints: 0.3, 0, 0.8, 0.15)
+    }
+
     static let micro: Double = 0.100
     static let short: Double = 0.150
     static let medium: Double = 0.280

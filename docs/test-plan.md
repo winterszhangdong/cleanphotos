@@ -146,7 +146,7 @@ Android 8–9 DATA → relativePath（relativePathFromData / normalizeRelativePa
 是否自动播放（iOS PlaybackRulesTests：视频和动态照片都不循环；动画开 = 自动播一次，动画关 = 不自动播）。中心键 / 返回跟播放控件 / 详情 / 单击分流 / 播完回到 0（PlaybackChromeTest）
 压缩计划（CompressVideoPlanTest：Clear 1080p≤60fps 与 Compact 720p≤30fps 两档尺寸与不放大、90/270 旋转先对调、奇数向下取偶、HEVC 与 H.264 码率及 10-bit HDR ×1.15、低码率封顶下调、已在框内且省不出 15% 则跳过、安卓杜比视界 8.4 优先原格式再选 HLG、HLG/PQ 保留原传递函数、无法保留 HDR 时跳过、时长偏差 ≤ max(500ms, 3%) 与体积压缩率 ≤ 85% `sizeAcceptable`、64MB 余量、`_1080p.mp4`/`_720p.mp4` 命名与两档预估汇总）
 压缩执行与队列（CompressVideoUseCaseTest & VideoCompressQueueTest，假的 Transcoder：两档预设透传、成功后收藏和看过迁到新 id 并返回原/新大小、原片进入垃圾桶；体积省不出 15% 返回 NotWorthwhile 且删半成品不动原片；拒绝/取消/时长不符时原片不动；队列串行逐条执行、去重、取消当前项不丢后续、移除等待项、停止剩余队列、单条与批量完成胶囊状态）
-iOS 压缩计划与编排（VideoCompressPlanTests、ReviewLedgerTests：Clear/Compact 两档、HEVC/H.264 码率、HDR 保留与降级、15% 省空间 `sizeAccepted`、时长校验；成功迁收藏/看过并 moveToTrash；省空间不足、失败、取消、时长不符、iCloud 无本地文件时不入库）
+iOS 压缩计划与编排（VideoCompressPlanTests、ReviewLedgerTests、BottomSheetMotionRulesTests：Clear/Compact 两档、HEVC/H.264 码率、HDR 保留与降级、15% 省空间 `sizeAccepted`、时长校验；抽屉进出场时长、收起位移余量与中途打断比例缩放；成功迁收藏/看过并 moveToTrash；省空间不足、失败、取消、时长不符、iCloud 无本地文件时不入库）
 真机样片验收（不进单测）：4K HEVC/H.264、iPhone 杜比视界 / HDR10、慢动作、竖屏旋转、低码率 1080p 触发 15% 拦截；核对 MP4 文件头及相册中拍摄日期、经纬度、iOS 原自定义相册保留完整，且「去清空」直达垃圾桶后空间真实释放
 ```
 

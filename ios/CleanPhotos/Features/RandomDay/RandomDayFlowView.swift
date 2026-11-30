@@ -10,7 +10,6 @@ struct RandomDayFlowView: View {
 
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
-    @EnvironmentObject private var compressQueue: VideoCompressQueue
 
     struct DrawnDay: Identifiable, Equatable {
         let id = UUID()

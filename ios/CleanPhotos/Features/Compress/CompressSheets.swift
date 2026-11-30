@@ -67,7 +67,7 @@ private struct CompressRing: View {
     }
 }
 
-/// 压缩确认托盘：展示高清/极致双预设和体积预估，按「开始压缩」入队。
+/// 压缩确认托盘：120Hz 原生底板托管，展示高清/极致双预设和体积预估，按「开始压缩」入队。
 struct CompressConfirmSheet: View {
     let request: CompressConfirmRequest?
     let chinese: Bool
@@ -75,59 +75,47 @@ struct CompressConfirmSheet: View {
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedPreset: VideoCompressPreset = .clear
-    @State private var heldRequest: CompressConfirmRequest?
+    @Environment(\.locale) private var locale
 
-    private var visible: Bool { request != nil }
+    var body: some View {
+        DarkroomBottomSheetHost(
+            isPresented: request != nil,
+            locale: locale,
+            reduceMotion: reduceMotion,
+            onDismiss: onDismiss
+        ) {
+            if let request {
+                CompressConfirmSheetContent(
+                    request: request,
+                    chinese: chinese,
+                    onConfirm: onConfirm,
+                    onDismiss: onDismiss
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(request != nil)
+    }
+}
 
-    private var sheetShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: DarkroomDimens.langSheetCorner,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: DarkroomDimens.langSheetCorner,
-            style: .continuous
-        )
+private struct CompressConfirmSheetContent: View {
+    let request: CompressConfirmRequest
+    let chinese: Bool
+    let onConfirm: (VideoCompressPreset) -> Void
+    let onDismiss: () -> Void
+
+    @State private var presetSelection: (requestId: UUID, preset: VideoCompressPreset)?
+
+    private var selectedPreset: VideoCompressPreset {
+        if let presetSelection, presetSelection.requestId == request.id {
+            return presetSelection.preset
+        }
+        return .clear
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if visible {
-                DarkroomColors.dialogScrim
-                    .ignoresSafeArea()
-                    .onTapGesture(perform: onDismiss)
-                    .transition(.opacity)
-            }
-
-            if visible, let active = request ?? heldRequest {
-                sheetContent(active)
-                    // 预估结果可能在进场途中插入，须继承托盘当前的位移，避免文字跳到终点。
-                    .geometryGroup()
-                    .transition(.move(edge: .bottom))
-                    .zIndex(1) // 收起时也保持在渐隐的暗幕上方。
-            }
-        }
-        .onChange(of: request?.id) { _, nextId in
-            if let request {
-                heldRequest = request
-            }
-            if nextId != nil {
-                selectedPreset = .clear
-            }
-        }
-        .onAppear {
-            if let request {
-                heldRequest = request
-            }
-            selectedPreset = .clear
-        }
-        .animation(reduceMotion ? nil : DarkroomMotion.standard, value: visible)
-    }
-
-    @ViewBuilder
-    private func sheetContent(_ request: CompressConfirmRequest) -> some View {
         let inspection = request.inspection
-        let summary = inspection.map { VideoCompressPlan.previewSummary(requests: $0.requests) }
+        let summary = inspection?.summary
         let estimate = summary?.estimates[selectedPreset]
         let clearEstimate = summary?.estimates[.clear]
         let compactEstimate = summary?.estimates[.compact]
@@ -177,7 +165,7 @@ struct CompressConfirmSheet: View {
                     ? clearEstimate?.totalEstimatedOutputBytes
                     : nil,
                 selected: selectedPreset == .clear,
-                onClick: { selectedPreset = .clear }
+                onClick: { presetSelection = (request.id, .clear) }
             )
 
             Spacer().frame(height: 8)
@@ -189,7 +177,7 @@ struct CompressConfirmSheet: View {
                     ? compactEstimate?.totalEstimatedOutputBytes
                     : nil,
                 selected: selectedPreset == .compact,
-                onClick: { selectedPreset = .compact }
+                onClick: { presetSelection = (request.id, .compact) }
             )
 
             if request.photos.count > 1, canStart, totalSkipped > 0 {
@@ -218,13 +206,6 @@ struct CompressConfirmSheet: View {
         .padding(.top, 18)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
-        .background {
-            sheetShape
-                .fill(DarkroomColors.tray)
-                .overlay(sheetShape.strokeBorder(DarkroomColors.rim2, lineWidth: 1))
-                .shadow(color: DarkroomColors.dialogShadow, radius: 24, y: -6)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     @ViewBuilder
@@ -232,33 +213,37 @@ struct CompressConfirmSheet: View {
         inspection: CompressConfirmInspection?,
         estimate: VideoCompressPlan.PresetEstimate?
     ) -> some View {
-        if let estimate,
-           estimate.runnableCount > 0, estimate.knownSizeCount > 0, estimate.totalOriginalBytes > 0 {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(FileSizeFormatter.format(estimate.totalOriginalBytes))
-                    .font(DarkroomFonts.plexMono(size: 13))
-                    .foregroundStyle(DarkroomColors.dim)
-                    .strikethrough()
-                Text(" → ")
-                    .font(DarkroomFonts.plexMono(size: 13))
-                    .foregroundStyle(DarkroomColors.dim)
-                Text(FileSizeFormatter.format(estimate.totalEstimatedOutputBytes))
-                    .font(DarkroomFonts.schibsted(size: 20, weight: .semibold))
-                    .foregroundStyle(DarkroomColors.paper)
-                Spacer(minLength: 8)
-                Text(CompressCopy.estimateFree(zh: chinese, sizeText: FileSizeFormatter.format(estimate.estimatedSavedBytes)))
-                    .font(DarkroomFonts.plexMono(size: 11))
-                    .foregroundStyle(DarkroomColors.dim)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-        } else {
-            Text(estimateStatus(inspection: inspection, estimate: estimate))
-                .font(DarkroomType.body)
-                .foregroundStyle(DarkroomColors.dim)
+        Group {
+            if let estimate,
+               estimate.runnableCount > 0, estimate.knownSizeCount > 0, estimate.totalOriginalBytes > 0 {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(FileSizeFormatter.format(estimate.totalOriginalBytes))
+                        .font(DarkroomFonts.plexMono(size: 13))
+                        .foregroundStyle(DarkroomColors.dim)
+                        .strikethrough()
+                    Text(" → ")
+                        .font(DarkroomFonts.plexMono(size: 13))
+                        .foregroundStyle(DarkroomColors.dim)
+                    Text(FileSizeFormatter.format(estimate.totalEstimatedOutputBytes))
+                        .font(DarkroomFonts.schibsted(size: 20, weight: .semibold))
+                        .foregroundStyle(DarkroomColors.paper)
+                    Spacer(minLength: 8)
+                    Text(CompressCopy.estimateFree(zh: chinese, sizeText: FileSizeFormatter.format(estimate.estimatedSavedBytes)))
+                        .font(DarkroomFonts.plexMono(size: 11))
+                        .foregroundStyle(DarkroomColors.dim)
+                }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+            } else {
+                Text(estimateStatus(inspection: inspection, estimate: estimate))
+                    .font(DarkroomType.body)
+                    .foregroundStyle(DarkroomColors.dim)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
         }
+        // 锁定最小行高，避免异步检查完从 13pt 提示切到 20pt 数字时托盘高度中途跳动。
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
     }
 
     private func estimateStatus(inspection: CompressConfirmInspection?, estimate: VideoCompressPlan.PresetEstimate?) -> String {
@@ -273,9 +258,7 @@ struct CompressConfirmSheet: View {
 
     private func buildEyebrow(request: CompressConfirmRequest) -> String {
         guard request.photos.count == 1 else { return "" }
-        let photo = request.photos[0]
-        let info = AssetSizeCache.shared.info(for: photo.asset)
-        let name = info.originalFilename ?? info.name ?? "—"
+        let name = request.initialFilename ?? request.inspection?.singleFilename ?? "—"
         guard let req = request.inspection?.requests.first else { return name }
         var parts = [name]
         if req.width > 0 && req.height > 0 {
@@ -323,6 +306,8 @@ private struct PresetOptionCard: View {
                     Text(subtitle)
                         .font(Font.custom("NotoSansSC-Regular", size: 12))
                         .foregroundStyle(DarkroomColors.dim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
 
                 Spacer(minLength: 8)
@@ -446,39 +431,34 @@ struct CompressQueuePill: View {
     }
 }
 
-/// 压缩队列底部抽屉：展示正在压、等待/暂停列表、已完成列表，并支持单条取消、移除等待项或停止剩余队列。
+/// 压缩队列底部抽屉：复用 120Hz 原生底板，展示正在压、等待/暂停列表、已完成列表，并支持单条取消、移除等待项或停止剩余队列。
 struct CompressQueueDrawer: View {
-    @ObservedObject var queue: VideoCompressQueue
+    let queue: VideoCompressQueue
+    let isOpen: Bool
     let chinese: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var sheetShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: DarkroomDimens.langSheetCorner,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: DarkroomDimens.langSheetCorner,
-            style: .continuous
-        )
-    }
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if queue.drawerOpen {
-                DarkroomColors.dialogScrim
-                    .ignoresSafeArea()
-                    .onTapGesture { queue.closeDrawer() }
-                    .transition(.opacity)
-
-                drawerContent
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        DarkroomBottomSheetHost(
+            isPresented: isOpen,
+            locale: locale,
+            reduceMotion: reduceMotion,
+            onDismiss: { queue.closeDrawer() }
+        ) {
+            CompressQueueDrawerContent(queue: queue, chinese: chinese)
         }
-        .animation(reduceMotion ? nil : DarkroomMotion.standard, value: queue.drawerOpen)
+        .ignoresSafeArea()
+        .allowsHitTesting(isOpen)
     }
+}
 
-    private var drawerContent: some View {
+private struct CompressQueueDrawerContent: View {
+    @ObservedObject var queue: VideoCompressQueue
+    let chinese: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(CompressCopy.drawerTitle(zh: chinese))
@@ -659,13 +639,6 @@ struct CompressQueueDrawer: View {
         .padding(.top, 18)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
-        .background {
-            sheetShape
-                .fill(DarkroomColors.tray)
-                .overlay(sheetShape.strokeBorder(DarkroomColors.rim2, lineWidth: 1))
-                .shadow(color: DarkroomColors.dialogShadow, radius: 24, y: -6)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     private func completedSubtitle(_ entry: CompressQueueEntry) -> String? {
@@ -765,22 +738,17 @@ struct CompressCompletionCapsule: View {
     }
 }
 
-/// 顶层挂载所有全局压缩浮层：顶部进度药丸、完成胶囊、失败 Toast、队列抽屉与作用域确认托盘。
+/// 顶层挂载所有全局压缩浮层：把订阅拆到各自叶视图，避免抽屉开关或进度变化带动宿主页面整棵重算。
 struct DarkroomCompressOverlayModifier: ViewModifier {
     let scope: UnlockPresentationScope
     let isActive: Bool
     let hasBottomBar: Bool
     let onGoToTrash: () -> Void
 
-    @EnvironmentObject private var queue: VideoCompressQueue
+    @Environment(\.compressQueue) private var queue
     @EnvironmentObject private var language: LanguageStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var chinese: Bool { language.isChineseUI }
-    private var scopedRequest: CompressConfirmRequest? {
-        guard let req = queue.confirmRequest, req.scope == scope else { return nil }
-        return req
-    }
     private var bottomPadding: CGFloat {
         hasBottomBar
             ? DarkroomDimens.navBottom + DarkroomDimens.navHeight + DarkroomDimens.undoAboveNav
@@ -790,63 +758,137 @@ struct DarkroomCompressOverlayModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if isActive, queue.showQueuePill, !queue.drawerOpen {
-                    CompressQueuePill(queue: queue, chinese: chinese)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 46)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                if isActive, let queue {
+                    CompressQueuePillOverlay(queue: queue, drawer: queue.drawerPresentation, chinese: chinese)
                 }
             }
             .overlay(alignment: .bottom) {
-                if isActive {
-                    VStack(spacing: 10) {
-                        if let error = queue.lastError,
-                           let text = CompressCopy.failure(error.failure, zh: chinese) {
-                            DarkToast(text: text)
-                                .padding(.horizontal, 24)
-                                .transition(.opacity)
-                                .task(id: error.generation) {
-                                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                                    guard !Task.isCancelled else { return }
-                                    queue.dismissError()
-                                }
-                        }
-                        if let banner = queue.completionBanner,
-                           !queue.isRunning,
-                           !queue.isPaused,
-                           !queue.drawerOpen {
-                            CompressCompletionCapsule(
-                                banner: banner,
-                                chinese: chinese,
-                                onGoToTrash: {
-                                    queue.dismissBanner()
-                                    onGoToTrash()
-                                },
-                                onDismiss: { queue.dismissBanner() }
-                            )
-                            .padding(.horizontal, DarkroomDimens.screenSide)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
+                if isActive, let queue {
+                    CompressFeedbackOverlay(
+                        queue: queue,
+                        drawer: queue.drawerPresentation,
+                        bottomPadding: bottomPadding,
+                        chinese: chinese,
+                        onGoToTrash: onGoToTrash
+                    )
+                }
+            }
+            .overlay {
+                if isActive, let queue {
+                    CompressQueueDrawerOverlay(queue: queue, drawer: queue.drawerPresentation, chinese: chinese)
+                }
+            }
+            .overlay {
+                if let queue {
+                    CompressConfirmSheetOverlay(
+                        presentation: queue.confirmPresentation,
+                        scope: scope,
+                        chinese: chinese,
+                        onConfirm: { preset in queue.confirmAndEnqueue(preset: preset) },
+                        onDismiss: { queue.dismissConfirm() }
+                    )
+                }
+            }
+    }
+}
+
+private struct CompressQueuePillOverlay: View {
+    @ObservedObject var queue: VideoCompressQueue
+    @ObservedObject var drawer: VideoCompressQueue.DrawerPresentation
+    let chinese: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var visible: Bool { queue.showQueuePill && !drawer.isOpen }
+
+    var body: some View {
+        Group {
+            if visible {
+                CompressQueuePill(queue: queue, chinese: chinese)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 46)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : DarkroomMotion.standard, value: visible)
+    }
+}
+
+private struct CompressFeedbackOverlay: View {
+    @ObservedObject var queue: VideoCompressQueue
+    @ObservedObject var drawer: VideoCompressQueue.DrawerPresentation
+    let bottomPadding: CGFloat
+    let chinese: Bool
+    let onGoToTrash: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showCompletion: Bool {
+        queue.completionBanner != nil && !queue.isRunning && !queue.isPaused && !drawer.isOpen
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let error = queue.lastError,
+               let text = CompressCopy.failure(error.failure, zh: chinese) {
+                DarkToast(text: text)
+                    .padding(.horizontal, 24)
+                    .transition(.opacity)
+                    .task(id: error.generation) {
+                        try? await Task.sleep(nanoseconds: 2_500_000_000)
+                        guard !Task.isCancelled else { return }
+                        queue.dismissError()
                     }
-                    .padding(.bottom, bottomPadding)
-                }
             }
-            .overlay {
-                if isActive {
-                    CompressQueueDrawer(queue: queue, chinese: chinese)
-                }
-            }
-            .overlay {
-                CompressConfirmSheet(
-                    request: scopedRequest,
+            if showCompletion, let banner = queue.completionBanner {
+                CompressCompletionCapsule(
+                    banner: banner,
                     chinese: chinese,
-                    onConfirm: { preset in queue.confirmAndEnqueue(preset: preset) },
-                    onDismiss: { queue.dismissConfirm() }
+                    onGoToTrash: {
+                        queue.dismissBanner()
+                        onGoToTrash()
+                    },
+                    onDismiss: { queue.dismissBanner() }
                 )
+                .padding(.horizontal, DarkroomDimens.screenSide)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .animation(reduceMotion ? nil : DarkroomMotion.standard, value: queue.showQueuePill)
-            .animation(reduceMotion ? nil : DarkroomMotion.standard, value: queue.completionBanner?.generation)
-            .animation(reduceMotion ? nil : DarkroomMotion.shortCurve, value: queue.lastError?.generation)
+        }
+        .padding(.bottom, bottomPadding)
+        .animation(reduceMotion ? nil : DarkroomMotion.standard, value: queue.completionBanner?.generation)
+        .animation(reduceMotion ? nil : DarkroomMotion.shortCurve, value: queue.lastError?.generation)
+    }
+}
+
+private struct CompressQueueDrawerOverlay: View {
+    let queue: VideoCompressQueue
+    @ObservedObject var drawer: VideoCompressQueue.DrawerPresentation
+    let chinese: Bool
+
+    var body: some View {
+        CompressQueueDrawer(queue: queue, isOpen: drawer.isOpen, chinese: chinese)
+    }
+}
+
+private struct CompressConfirmSheetOverlay: View {
+    @ObservedObject var presentation: VideoCompressQueue.ConfirmPresentation
+    let scope: UnlockPresentationScope
+    let chinese: Bool
+    let onConfirm: (VideoCompressPreset) -> Void
+    let onDismiss: () -> Void
+
+    private var scopedRequest: CompressConfirmRequest? {
+        guard let req = presentation.request, req.scope == scope else { return nil }
+        return req
+    }
+
+    var body: some View {
+        CompressConfirmSheet(
+            request: scopedRequest,
+            chinese: chinese,
+            onConfirm: onConfirm,
+            onDismiss: onDismiss
+        )
     }
 }
 

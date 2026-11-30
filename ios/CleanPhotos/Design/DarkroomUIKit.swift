@@ -38,6 +38,8 @@ enum DarkroomUIColors {
     static let label = UIColor(red: 0xD8/255, green: 0xCD/255, blue: 0xBA/255, alpha: 1)
     static let labelInk = UIColor(red: 0x2A/255, green: 0x22/255, blue: 0x1A/255, alpha: 1)
     static let printBorder = UIColor(red: 0xE6/255, green: 0xE0/255, blue: 0xD6/255, alpha: 1)
+    static let dialogScrim = UIColor(red: 0x0A/255, green: 0x09/255, blue: 0x08/255, alpha: 0.64)
+    static let dialogShadow = UIColor.black.withAlphaComponent(0.5)
 }
 
 /// UIKit 侧字体 token，PostScript 名称与 DarkroomType / Info.plist 注册一致。
