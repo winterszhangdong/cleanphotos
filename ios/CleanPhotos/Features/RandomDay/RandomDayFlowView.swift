@@ -5,10 +5,12 @@ import SwiftUI
 struct RandomDayFlowView: View {
     var initialCandidate: RandomDayCandidate? = nil
     var initialPlace: PlaceName? = nil
+    var onGoToTrash: @MainActor @Sendable () -> Void = {}
     let onClose: @MainActor @Sendable () -> Void
 
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
+    @EnvironmentObject private var compressQueue: VideoCompressQueue
 
     struct DrawnDay: Identifiable, Equatable {
         let id = UUID()
@@ -88,12 +90,14 @@ struct RandomDayFlowView: View {
                 .environment(\.reviewClose, ReviewCloseAction(
                     handler: { _, _ in returnToCover(drawn) },
                     immediate: { returnToCover(drawn) },
-                    returnToPhotos: onClose
+                    returnToPhotos: onClose,
+                    goToTrash: onGoToTrash
                 ))
                 .environment(\.reviewSharedEntry, false)
                 .environment(\.reviewTransitioning, false)
             }
         }
+        .darkroomCompressOverlay(scope: .randomDay, isActive: true, hasBottomBar: false, onGoToTrash: onGoToTrash)
         .onAppear {
             if phase == nil { startInitial() }
         }

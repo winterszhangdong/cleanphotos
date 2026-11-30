@@ -43,8 +43,14 @@ import com.winters.cleanphotos.fake.FakeReviewRepository
 import com.winters.cleanphotos.fake.FakeSeenStateRepository
 import com.winters.cleanphotos.core.coroutines.UptimeClock
 import com.winters.cleanphotos.fake.FakeUserPreferencesRepository
+import com.winters.cleanphotos.feature.compress.CompressAdoptionEvent
+import com.winters.cleanphotos.feature.compress.CompressOrigin
+import com.winters.cleanphotos.feature.compress.CompressQueueEntry
+import com.winters.cleanphotos.feature.compress.CompressQueueStatus
 import com.winters.cleanphotos.feature.compress.VideoCompressController
-import com.winters.cleanphotos.feature.compress.VideoCompressState
+import com.winters.cleanphotos.feature.compress.VideoCompressQueueState
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
+import com.winters.cleanphotos.domain.repository.VideoInspectResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import androidx.lifecycle.ViewModelStore
@@ -166,6 +172,8 @@ class ReviewViewModelTest {
         unmockkStatic(Uri::class)
     }
 
+    private var compressController = FakeVideoCompressController()
+
     private fun createViewModel(compute: CoroutineDispatcher = testDispatcher): ReviewViewModel {
         val favorite = FavoritePhotoUseCase(reviewRepository)
         val removeFavorite = RemoveFavoritePhotoUseCase(reviewRepository)
@@ -185,7 +193,7 @@ class ReviewViewModelTest {
             observeLibraryDayStateUseCase = ObserveLibraryDayStateUseCase(photoRepository, seen),
             locateMotionPhotoVideoUseCase = LocateMotionPhotoVideoUseCase(motionPhotos),
             operationQueue = ReviewOperationQueue(CoroutineScope(SupervisorJob() + testDispatcher)),
-            videoCompressController = IdleVideoCompressController(),
+            videoCompressController = compressController,
             uptimeClock = UptimeClock { now },
             computeDispatcher = compute,
             savedStateHandle = savedState,
@@ -815,6 +823,49 @@ class ReviewViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.summaries.containsKey("September 21, 2024"))
     }
+
+    @Test
+    fun `压缩当前视频禁止上下滑，留在同页完成时原位替换并给撤回，滑走完成则不拉回`() = runTest(testDispatcher) {
+        val v1 = TestPhotoData.createTestPhoto(101L, "2024-05-20").copy(mediaType = MediaType.Video, size = 10_000_000L)
+        val p2 = TestPhotoData.createTestPhoto(102L, "2024-05-20")
+        val v1New = v1.copy(id = 201L, size = 3_000_000L)
+        photoRepository.setPhotos(listOf(v1, p2))
+        compressController = FakeVideoCompressController()
+        val vm = createViewModel()
+        vm.initialize(101L, "NewestFirst", "AllPhotos", "AllPhotos")
+        advanceUntilIdle()
+
+        assertEquals(101L, compressController.focusedPhotoId)
+        vm.enqueueCompress(v1, CompressVideoPlan.Preset.Compact)
+        assertEquals(listOf(101L to CompressVideoPlan.Preset.Compact), compressController.enqueued)
+
+        compressController.mutableState.value = VideoCompressQueueState(
+            entries = listOf(CompressQueueEntry(v1, CompressVideoPlan.Preset.Compact, CompressOrigin.Review, CompressQueueStatus.Running(40))),
+        )
+        advanceUntilIdle()
+        assertEquals(101L, vm.uiState.value.compress.activeSourceId)
+        assertNull(vm.onSwipeDown(101L))
+
+        compressController.mutableState.value = VideoCompressQueueState(
+            entries = listOf(CompressQueueEntry(v1, CompressVideoPlan.Preset.Compact, CompressOrigin.Review, CompressQueueStatus.Succeeded(v1New, 10_000_000L, 3_000_000L))),
+            lastAdoption = CompressAdoptionEvent(1L, v1, v1New, 10_000_000L, 3_000_000L),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf(101L), compressController.adoptedInReviewIds)
+        assertEquals("p201", vm.uiState.value.currentKey)
+        assertEquals(true, vm.uiState.value.undo?.keepPage)
+
+        // 切走再完成时不把用户拉回原片
+        vm.onPageSettled("p102")
+        advanceUntilIdle()
+        val p2Replacement = p2.copy(id = 202L)
+        compressController.mutableState.value = VideoCompressQueueState(
+            lastAdoption = CompressAdoptionEvent(2L, v1New, p2Replacement, 3_000_000L, 1_500_000L),
+        )
+        advanceUntilIdle()
+        assertEquals("p102", vm.uiState.value.currentKey)
+        assertFalse(201L in compressController.adoptedInReviewIds)
+    }
 }
 
 /** 计算线程先按住。StateFlow 只交出最后一次 Core，空页那一帧不会建成界面状态。 */
@@ -841,8 +892,32 @@ private class HoldDispatcher(private val delegate: CoroutineDispatcher) : Corout
     }
 }
 
-private class IdleVideoCompressController : VideoCompressController {
-    override val state: StateFlow<VideoCompressState> = MutableStateFlow(VideoCompressState())
-    override fun start(photo: PhotoItem) = Unit
-    override fun cancel() = Unit
+private class FakeVideoCompressController : VideoCompressController {
+    val mutableState = MutableStateFlow(VideoCompressQueueState())
+    override val state: StateFlow<VideoCompressQueueState> = mutableState
+    val enqueued = mutableListOf<Pair<Long, CompressVideoPlan.Preset>>()
+    var focusedPhotoId: Long? = null
+    val adoptedInReviewIds = mutableListOf<Long>()
+
+    override suspend fun inspect(photos: List<PhotoItem>): List<VideoInspectResult> =
+        photos.map { VideoInspectResult(it, null) }
+
+    override fun enqueue(photos: List<PhotoItem>, preset: CompressVideoPlan.Preset, origin: CompressOrigin) {
+        photos.forEach { enqueued += it.id to preset }
+    }
+
+    override fun openDrawer() = Unit
+    override fun closeDrawer() = Unit
+    override fun cancelCurrent() = Unit
+    override fun removePending(photoId: Long) = Unit
+    override fun stopRemaining() = Unit
+    override fun dismissBanner() = Unit
+    override fun dismissError() = Unit
+    override fun setReviewFocusedPhoto(photoId: Long?) {
+        focusedPhotoId = photoId
+    }
+
+    override fun markAdoptedInReview(sourceId: Long) {
+        adoptedInReviewIds += sourceId
+    }
 }

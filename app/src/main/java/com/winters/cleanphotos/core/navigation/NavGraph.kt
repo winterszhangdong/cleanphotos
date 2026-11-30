@@ -19,6 +19,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -27,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,11 +43,16 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.winters.cleanphotos.core.design.BottomTab
 import com.winters.cleanphotos.core.design.DarkroomColors
+import com.winters.cleanphotos.core.design.Dimens
 import com.winters.cleanphotos.core.design.GlassBackdropHost
 import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.domain.model.PlaceName
 import com.winters.cleanphotos.feature.allphotos.AllPhotosRoute
+import com.winters.cleanphotos.feature.compress.CompressCompletionCapsule
+import com.winters.cleanphotos.feature.compress.CompressErrorToast
+import com.winters.cleanphotos.feature.compress.CompressQueueDrawer
+import com.winters.cleanphotos.feature.compress.CompressQueuePill
 import com.winters.cleanphotos.feature.contactsheet.ContactSheetRoute
 import com.winters.cleanphotos.feature.favorites.FavoritesRoute
 import com.winters.cleanphotos.feature.randomday.RandomDayRoute
@@ -65,6 +73,7 @@ fun NavGraph(
     val dock = remember { AppDockState() }
     val entry by navController.currentBackStackEntryAsState()
     val trashCount by shellViewModel.trashCount.collectAsStateWithLifecycle()
+    val compressState by shellViewModel.compressState.collectAsStateWithLifecycle()
     // 回到前台重新读图库（外部增删照片后不用重开 App）
     LifecycleResumeEffect(shellViewModel) {
         shellViewModel.onAppResumed()
@@ -286,6 +295,7 @@ fun NavGraph(
                 }
 
                 val current = entry
+                val dockVisible = current?.let { dock.configs[it.id]?.mode } == DockMode.Visible
                 AppDockBar(
                     dock = dock,
                     config = current?.let { dock.configs[it.id] },
@@ -293,6 +303,56 @@ fun NavGraph(
                     trashCount = trashCount,
                     onSelect = ::selectTab,
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+                CompressQueuePill(
+                    state = compressState,
+                    onOpenDrawer = shellViewModel::openCompressDrawer,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+                CompressCompletionCapsule(
+                    banner = compressState.completionBanner,
+                    onGoToTrash = {
+                        shellViewModel.dismissCompressBanner()
+                        if (navController.currentDestination?.route != NavRoutes.TRASH) {
+                            navController.navigate(NavRoutes.TRASH) {
+                                popUpTo(NavRoutes.ALL_PHOTOS) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onDismiss = shellViewModel::dismissCompressBanner,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(
+                            bottom = if (dockVisible) {
+                                Dimens.NavBottom + Dimens.NavHeight + Dimens.UndoAboveNav
+                            } else {
+                                Dimens.NavBottom
+                            },
+                        ),
+                )
+                CompressErrorToast(
+                    error = compressState.lastError,
+                    onDismiss = shellViewModel::dismissCompressError,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(
+                            bottom = if (dockVisible) {
+                                Dimens.NavBottom + Dimens.NavHeight + 20.dp
+                            } else {
+                                Dimens.NavBottom + 20.dp
+                            },
+                        ),
+                )
+                CompressQueueDrawer(
+                    visible = compressState.drawerOpen,
+                    state = compressState,
+                    onDismiss = shellViewModel::closeCompressDrawer,
+                    onCancelCurrent = shellViewModel::cancelCurrentCompress,
+                    onRemovePending = shellViewModel::removePendingCompress,
+                    onStopRemaining = shellViewModel::stopRemainingCompress,
                 )
               }
               }

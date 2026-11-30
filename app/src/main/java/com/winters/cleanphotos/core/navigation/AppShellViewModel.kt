@@ -8,6 +8,8 @@ import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
 import com.winters.cleanphotos.core.permission.PermissionChecker
 import com.winters.cleanphotos.domain.repository.PhotoRepository
 import com.winters.cleanphotos.domain.usecase.ObserveTrashSummaryUseCase
+import com.winters.cleanphotos.feature.compress.VideoCompressController
+import com.winters.cleanphotos.feature.compress.VideoCompressQueueState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -26,8 +28,11 @@ class AppShellViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val photoRepository: PhotoRepository,
     observeTrashSummaryUseCase: ObserveTrashSummaryUseCase,
+    private val videoCompressController: VideoCompressController,
     @DefaultDispatcher computeDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+    val compressState: StateFlow<VideoCompressQueueState> = videoCompressController.state
+
     val trashCount: StateFlow<Int> = observeTrashSummaryUseCase()
         .map { it.count }
         // 上游按全库照片筛垃圾桶，常驻的公共层不在主线程算
@@ -57,6 +62,20 @@ class AppShellViewModel @Inject constructor(
             }
         }
     }
+
+    fun openCompressDrawer() = videoCompressController.openDrawer()
+
+    fun closeCompressDrawer() = videoCompressController.closeDrawer()
+
+    fun cancelCurrentCompress() = videoCompressController.cancelCurrent()
+
+    fun removePendingCompress(photoId: Long) = videoCompressController.removePending(photoId)
+
+    fun stopRemainingCompress() = videoCompressController.stopRemaining()
+
+    fun dismissCompressBanner() = videoCompressController.dismissBanner()
+
+    fun dismissCompressError() = videoCompressController.dismissError()
 
     private companion object {
         const val TAG = "AppShellViewModel"

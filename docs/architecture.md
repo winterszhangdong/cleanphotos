@@ -11,7 +11,7 @@
 - Coroutines
 - Flow
 - Coil
-- Media3 1.11.1：`media3-exoplayer` 只播清理页和垃圾桶预览；`media3-transformer` 与 `media3-effect` 只把一条普通视频压到 1080p。不升版本，不加 INTERNET 权限。
+- Media3 1.11.1：`media3-exoplayer` 只播清理页和垃圾桶预览；`media3-transformer` 与 `media3-effect` 用于视频压缩（SDR 优先 HEVC，HDR 按设备能力保留动态范围）并配合 `InAppMp4Muxer` 写容器时间戳与地理坐标。不升版本，不加 INTERNET 权限。
 - MediaStore
 - DataStore
 - Hilt
@@ -213,7 +213,8 @@ com.example.photocleaner
 * `PlaybackSurface`：`AndroidView(TextureView)`，`isOpaque = false`。监听 `onVideoSizeChanged`（宽高 × 像素比；Media3 1.11 已在解码端转正），在叠层里按视频自己的比例 Fit 居中；尺寸未到或 `onRenderedFirstFrame` 之前 `graphicsLayer` alpha 为 0。不用 SurfaceView，否则去色、圆角、离场飞行带不走画面。未引入 `media3-ui-compose`，避免和 Compose BOM 2026.02.01 冲突。控件图标是 `DarkroomIcons` 的 Play（实心三角）/ Pause（两根实心条）/ Motion / SoundOn / SoundOff。
 * `PlaybackCenterButton` / `PlaybackProgressRow` / `MotionReplayPill` / `PlaybackAutoplay`：停稳后延迟 `PLAYBACK_START_DELAY` 再播。这段延迟里中心键不出现；系统关闭动画时不自动播，未开始直接显示。播放中单击只切换暂停键、进度行和返回的显隐，不改播放，日期和文件信息仍收着；点中心键才播放或暂停。拖动或点按进度，松手后从该位置直接开始播放，暂停和播完都一样，控件收回。底是实色 `DarkroomColors.Glass` 加 `GlassRim`，不走 `glassBlur`：TextureView 采不到背景。进度行在 chrome 层，自己的 pointerInput 里同时处理点按和拖动。进度行显示时，清理页文件信息行不再追加时长。静音是 `volume = 0f` 且不申请音频焦点；取消静音才 `handleAudioFocus = true`。动态照片 `ensureMuted` 恒为静音，不改 ViewModel 记住的开关。
 * 是否自动播放只看系统动画开关，视频和动态照片同一条，都是 `REPEAT_MODE_OFF`。视频 `STATE_ENDED` 时先 `pause` 再 `seekTo(0)`，`ended` 保持到下一次真正开播或用户拖进度。`started` 用来区分「还没开始」和「手势暂停」。
-* `Media3VideoCompressor` 由 Repository 调用，Composable 不碰 Transformer。按计划缩放到偶数尺寸，旋转烤进画面。同一条片子按顺序试到成功：缩放且声音原样（HDR 在 API 29+ 用 OpenGL 收到 SDR）；OpenGL 色彩转换失败且 API ≥ 31 时改用 MediaCodec 色调映射；音轨进不了 MP4 时改 AAC-LC 160kbps；编码器拒绝原时间戳时改固定帧率，仍不超过 60，时长保持播放时长。只有读到三星 SEF 慢动作元数据才展平。不内置软解。先写应用缓存，完成后再以 `IS_PENDING` 插入原来的文件夹；API 26–28 没有 `IS_PENDING`，用 `DATA` 写到原目录。失败或取消删掉缓存和未完成的行。
+* `VideoCodecCapabilities`：通过 `MediaCodecList` 和 Media3 的 HDR 编码条件区分硬件 HEVC、10-bit HLG、PQ 和杜比视界 8.4。
+* `Media3VideoCompressor` 由 Repository 调用，Composable 不碰 Transformer。按计划缩放到偶数尺寸，旋转烤进画面；通过 `InAppMp4Muxer.Factory` 把原始 `Mp4TimestampData` 与 `Mp4LocationData` 写入 MP4 文件头。降级梯子：优先 HEVC + KeepHdr → 失败时依次回退 OpenGL SDR 色调映射 → MediaCodec 色调映射（API ≥ 31）→ H.264 编码 → AAC-LC 160kbps 音轨 → 固定帧率，成功即停。只有读到三星 SEF 慢动作元数据才展平，不内置软解。先写应用缓存，完成后再以 `IS_PENDING` 插入原来的文件夹；API 26–28 用 `DATA` 写到原目录。失败、取消或省不出 15% 空间删掉缓存和未完成的行。
 
 ### core/navigation
 
@@ -432,11 +433,11 @@ MotionPhotoRepository（locate(photo): MotionPhotoVideo?）
 
 媒体与语言
   LocateMotionPhotoVideoUseCase（图片走 Repository；视频直接变成 PlaybackTarget.Video，不读文件）
-  CompressVideoUseCase（一条普通视频：转码、收藏和看过迁到新文件、原片移入垃圾桶。失败、取消、时长不符时原片不动）
+  CompressVideoUseCase（一条普通视频按指定预设转码、校验时长与 ≥15% 省空间底线、收藏和看过迁到新文件、原片移入垃圾桶。失败、取消、时长或体积不达标时原片不动）
   GetAppLanguageUseCase / SetAppLanguageUseCase
 ```
 
-iOS 不走 Media3。计划在 `VideoCompressPlan`，编排在 `VideoCompressJob`，导出在 `VideoCompressor`（AVAssetReader + AVAssetWriter，不用会放大的 1080p 预设）。新资产用 `PHAssetCreationRequest` 写入，原片走现有 `moveToTrash`。只申请一段后台时间，不加后台模式。
+iOS 不走 Media3。计划在 `VideoCompressPlan`，编排在 `VideoCompressJob`，导出在 `VideoCompressor`（`AVAssetReader` + `AVAssetWriter`：优先 10-bit HEVC 保留 HLG/PQ HDR，必要时回落 8-bit HEVC SDR，同时在文件头写入 `creationDate` 和 ISO-6709 `location`）。新资产用 `PHAssetCreationRequest` 写入并在同一次 `performChanges` 事务中加回原片所属的用户自定义相册，原片走现有 `moveToTrash`。全局串行队列与浮层由 `Features/Compress/VideoCompressQueue`（`RootView` 注入，`MainTabView` 承载全局浮层）管理；运行期间保活屏幕，切后台申请一段后台时间，中断后保留已完成项并支持回到前台继续剩余队列。
 
 ---
 
@@ -486,7 +487,7 @@ ReviewTutorial        首次教学
 * 清理页不用 `HorizontalPager`，也不用 `ui/photopager`。三页放在同一个 Box 里，每页用 `key(page.key)` 保持同一个组合节点，角色变化（下一张 → 当前 → 离场）不重建图片请求。
 * 左右翻页松手决定翻页后，`ReviewStageState` 先在本地切到目标页，再用 `onPageSettled` 通知 ViewModel；ViewModel 的序列异步重建，本地用单调序号判断是否要采用 ViewModel 的页（见 `docs/interaction.md`「快速连续滑动」）。
 * `ReviewViewModel` 在当前页变化时算出 `PlaybackTarget?` 和本次进入的静音状态，放进 `ReviewUiState`。视频立刻给出地址；图片先清空再异步识别，识别完若已不是当前页则丢弃。读失败打日志并当成静态图。ExoPlayer 留在 `ReviewScreen`。离场飞行和左右翻页都用 `playbackPinnedKey` 把播放器留在离开的那一页（左右滑时这一页会变成 Previous / Next，弹簧落定前继续画定格帧）。离场主体结束或横向弹簧落定后再交给新的当前页。没钉住时，只有 `engine.media` 和 `uiState.playback` 是同一个目标、并且地址就是这一页，才把 TextureView 挂上去。
-* 压缩挂在进程级控制器和前台服务上，不跟清理页 ViewModel 一起取消。API 35+ 的前台服务类型是 `mediaProcessing`，API 34 是 `dataSync`，更低版本是普通前台服务。清单声明 `FOREGROUND_SERVICE` 以及 34/35 的类型权限，另有 `POST_NOTIFICATIONS`（13+ 在压缩确认后申请，见权限设计）。轨道信息在开压时用提取器读，不进网格的 `PhotoItem` 查询。成功后账本原位换成新视频。
+* 全局视频压缩队列与前台服务在 `feature/compress/`（`ForegroundVideoCompressController` + `VideoCompressService` + `CompressSheets`），脱离具体页面生命周期。`AppShellViewModel` 与 `NavGraph` 在公共层渲染顶部悬浮队列胶囊、队列抽屉与批量/切页完成后的「去清空」闭环胶囊。API 35+ 的前台服务类型是 `mediaProcessing`，API 34 是 `dataSync`，更低版本是普通前台服务。清单声明 `FOREGROUND_SERVICE` 以及 34/35 的类型权限，另有 `POST_NOTIFICATIONS`（13+ 在压缩确认后申请，见权限设计）。轨道信息在打开确认托盘与开压时用提取器读，不进网格的 `PhotoItem` 查询。压缩期间不锁清理页左右翻页与缩放，仅禁止当前压缩项的上下滑；成功后单条在清理页内原位无感替换成新视频。
 * iOS 清理页左右位移在 `ReviewDragModel`，不写在 `ReviewView` 的 `@State` 上。手指移动和落定弹簧只让 `HorizontalFollow` 改已经画好的图层（`visualEffect` 平移 + 邻页亮度），进度条和顶栏不跟着重算。翻页先换下标，再用 `ReviewPageShift` 把位移接上，弹簧收回 0。返回钮的模糊在进入清理页时建好并 `isHidden`，点开详情只改透明度；文件名和大小在翻到这张时预取。单击抬手后再等 120ms 才切换详情或播放控件。这 120ms 里若认成双击或开始拖动就取消。已经出现之后，双击仍把这一下无动画撤回去。安卓仍等系统双击超时。
 * iOS 图库还在分批读取时，照片页和收藏页先不进入清理，避免会话停在首屏那一批。
 

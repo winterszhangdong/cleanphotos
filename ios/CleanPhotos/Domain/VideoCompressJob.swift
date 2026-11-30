@@ -6,17 +6,18 @@ enum VideoCompressWriteError: Error, Equatable {
     case failed
 }
 
-enum VideoCompressFailure: Error, Equatable {
+enum VideoCompressFailure: Error, Equatable, Sendable {
     case notOnDevice
     case unsupported
     case alreadySmall
+    case notWorthwhile
     case notEnoughSpace
     case durationMismatch
     case cancelled
     case failed
 }
 
-struct VideoCompressSource: Equatable {
+struct VideoCompressSource: Equatable, Sendable {
     var id: String
     var creationDate: Date?
     var latitude: Double?
@@ -24,40 +25,58 @@ struct VideoCompressSource: Equatable {
     var originalFilename: String?
     var appFavorite: Bool
     var systemFavorite: Bool
+    var userAlbumIds: [String] = []
 }
 
-struct VideoCompressMediaFacts: Equatable {
+struct VideoCompressMediaFacts: Equatable, Sendable {
     var width: Int
     var height: Int
     /// 播放帧率。nil 或 ≤0 按 30。
     var framesPerSecond: Double?
     var byteSize: Int64
     var duration: TimeInterval
+    var isHdr: Bool = false
+    var hdrTransfer: VideoHdrTransfer = .sdr
+    var isDolbyVision: Bool = false
+    var supportsHevcEncode: Bool = true
+    var supportsHevc10BitHdr: Bool = true
 }
 
-enum VideoCompressMedia: Equatable {
+enum VideoCompressMedia: Equatable, Sendable {
     case notOnDevice
     case unsupported
     case ready(VideoCompressMediaFacts)
 }
 
-struct VideoCompressSaveRequest: Equatable {
+struct VideoCompressSaveRequest: Equatable, Sendable {
     var fileURL: URL
     var filename: String
     var creationDate: Date?
     var latitude: Double?
     var longitude: Double?
     var systemFavorite: Bool
+    var userAlbumIds: [String] = []
 }
 
-/// 假 writer 能测的编排：成功才收藏、记看过、移入垃圾桶；失败、取消、时长不符、不在本机则都不做。
+struct VideoCompressJobOutput: Equatable, Sendable {
+    var localIdentifier: String
+    var originalBytes: Int64
+    var outputBytes: Int64
+}
+
+/// 假 writer 能测的编排：通过时长与至少省 15% 空间双校验才入库，成功才收藏、记看过、移入垃圾桶。
 enum VideoCompressJob {
     @MainActor
     static func run(
         source: VideoCompressSource,
         media: VideoCompressMedia,
+        preset: VideoCompressPreset = .clear,
         freeBytes: Int64,
         makeTemp: () -> URL,
+        fileSize: (URL) -> Int64 = { url in
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+            return Int64(values?.fileSize ?? 0)
+        },
         write: (_ plan: VideoCompressPlan.Output, _ url: URL, _ onProgress: @escaping @Sendable (Double) -> Void) async throws -> TimeInterval,
         save: (VideoCompressSaveRequest) async throws -> String,
         addFavorite: (String) -> Void,
@@ -66,7 +85,7 @@ enum VideoCompressJob {
         deleteFile: (URL) -> Void,
         isCancelled: () -> Bool,
         onProgress: @escaping @Sendable (Double) -> Void
-    ) async -> Result<String, VideoCompressFailure> {
+    ) async -> Result<VideoCompressJobOutput, VideoCompressFailure> {
         if isCancelled() { return .failure(.cancelled) }
         let facts: VideoCompressMediaFacts
         switch media {
@@ -80,22 +99,29 @@ enum VideoCompressJob {
         guard facts.duration > 0, facts.duration.isFinite, facts.width > 0, facts.height > 0 else {
             return .failure(.unsupported)
         }
-        let plan = VideoCompressPlan.output(
-            width: facts.width,
-            height: facts.height,
-            framesPerSecond: facts.framesPerSecond,
-            byteSize: facts.byteSize,
-            duration: facts.duration
+        let decision = VideoCompressPlan.decide(
+            VideoCompressPlan.Request(
+                width: facts.width,
+                height: facts.height,
+                framesPerSecond: facts.framesPerSecond,
+                byteSize: facts.byteSize,
+                duration: facts.duration,
+                isHdr: facts.isHdr,
+                hdrTransfer: facts.hdrTransfer,
+                isDolbyVision: facts.isDolbyVision,
+                preset: preset,
+                supportsHevcEncode: facts.supportsHevcEncode,
+                supportsHevc10BitHdr: facts.supportsHevc10BitHdr
+            )
         )
-        if VideoCompressPlan.shouldSkip(
-            width: facts.width,
-            height: facts.height,
-            byteSize: facts.byteSize,
-            duration: facts.duration,
-            output: plan
-        ) {
+        let plan: VideoCompressPlan.Output
+        switch decision {
+        case .proceed(let resolved):
+            plan = resolved
+        case .alreadySmall:
             return .failure(.alreadySmall)
         }
+
         let estimate = VideoCompressPlan.estimatedBytes(videoBitrate: plan.videoBitrate, duration: facts.duration)
         guard VideoCompressPlan.hasRoom(freeBytes: freeBytes, estimated: estimate) else {
             return .failure(.notEnoughSpace)
@@ -129,13 +155,23 @@ enum VideoCompressJob {
             deleteFile(url)
             return .failure(.durationMismatch)
         }
+        let outputBytes = fileSize(url)
+        guard outputBytes > 0 else {
+            deleteFile(url)
+            return .failure(.failed)
+        }
+        guard VideoCompressPlan.sizeAccepted(originalBytes: facts.byteSize, outputBytes: outputBytes) else {
+            deleteFile(url)
+            return .failure(.notWorthwhile)
+        }
         let request = VideoCompressSaveRequest(
             fileURL: url,
-            filename: VideoCompressPlan.outputFilename(source.originalFilename),
+            filename: VideoCompressPlan.outputFilename(source.originalFilename, preset: preset),
             creationDate: source.creationDate,
             latitude: source.latitude,
             longitude: source.longitude,
-            systemFavorite: source.systemFavorite
+            systemFavorite: source.systemFavorite,
+            userAlbumIds: source.userAlbumIds
         )
         let newId: String
         do {
@@ -154,6 +190,7 @@ enum VideoCompressJob {
         if source.appFavorite { addFavorite(newId) }
         markSeen(newId)
         moveToTrash(source.id)
-        return .success(newId)
+        let effectiveOrig = facts.byteSize > 0 ? facts.byteSize : outputBytes
+        return .success(VideoCompressJobOutput(localIdentifier: newId, originalBytes: effectiveOrig, outputBytes: outputBytes))
     }
 }

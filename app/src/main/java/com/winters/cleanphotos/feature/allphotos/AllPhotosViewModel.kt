@@ -32,6 +32,9 @@ import com.winters.cleanphotos.domain.usecase.ObserveSeenIdsUseCase
 import com.winters.cleanphotos.domain.usecase.ResolveDayPlaceUseCase
 import com.winters.cleanphotos.domain.usecase.SetRandomDayInviteSeenUseCase
 import com.winters.cleanphotos.domain.usecase.SortPhotosUseCase
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
+import com.winters.cleanphotos.feature.compress.CompressOrigin
+import com.winters.cleanphotos.feature.compress.VideoCompressController
 import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -67,6 +70,7 @@ class AllPhotosViewModel @Inject constructor(
     private val observeRandomDayInviteSeenUseCase: ObserveRandomDayInviteSeenUseCase,
     private val setRandomDayInviteSeenUseCase: SetRandomDayInviteSeenUseCase,
     private val resolveDayPlaceUseCase: ResolveDayPlaceUseCase,
+    private val videoCompressController: VideoCompressController,
     private val uptimeClock: UptimeClock,
     @DefaultDispatcher private val computeDispatcher: CoroutineDispatcher,
 ) : AndroidViewModel(application) {
@@ -412,6 +416,24 @@ class AllPhotosViewModel @Inject constructor(
 
     fun onBatchMoveToTrash() = runBatch { batchMovePhotosToTrashUseCase(it) }
 
+    fun selectedVideosForCompress(): List<PhotoItem> {
+        val selected = _selection.value.selectedIds
+        if (selected.isEmpty()) return emptyList()
+        return selectablePhotos.filter {
+            it.id in selected && it.mediaType == com.winters.cleanphotos.domain.model.MediaType.Video && !it.isTrashed
+        }
+    }
+
+    suspend fun inspectCompress(photos: List<PhotoItem>): List<CompressVideoPlan.Request> {
+        return videoCompressController.inspect(photos).mapNotNull { it.request }
+    }
+
+    fun onConfirmBatchCompress(photos: List<PhotoItem>, preset: CompressVideoPlan.Preset) {
+        if (photos.isEmpty()) return
+        videoCompressController.enqueue(photos, preset, CompressOrigin.Batch)
+        onExitSelection()
+    }
+
     fun onUndoBatch() {
         val undo = _selection.value.undo ?: return
         if (uptimeClock.uptimeMillis() >= undo.deadlineUptimeMillis) {
@@ -478,9 +500,15 @@ class AllPhotosViewModel @Inject constructor(
             dragBase = emptySet()
             dragAnchor = null
         }
+        val videoCount = kept.count { id ->
+            val p = selectableById.getValue(id)
+            p.mediaType == com.winters.cleanphotos.domain.model.MediaType.Video && !p.isTrashed
+        }
         _selection.value = current.copy(
             selectedIds = kept,
             allSelectedFavorite = kept.isNotEmpty() && kept.all { selectableById.getValue(it).isFavorite },
+            selectedVideoCount = videoCount,
+            hasNonVideoSelected = kept.size > videoCount,
         )
     }
 

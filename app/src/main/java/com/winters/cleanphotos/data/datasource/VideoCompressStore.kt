@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import com.winters.cleanphotos.core.design.ApiTier
+import com.winters.cleanphotos.core.media.VideoCodecCapabilities
+import com.winters.cleanphotos.core.media.videoHdrFormat
 import com.winters.cleanphotos.domain.model.CompressVideoPlan
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoItem
@@ -31,8 +33,10 @@ internal sealed interface VideoProbe {
         val playbackFps: Double?,
         val fileSizeBytes: Long,
         val durationMs: Long,
-        val hdr: Boolean,
+        val hdrFormat: CompressVideoPlan.HdrFormat,
         val samsungSef: Boolean,
+        val latitude: Double?,
+        val longitude: Double?,
     ) : VideoProbe
 
     data object Undecodable : VideoProbe
@@ -59,7 +63,15 @@ class VideoCompressStore @Inject constructor(
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (!mime.startsWith("video/") || video != null) continue
+                if (!mime.startsWith("video/")) continue
+                val previous = video
+                if (previous != null) {
+                    // Android 可把杜比视界和兼容的 HEVC 层报为同一个 track ID。
+                    val trackId = format.integer(MediaFormat.KEY_TRACK_ID)
+                    if (mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION || trackId == null ||
+                        trackId != previous.integer(MediaFormat.KEY_TRACK_ID)
+                    ) continue
+                }
                 if (mime in BLOCKED_MIME) return VideoProbe.Undecodable
                 video = format
                 videoMime = mime
@@ -72,23 +84,41 @@ class VideoCompressStore @Inject constructor(
                 ?: format.long(MediaFormat.KEY_DURATION)?.div(1000L)?.takeIf { it > 0L }
                 ?: 0L
             val size = photo.size?.takeIf { it > 0L } ?: statSize(photo.uri) ?: 0L
+            val meta = readMeta(photo.uri)
+            val fromTrackRotation = format.integer(MediaFormat.KEY_ROTATION) ?: 0
+            val needRetrieverRotation = fromTrackRotation == 0
+            val needRetrieverLocation = meta.latitude == null || meta.longitude == null
+            val retrieverMeta = if (needRetrieverRotation || needRetrieverLocation) {
+                readRetrieverMeta(photo.uri, needRotation = needRetrieverRotation, needLocation = needRetrieverLocation)
+            } else {
+                RetrieverMeta(rotation = null, latitude = null, longitude = null)
+            }
             return VideoProbe.Ok(
                 width = width,
                 height = height,
-                rotationDegrees = rotationDegrees(format, photo.uri),
+                rotationDegrees = if (fromTrackRotation != 0) fromTrackRotation else (retrieverMeta.rotation ?: 0),
                 playbackFps = frameRate(format),
                 fileSizeBytes = size,
                 durationMs = duration,
-                hdr = isHdr(format, videoMime),
+                hdrFormat = format.videoHdrFormat(requireNotNull(videoMime)),
                 samsungSef = hasSamsungSef(photo.uri),
+                latitude = meta.latitude ?: retrieverMeta.latitude,
+                longitude = meta.longitude ?: retrieverMeta.longitude,
             )
         } finally {
             extractor.release()
         }
     }
 
-    fun hold(file: File, source: PhotoItem, plan: CompressVideoPlan.Plan, durationMs: Long) {
-        held[file.absolutePath] = Held(file, source, plan, durationMs)
+    fun hold(
+        file: File,
+        source: PhotoItem,
+        plan: CompressVideoPlan.Plan,
+        durationMs: Long,
+        latitude: Double? = null,
+        longitude: Double? = null,
+    ) {
+        held[file.absolutePath] = Held(file, source, plan, durationMs, latitude, longitude)
     }
 
     fun publish(token: String): PhotoItem {
@@ -112,19 +142,33 @@ class VideoCompressStore @Inject constructor(
         context.contentResolver.delete(photo.uri, null, null)
     }
 
+    private data class RetrieverMeta(
+        val rotation: Int?,
+        val latitude: Double?,
+        val longitude: Double?,
+    )
+
     /**
-     * 轨道里的宽高是旋转之前的编码尺寸。KEY_ROTATION 经常是 0，旋转写在容器矩阵里，
-     * 要用 MediaMetadataRetriever 再读一次，否则竖屏 4K 会按横屏去缩。
+     * 轨道里的宽高是旋转之前的编码尺寸。KEY_ROTATION 经常是 0，旋转写在容器矩阵里；
+     * Android 10+ 上 MediaStore 的 LATITUDE/LONGITUDE 也常为空，需要从容器 METADATA_KEY_LOCATION 补读。
      */
-    private fun rotationDegrees(format: MediaFormat, uri: Uri): Int {
-        val fromTrack = format.integer(MediaFormat.KEY_ROTATION) ?: 0
-        if (fromTrack != 0) return fromTrack
+    private fun readRetrieverMeta(uri: Uri, needRotation: Boolean, needLocation: Boolean): RetrieverMeta {
         val retriever = MediaMetadataRetriever()
-        try {
+        return try {
             retriever.setDataSource(context, uri)
-            return retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                ?.toIntOrNull()
-                ?: 0
+            val rotation = if (needRotation) {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+            } else {
+                null
+            }
+            val location = if (needLocation) {
+                parseIso6709Location(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
+            } else {
+                null
+            }
+            RetrieverMeta(rotation = rotation, latitude = location?.first, longitude = location?.second)
+        } catch (_: Exception) {
+            RetrieverMeta(rotation = null, latitude = null, longitude = null)
         } finally {
             retriever.release()
         }
@@ -134,7 +178,9 @@ class VideoCompressStore @Inject constructor(
         val source = heldItem.source
         val plan = heldItem.plan
         val meta = readMeta(source.uri)
-        val displayName = CompressVideoPlan.outputDisplayName(source.displayName)
+        val latitude = meta.latitude ?: heldItem.latitude
+        val longitude = meta.longitude ?: heldItem.longitude
+        val displayName = CompressVideoPlan.outputDisplayName(source.displayName, plan.preset)
         val pending = ApiTier.Current.supportsMediaStorePending
         val resolver = context.contentResolver
         var uri: Uri? = null
@@ -149,9 +195,9 @@ class VideoCompressStore @Inject constructor(
                 put(MediaStore.Video.Media.HEIGHT, plan.outputHeight)
                 put(MediaStore.Video.Media.SIZE, heldItem.file.length())
                 source.dateTaken?.let { put(DATE_TAKEN, it) }
-                if (meta.latitude != null && meta.longitude != null) {
-                    put(MediaStore.Video.Media.LATITUDE, meta.latitude)
-                    put(MediaStore.Video.Media.LONGITUDE, meta.longitude)
+                if (latitude != null && longitude != null) {
+                    put(MediaStore.Video.Media.LATITUDE, latitude)
+                    put(MediaStore.Video.Media.LONGITUDE, longitude)
                 }
                 if (pending) {
                     put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -311,6 +357,8 @@ class VideoCompressStore @Inject constructor(
         val source: PhotoItem,
         val plan: CompressVideoPlan.Plan,
         val durationMs: Long,
+        val latitude: Double?,
+        val longitude: Double?,
     )
 
     private companion object {
@@ -319,7 +367,18 @@ class VideoCompressStore @Inject constructor(
         const val TAIL_SCAN = 2L * 1024L * 1024L
         val SEF_MARK = "SlowMotion_Data".toByteArray(Charsets.US_ASCII)
         val BLOCKED_MIME = setOf("video/mv-hevc")
+        val ISO_6709_REGEX = Regex("^([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)")
     }
+}
+
+private fun parseIso6709Location(raw: String?): Pair<Double, Double>? {
+    if (raw.isNullOrBlank()) return null
+    val match = Regex("^([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)").find(raw.trim()) ?: return null
+    val lat = match.groupValues[1].toDoubleOrNull() ?: return null
+    val lon = match.groupValues[2].toDoubleOrNull() ?: return null
+    if (!lat.isFinite() || !lon.isFinite()) return null
+    if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+    return lat to lon
 }
 
 private fun MediaFormat.integer(key: String): Int? {
@@ -340,19 +399,18 @@ private fun frameRate(format: MediaFormat): Double? {
     return asInt?.takeIf { it > 0 }?.toDouble()
 }
 
-private fun isHdr(format: MediaFormat, mime: String?): Boolean {
-    if (mime.equals("video/dolby-vision", ignoreCase = true)) return true
-    val transfer = format.integer(MediaFormat.KEY_COLOR_TRANSFER) ?: return false
-    return transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG
-}
-
-internal fun VideoProbe.Ok.toRequest(sdkInt: Int) = CompressVideoPlan.Request(
+internal fun VideoProbe.Ok.toRequest(
+    preset: CompressVideoPlan.Preset,
+    caps: VideoCodecCapabilities.Capabilities,
+) = CompressVideoPlan.Request(
     width = width,
     height = height,
     rotationDegrees = rotationDegrees,
-    playbackFps = playbackFps,
+    fps = (playbackFps ?: 30.0).toFloat(),
     fileSizeBytes = fileSizeBytes,
     durationMs = durationMs,
-    hdr = hdr,
-    sdkInt = sdkInt,
+    hdrFormat = hdrFormat,
+    preset = preset,
+    supportsHevcEncode = caps.supportsHevcEncode,
+    supportedHdrFormats = caps.supportedHdrFormats,
 )

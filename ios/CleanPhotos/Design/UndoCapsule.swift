@@ -181,6 +181,7 @@ struct UndoCapsule: View {
     }
 
     private var title: String {
+        if let customTitle = banner.customTitle { return customTitle }
         if banner.single {
             switch banner.kind {
             case .favorited: return L10n.string("undo_favorited", locale: locale)

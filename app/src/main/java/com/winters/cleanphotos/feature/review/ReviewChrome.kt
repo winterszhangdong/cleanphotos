@@ -336,30 +336,47 @@ internal fun ReviewMeta(
     Text(name + size + duration, style = DarkroomText.RvFile, maxLines = 1, modifier = modifier.fillMaxWidth())
 }
 
-/** 文件信息旁边的「压缩」。进行中换成百分比，旁边可以取消。相纸白，不用删除红。 */
+/** 40dp 玻璃胶囊「压缩 / P% / 队列」（清理页顶栏右上角）。 */
 @Composable
-internal fun ReviewCompressSlot(
+internal fun ReviewCompressPill(
     runningHere: Boolean,
+    queuedHere: Boolean,
     progressPercent: Int,
-    onCompress: () -> Unit,
-    onCancel: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val style = DarkroomText.RvFile.copy(color = DarkroomColors.Paper)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (runningHere) {
-            Text(stringResource(R.string.compress_progress, progressPercent), style = style)
-            Text(
-                stringResource(R.string.cancel),
-                style = style,
-                modifier = Modifier.padding(start = 12.dp).plainClickable(onClick = onCancel),
-            )
-        } else {
-            Text(
-                stringResource(R.string.compress_action),
-                style = style,
-                modifier = Modifier.plainClickable(onClick = onCompress),
-            )
-        }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(50)
+    val label = when {
+        runningHere -> stringResource(R.string.compress_progress, progressPercent)
+        queuedHere -> stringResource(R.string.compress_pill_queue)
+        else -> stringResource(R.string.compress_action)
+    }
+    Row(
+        modifier
+            .height(Dimens.GlassButton)
+            .clip(shape)
+            .glassBlur(GlassSpecs.Button)
+            .then(if (pressed) Modifier.background(DarkroomColors.Tray2) else Modifier)
+            .border(Dimens.Hairline, DarkroomColors.GlassRim, shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = Dimens.PlaybackPillPadH),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Dimens.PlaybackPillGap),
+    ) {
+        Icon(
+            imageVector = DarkroomIcons.Compress,
+            contentDescription = null,
+            tint = DarkroomColors.Paper,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            style = DarkroomText.Button13.copy(color = DarkroomColors.Paper, fontSize = Dimens.PlaybackPillText),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

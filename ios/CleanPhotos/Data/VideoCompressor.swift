@@ -2,13 +2,44 @@ import AVFoundation
 import CoreLocation
 import Foundation
 import Photos
+import VideoToolbox
 
-/// 读本地视频、按计划写成 H.264 SDR mp4，再入库。不下载 iCloud，不用 1080p 预设（那个会把小视频放大）。
+struct VideoCompressWriteMetadata: Sendable {
+    var creationDate: Date?
+    var latitude: Double?
+    var longitude: Double?
+}
+
+/// 读本地视频、优先 HEVC（含 10-bit HDR 保留，不支持时自动回退 SDR/H.264），写回时间/位置与所属用户相册。
 enum VideoCompressor {
     enum Loaded {
         case notOnDevice
         case unsupported
         case ready(VideoCompressMediaFacts, AVAsset)
+    }
+
+    static func supportsHevcEncode() -> Bool {
+        AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality) ||
+            VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    }
+
+    static func supportsHevc10BitHdrEncode() -> Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return supportsHevcEncode()
+        #endif
+    }
+
+    static func userAlbumIds(for asset: PHAsset) -> [String] {
+        let collections = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
+        var ids: [String] = []
+        collections.enumerateObjects { collection, _, _ in
+            if collection.assetCollectionSubtype == .albumRegular {
+                ids.append(collection.localIdentifier)
+            }
+        }
+        return ids
     }
 
     static func load(_ asset: PHAsset, byteSize: Int64) async -> Loaded {
@@ -28,6 +59,8 @@ enum VideoCompressor {
             let natural = try await track.load(.naturalSize)
             let preferred = try await track.load(.preferredTransform)
             let nominal = try await track.load(.nominalFrameRate)
+            let formatDescriptions = (try? await track.load(.formatDescriptions)) ?? []
+
             let affine = VideoCompressAffine(
                 a: Double(preferred.a), b: Double(preferred.b),
                 c: Double(preferred.c), d: Double(preferred.d),
@@ -41,12 +74,19 @@ enum VideoCompressor {
             let width = Int(display.width.rounded())
             let height = Int(display.height.rounded())
             guard width > 0, height > 0 else { return .unsupported }
+
+            let colorInfo = inspectColor(track: track, descriptions: formatDescriptions)
             let facts = VideoCompressMediaFacts(
                 width: width,
                 height: height,
                 framesPerSecond: nominal > 0 ? Double(nominal) : nil,
                 byteSize: byteSize,
-                duration: duration
+                duration: duration,
+                isHdr: colorInfo.isHdr,
+                hdrTransfer: colorInfo.transfer,
+                isDolbyVision: colorInfo.isDolbyVision,
+                supportsHevcEncode: supportsHevcEncode(),
+                supportsHevc10BitHdr: supportsHevc10BitHdrEncode()
             )
             return .ready(facts, av)
         } catch {
@@ -58,6 +98,60 @@ enum VideoCompressor {
         _ asset: AVAsset,
         plan: VideoCompressPlan.Output,
         to url: URL,
+        metadata: VideoCompressWriteMetadata = VideoCompressWriteMetadata(),
+        isCancelled: @escaping @Sendable () -> Bool,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> TimeInterval {
+        let attempts = fallbackPlans(startingWith: plan)
+        var lastError: Error = VideoCompressWriteError.failed
+        for (idx, attemptPlan) in attempts.enumerated() {
+            if isCancelled() { throw VideoCompressWriteError.cancelled }
+            do {
+                return try await writeSinglePass(
+                    asset,
+                    plan: attemptPlan,
+                    to: url,
+                    metadata: metadata,
+                    isCancelled: isCancelled,
+                    onProgress: onProgress
+                )
+            } catch VideoCompressWriteError.cancelled {
+                throw VideoCompressWriteError.cancelled
+            } catch let error as VideoCompressWriteError where idx < attempts.count - 1 && (error == .unsupported || error == .failed) {
+                deleteTemp(url)
+                lastError = error
+                continue
+            } catch {
+                lastError = error
+                break
+            }
+        }
+        throw lastError
+    }
+
+    private static func fallbackPlans(startingWith plan: VideoCompressPlan.Output) -> [VideoCompressPlan.Output] {
+        var plans: [VideoCompressPlan.Output] = [plan]
+        if plan.hdrHandling == .keepHdr {
+            var sdrHevc = plan
+            sdrHevc.hdrHandling = .toneMapToSdr
+            sdrHevc.hdrTransfer = .sdr
+            plans.append(sdrHevc)
+        }
+        if plan.codec == .hevc {
+            var h264Fallback = plan
+            h264Fallback.codec = .h264
+            h264Fallback.hdrHandling = plan.hdrHandling == .none ? .none : .toneMapToSdr
+            h264Fallback.hdrTransfer = .sdr
+            plans.append(h264Fallback)
+        }
+        return plans
+    }
+
+    private static func writeSinglePass(
+        _ asset: AVAsset,
+        plan: VideoCompressPlan.Output,
+        to url: URL,
+        metadata: VideoCompressWriteMetadata,
         isCancelled: @escaping @Sendable () -> Bool,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> TimeInterval {
@@ -80,13 +174,23 @@ enum VideoCompressor {
             outHeight: Double(plan.height)
         )
 
+        let keepHdr = plan.hdrHandling == .keepHdr && plan.codec == .hevc
         let reader = try AVAssetReader(asset: asset)
         let composition = AVMutableVideoComposition()
         composition.renderSize = CGSize(width: plan.width, height: plan.height)
         composition.frameDuration = CMTime(seconds: 1.0 / plan.framesPerSecond, preferredTimescale: 600)
-        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        if keepHdr {
+            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_2020
+            composition.colorTransferFunction = plan.hdrTransfer == .pq
+                ? AVVideoTransferFunction_SMPTE_ST_2084_PQ
+                : AVVideoTransferFunction_ITU_R_2100_HLG
+            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
+        } else {
+            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        }
+
         let instruction = AVMutableVideoCompositionInstruction()
         instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
@@ -97,8 +201,11 @@ enum VideoCompressor {
         instruction.layerInstructions = [layer]
         composition.instructions = [instruction]
 
+        let pixelFormat = keepHdr
+            ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         let pixel: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
         ]
         let videoOutput = AVAssetReaderVideoCompositionOutput(videoTracks: [videoTrack], videoSettings: pixel)
         videoOutput.videoComposition = composition
@@ -110,6 +217,7 @@ enum VideoCompressor {
             try FileManager.default.removeItem(at: url)
         }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.metadata = mp4MetadataItems(from: metadata)
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(plan))
         videoInput.expectsMediaDataInRealTime = false
         guard writer.canAdd(videoInput) else { throw VideoCompressWriteError.unsupported }
@@ -166,8 +274,9 @@ enum VideoCompressor {
         final class Holder: @unchecked Sendable {
             var id: String?
         }
+        let albumIds = request.userAlbumIds
         let holder = Holder()
-        try await PHPhotoLibrary.shared().performChanges {
+        try await PHPhotoLibrary.shared().performChanges { @Sendable in
             let creation = PHAssetCreationRequest.forAsset()
             let options = PHAssetResourceCreationOptions()
             options.originalFilename = request.filename
@@ -177,7 +286,14 @@ enum VideoCompressor {
                 creation.location = CLLocation(latitude: latitude, longitude: longitude)
             }
             creation.isFavorite = request.systemFavorite
-            holder.id = creation.placeholderForCreatedAsset?.localIdentifier
+            let placeholder = creation.placeholderForCreatedAsset
+            holder.id = placeholder?.localIdentifier
+            if let placeholder, !albumIds.isEmpty {
+                let collections = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: albumIds, options: nil)
+                collections.enumerateObjects { collection, _, _ in
+                    PHAssetCollectionChangeRequest(for: collection)?.addAssets([placeholder] as NSArray)
+                }
+            }
         }
         guard let id = holder.id, fetch(id) != nil else { throw VideoCompressWriteError.failed }
         return id
@@ -202,6 +318,70 @@ enum VideoCompressor {
 
     static func deleteTemp(_ url: URL) {
         try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: - Color / Metadata Inspection
+
+    private static func inspectColor(
+        track: AVAssetTrack,
+        descriptions: [CMFormatDescription]
+    ) -> (isHdr: Bool, transfer: VideoHdrTransfer, isDolbyVision: Bool) {
+        var isHdr = track.hasMediaCharacteristic(.containsHDRVideo)
+        var transfer: VideoHdrTransfer = .sdr
+        var isDolbyVision = false
+
+        for desc in descriptions {
+            let subType = CMFormatDescriptionGetMediaSubType(desc)
+            if isDolbyVisionFourCC(subType) {
+                isDolbyVision = true
+                isHdr = true
+            }
+            if let extensions = CMFormatDescriptionGetExtensions(desc) as? [CFString: Any] {
+                if let tf = extensions[kCMFormatDescriptionExtension_TransferFunction] as? String {
+                    if tf == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String) {
+                        transfer = .hlg
+                        isHdr = true
+                    } else if tf == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String) {
+                        transfer = .pq
+                        isHdr = true
+                    }
+                }
+            }
+        }
+        if isHdr && transfer == .sdr {
+            transfer = .hlg
+        }
+        return (isHdr, transfer, isDolbyVision)
+    }
+
+    private static func isDolbyVisionFourCC(_ fourCC: FourCharCode) -> Bool {
+        let bytes = [
+            UInt8((fourCC >> 24) & 0xff),
+            UInt8((fourCC >> 16) & 0xff),
+            UInt8((fourCC >> 8) & 0xff),
+            UInt8(fourCC & 0xff),
+        ]
+        let str = String(bytes: bytes, encoding: .ascii)
+        return str == "dvh1" || str == "dvhe" || str == "dva1" || str == "dvav"
+    }
+
+    private static func mp4MetadataItems(from meta: VideoCompressWriteMetadata) -> [AVMetadataItem] {
+        var items: [AVMetadataItem] = []
+        if let date = meta.creationDate {
+            let item = AVMutableMetadataItem()
+            item.keySpace = .common
+            item.key = AVMetadataKey.commonKeyCreationDate as NSString
+            item.value = ISO8601DateFormatter().string(from: date) as NSString
+            items.append(item)
+        }
+        if let lat = meta.latitude, let lon = meta.longitude {
+            let item = AVMutableMetadataItem()
+            item.keySpace = .common
+            item.key = AVMetadataKey.commonKeyLocation as NSString
+            item.value = String(format: "%+.6f%+.6f/", lat, lon) as NSString
+            items.append(item)
+        }
+        return items
     }
 
     // MARK: - Reader / writer
@@ -261,21 +441,40 @@ enum VideoCompressor {
     }
 
     private static func videoSettings(_ plan: VideoCompressPlan.Output) -> [String: Any] {
-        [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+        let keepHdr = plan.hdrHandling == .keepHdr && plan.codec == .hevc
+        let codecType: AVVideoCodecType = plan.codec == .hevc ? .hevc : .h264
+        let profileLevel: Any = {
+            if plan.codec == .hevc {
+                return keepHdr
+                    ? (kVTProfileLevel_HEVC_Main10_AutoLevel as String)
+                    : (kVTProfileLevel_HEVC_Main_AutoLevel as String)
+            }
+            return AVVideoProfileLevelH264HighAutoLevel
+        }()
+        let colorProperties: [String: Any] = keepHdr
+            ? [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: plan.hdrTransfer == .pq
+                    ? AVVideoTransferFunction_SMPTE_ST_2084_PQ
+                    : AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+            ]
+            : [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ]
+        return [
+            AVVideoCodecKey: codecType,
             AVVideoWidthKey: plan.width,
             AVVideoHeightKey: plan.height,
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: plan.videoBitrate,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoProfileLevelKey: profileLevel,
                 AVVideoMaxKeyFrameIntervalDurationKey: 1,
                 AVVideoAllowFrameReorderingKey: true,
             ],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
+            AVVideoColorPropertiesKey: colorProperties,
         ]
     }
 

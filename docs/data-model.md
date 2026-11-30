@@ -48,15 +48,22 @@ bucketName：所在文件夹名（BUCKET_DISPLAY_NAME）
 
 `PhotoItem` 也不加编码、HDR、帧率或旋转字段。压缩开始时才用提取器读轨道。
 
-## 压缩计划
+## 压缩计划与队列
 
-`CompressVideoPlan` 是不依赖 Android 的纯函数。输入是已套用旋转前的宽高、旋转角度（90/270 先对调宽高）、播放帧率（不是拍摄帧率；未知或非正数按 30）、文件大小、时长、是否 HDR、sdkInt。
+`CompressVideoPlan` 是不依赖 Android 的纯函数。两档预设 `CompressPreset`：`Clear`（高清压缩：短边 ≤ 1080、长边 ≤ 1920、帧率上限 60、后缀 `_1080p`）与 `Compact`（极致压缩：短边 ≤ 720、长边 ≤ 1280、帧率上限 30、后缀 `_720p`）。安卓的 `HdrFormat` 区分 SDR、HLG、PQ、杜比视界 8.4 和未支持的 HDR。SDR 优先 HEVC，可回退 H.264。杜比视界 8.4 优先同格式，其次 10-bit HEVC HLG。HLG 和 PQ 保留原传递函数。无法保留 HDR 时返回 `HdrNotPreserved`。
 
-输出三种：可以压（偶数输出宽高、输出帧率、视频码率、是否把 HDR 收成 SDR）、已经够小、或 Android 8 / 9 的 HDR 直接拒绝。
+输入是已套用旋转前的宽高、旋转角度（90/270 先对调宽高）、播放帧率（未知或非正数按 30）、文件大小、时长、源 HDR 格式、预设、硬件能力（`supportsHevcEncode` / `supportedHdrFormats`）。
 
-画面在旋转之后等比缩小，短边不超过 1080、长边不超过 1920，不放大，宽高向下取偶数且至少为 2。输出帧率是 `min(播放帧率, 60)`。视频码率以 1080p30 的 8Mbps 为基准，按像素比和 `sqrt(输出帧率 / 30)` 缩放；若再加上 160kbps 音频仍会大于原文件总码率的 85%，视频码率降到 `max(500kbps, 原总码率 × 0.7 − 160kbps)`。短边和长边都已在框内，且原总码率不超过目标视频码率加 160kbps 时跳过。分辨率仍超出框时不跳过。
+画面在旋转之后等比缩小，不放大，宽高向下取偶数且至少为 2。输出帧率是 `min(播放帧率, 预设帧率上限)`。基准码率（30fps）：`Clear` HEVC 4.8 Mbps（H.264 退回 7.5 Mbps）、`Compact` HEVC 2.2 Mbps（H.264 退回 3.5 Mbps）；按像素比和 `sqrt(输出帧率 / 30)` 缩放，HDR 码率乘 1.15；若再加上 160kbps 音频会超过原文件总码率的 80%，视频码率封顶降到 `max(500kbps, 原总码率 × 0.65 − 160kbps)`。若原视频已在目标框内且按预估字节空不出至少 15% 空间，返回 `AlreadySmall`。安卓在入库前核验 HDR 成品的格式、色彩和传递函数，并检查杜比视界成品带有动态元数据。
 
-成品时长与原播放时长之差大于 `max(500ms, 原时长的 3%)` 则作废。sdkInt ≤ 28 的 HDR 在写文件之前拒绝。sdkInt ≥ 29 收成 SDR（BT.709，8-bit）。显示名在最后一个扩展名前加 `_1080p`，容器永远是 `.mp4`。开始前剩余空间要不少于估算成品字节再加 32MB。估算是视频码率除以 8 再乘时长，加上 160kbps 音频。iOS 的计划没有 sdkInt，不因 HDR 提前拒绝，成品仍是 SDR。
+两条硬验收底线（任一不通过即作废删除半成品，原片不动）：
+
+- 时长：`abs(outputMs - originalMs) <= max(500ms, originalMs * 3%)`；
+- 省空间：`sizeAcceptable(originalBytes, outputBytes)` 要求 `outputBytes <= originalBytes * 85%`（至少空出 15%），否则返回 `CompressFailure.NotWorthwhile`。
+
+开始前剩余空间须不少于估算成品字节再加 `HEADROOM_BYTES = 64 MB`。`previewSummary(...)` 供确认托盘实时计算两档预估字节与省出比例。显示名在最后一个扩展名前加 `_1080p` 或 `_720p`，容器永远是 `.mp4`。
+
+全局串行队列状态（`VideoCompressQueueState` / iOS `VideoCompressQueue`）：维护队列条目（`Pending` / `Running(percent)` / `Succeeded(created, originalBytes, outputBytes)` / `Failed` / `Cancelled`）、单条无感采纳事件、整批完成横幅（`succeededCount`、`totalOriginalBytes`、`totalOutputBytes`、`sampleId/uri`）与错误短句。iOS 在队列中按需识别轨道 `isHDR` 与 HLG/PQ 传递函数，写入时携带原始 `creationDate`、`location` 与所属用户自定义相册标识符集合。
 
 RAW 也不单列字段。界面用 `displayName` 的扩展名判断（`RawFile.isRawFileName`：dng、cr2、cr3、nef、nrw、arw、srf、sr2、orf、raf、pef、rw2、srw、gpr），不读 MIME。只显示「RAW」。
 
@@ -610,7 +617,7 @@ isCompleted：照片全部处理完且没有小结，回到入口页
 restoreEpoch：失败把照片还回有效页时递增；没变就不是恢复，不能拿旧 key 把刚滑走的末张拉回来
 playback：当前页可播放的视频或动态照片，静态图为 null
 playbackMuted：这次进入清理页的静音，默认静音，不写 DataStore
-compress：这一次视频压缩的展示（sourceId、running、progressPercent），进度更新不重建会话序列
+compress：当前队列中是否有压缩任务及当前页视频是否正在压缩（不再保存单页独立进度，进度更新不重建会话序列）
 randomDay：「随机一天」单日清理上下文，普通会话为 null
 ```
 

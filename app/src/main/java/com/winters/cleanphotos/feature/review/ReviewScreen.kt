@@ -4,13 +4,10 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import com.winters.cleanphotos.core.text.asString
 import com.winters.cleanphotos.R
 import androidx.compose.ui.res.stringResource
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -99,10 +96,11 @@ import com.winters.cleanphotos.core.media.PlaybackCenterButton
 import com.winters.cleanphotos.core.media.PlaybackProgressRow
 import com.winters.cleanphotos.core.media.PlaybackSurface
 import com.winters.cleanphotos.core.media.rememberPlaybackEngine
-import com.winters.cleanphotos.core.permission.PermissionChecker
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
 import com.winters.cleanphotos.domain.model.DetailsMode
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoActionType
+import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PlaybackTarget
 import com.winters.cleanphotos.domain.model.ReviewPage
 import com.winters.cleanphotos.domain.model.ReviewPhotoTap
@@ -111,6 +109,7 @@ import com.winters.cleanphotos.domain.model.awaitingAutoplay
 import com.winters.cleanphotos.domain.model.playbackChrome
 import com.winters.cleanphotos.domain.model.playbackPhase
 import com.winters.cleanphotos.domain.model.reviewPhotoTap
+import com.winters.cleanphotos.feature.compress.CompressConfirmSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -131,8 +130,9 @@ fun ReviewScreen(
     onNavigateBack: () -> Unit,
     onDismissTutorial: () -> Unit,
     onPlaybackMuted: (Boolean) -> Unit,
-    onCompress: (Long) -> Unit = {},
-    onCancelCompress: () -> Unit = {},
+    onInspectCompress: suspend (PhotoItem) -> List<CompressVideoPlan.Request> = { emptyList() },
+    onConfirmCompress: (PhotoItem, CompressVideoPlan.Preset) -> Unit = { _, _ -> },
+    onOpenCompressDrawer: () -> Unit = {},
     /** 随机一天清理模式下的「换一天 / 再抽一天」回调；普通清理为 null。 */
     onShuffleDay: (() -> Unit)? = null,
     /** 入口照片：会话还在加载时先用它的网格缩略图铺满，避免进入那几帧空屏。 */
@@ -146,18 +146,19 @@ fun ReviewScreen(
     val view = LocalView.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingCompressId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {
-        val id = pendingCompressId ?: return@rememberLauncherForActivityResult
-        pendingCompressId = null
-        onCompress(id)
+    var confirmCompressPhoto by remember { mutableStateOf<PhotoItem?>(null) }
+    var inspectedRequests by remember { mutableStateOf<List<CompressVideoPlan.Request>?>(null) }
+    LaunchedEffect(confirmCompressPhoto?.id) {
+        val target = confirmCompressPhoto
+        inspectedRequests = null
+        if (target != null) {
+            inspectedRequests = onInspectCompress(target)
+        }
     }
     val stage = remember { ReviewStageState(scope) }
     val engine = rememberPlaybackEngine()
     var manualDetails by remember { mutableStateOf(false) }
-    val back = rememberPredictiveBack(enabled = true, onBack = onNavigateBack)
+    val back = rememberPredictiveBack(enabled = confirmCompressPhoto == null, onBack = onNavigateBack)
 
     val statusTop = if (landscape) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -249,9 +250,10 @@ fun ReviewScreen(
     val current = stage.currentPage
     val currentPhoto = (current as? ReviewPage.Photo)?.photo
     val onSummary = current is ReviewPage.Summary
-    val compressHere = uiState.compress.running && currentPhoto != null && uiState.compress.sourceId == currentPhoto.id
-    stage.reviewGesturesEnabled = { !compressHere }
+    val compressHere = currentPhoto != null && uiState.compress.activeSourceId == currentPhoto.id
+    val queuedHere = currentPhoto != null && currentPhoto.id in uiState.compress.queuedIds
     val tutorial = uiState.showTutorial && !onSummary
+    stage.verticalEnabled = { !tutorial && !compressHere }
     val randomDay = uiState.randomDay
     var initialDatePeek by remember { mutableStateOf(false) }
     var peekedDayKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -338,9 +340,8 @@ fun ReviewScreen(
     val hasNext = stage.nextPage != null
     val hasPrevious = stage.previousPage != null
     val a11yActions = remember(currentPhoto != null, hasNext, hasPrevious, upLabel, trashLabel, nextLabel, previousLabel, compressHere) {
-        if (compressHere) return@remember emptyList()
         buildList {
-            if (currentPhoto != null) {
+            if (currentPhoto != null && !compressHere) {
                 add(CustomAccessibilityAction(upLabel) { stage.accessibilitySwipe(up = true) })
                 add(CustomAccessibilityAction(trashLabel) { stage.accessibilitySwipe(up = false) })
             }
@@ -502,10 +503,23 @@ fun ReviewScreen(
 
             // 进入时不显示（随机一天前 2s 轻露居中日期）。点一次照片才淡入返回和日期；再点一次收回。教学期间仍给出返回。
             // 视频的返回跟暂停键、播放键、进度行一起出现，日期仍只在详情打开时画。
-            val showShuffle = randomDay != null && onShuffleDay != null && showDetails && !tutorial && !compressHere && !uiState.compress.running
+            val showShuffle = randomDay != null && onShuffleDay != null && showDetails && !tutorial
+            val showCompressPill = currentPhoto != null &&
+                currentPhoto.mediaType == MediaType.Video &&
+                !currentPhoto.isTrashed &&
+                !pageIsMotion &&
+                !tutorial &&
+                showBackButton
             val triggerShuffle: () -> Unit = {
                 engine.ensureLoaded(null)
                 onShuffleDay?.invoke()
+            }
+            val openCompressEntry: () -> Unit = {
+                if (compressHere || queuedHere) {
+                    onOpenCompressDrawer()
+                } else {
+                    currentPhoto?.let { confirmCompressPhoto = it }
+                }
             }
             AnimatedVisibility(
                 visible = topBarVisible,
@@ -555,6 +569,29 @@ fun ReviewScreen(
                                 }
                             }
                         }
+                        showShuffle && showCompressPill -> {
+                            {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.HeaderActionGap),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    GlassIconButton(onClick = triggerShuffle) {
+                                        Icon(
+                                            imageVector = DarkroomIcons.Dice,
+                                            contentDescription = stringResource(R.string.random_day_another),
+                                            tint = DarkroomColors.Paper,
+                                            modifier = Modifier.size(Dimens.ToolIcon),
+                                        )
+                                    }
+                                    ReviewCompressPill(
+                                        runningHere = compressHere,
+                                        queuedHere = queuedHere,
+                                        progressPercent = uiState.compress.progressPercent,
+                                        onClick = openCompressEntry,
+                                    )
+                                }
+                            }
+                        }
                         showShuffle -> {
                             { ReviewShufflePill(onClick = triggerShuffle) }
                         }
@@ -564,6 +601,16 @@ fun ReviewScreen(
                                     engine.replayMotion()
                                     manualDetails = false
                                 })
+                            }
+                        }
+                        showCompressPill -> {
+                            {
+                                ReviewCompressPill(
+                                    runningHere = compressHere,
+                                    queuedHere = queuedHere,
+                                    progressPercent = uiState.compress.progressPercent,
+                                    onClick = openCompressEntry,
+                                )
                             }
                         }
                         else -> null
@@ -610,13 +657,8 @@ fun ReviewScreen(
             val undoVisible = uiState.undo != null && !vertical && !tutorial && !onSummary
             if (currentPhoto != null && !tutorial) {
                 val progressVisible = playbackProgressVisible && !undoVisible
-                val showCompress = currentPhoto.mediaType == MediaType.Video &&
-                    !currentPhoto.isTrashed &&
-                    !pageIsMotion &&
-                    (compressHere || !uiState.compress.running)
-                var askCompress by remember(currentPhoto.id) { mutableStateOf(false) }
                 AnimatedVisibility(
-                    visible = (showDetails || progressVisible || compressHere) && !undoVisible,
+                    visible = (showDetails || progressVisible) && !undoVisible,
                     enter = fadeIn(tween(MotionDurations.SHORT)),
                     exit = fadeOut(tween(MotionDurations.MICRO)),
                     modifier = Modifier
@@ -640,41 +682,14 @@ fun ReviewScreen(
                                 onSeeked = { transportShown = false },
                             )
                         }
-                        if (showDetails || compressHere) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                ReviewMeta(
-                                    currentPhoto,
-                                    Modifier.weight(1f),
-                                    includeDuration = !progressVisible,
-                                )
-                                if (showCompress && (showDetails || compressHere)) {
-                                    ReviewCompressSlot(
-                                        runningHere = compressHere,
-                                        progressPercent = uiState.compress.progressPercent,
-                                        onCompress = { askCompress = true },
-                                        onCancel = onCancelCompress,
-                                    )
-                                }
-                            }
+                        if (showDetails) {
+                            ReviewMeta(
+                                currentPhoto,
+                                Modifier.fillMaxWidth(),
+                                includeDuration = !progressVisible,
+                            )
                         }
                     }
-                }
-                if (askCompress) {
-                    CompressConfirmDialog(
-                        onDismiss = { askCompress = false },
-                        onConfirm = {
-                            askCompress = false
-                            val id = currentPhoto.id
-                            // 还没问过才弹系统通知。允许、拒绝，或系统不再弹出，都接着开始压缩。
-                            if (PermissionChecker.shouldAskCompressNotification(context)) {
-                                pendingCompressId = id
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                pendingCompressId = null
-                                onCompress(id)
-                            }
-                        },
-                    )
                 }
             }
 
@@ -732,6 +747,23 @@ fun ReviewScreen(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
+
+            CompressConfirmSheet(
+                visible = confirmCompressPhoto != null,
+                photos = confirmCompressPhoto?.let(::listOf).orEmpty(),
+                inspected = inspectedRequests,
+                onConfirm = { preset ->
+                    val picked = confirmCompressPhoto
+                    confirmCompressPhoto = null
+                    inspectedRequests = null
+                    if (picked != null) onConfirmCompress(picked, preset)
+                },
+                onDismiss = {
+                    confirmCompressPhoto = null
+                    inspectedRequests = null
+                },
+                modifier = Modifier.zIndex(20f),
+            )
 
         }
     }

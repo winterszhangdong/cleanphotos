@@ -6,6 +6,7 @@ struct CleanPhotosApp: App {
     @StateObject private var library = PhotoLibraryService()
     @StateObject private var entitlement = EntitlementStore()
     @StateObject private var freedBytes = FreedBytesStore()
+    @StateObject private var compressQueue = VideoCompressQueue()
 
     init() { PerfLog.mark("appInit") }
 
@@ -19,6 +20,7 @@ struct CleanPhotosApp: App {
                 .environmentObject(library)
                 .environmentObject(entitlement)
                 .environmentObject(freedBytes)
+                .environmentObject(compressQueue)
                 .environment(\.locale, languageStore.effectiveLocale)
                 .preferredColorScheme(.dark)
                 .tint(DarkroomColors.paper)

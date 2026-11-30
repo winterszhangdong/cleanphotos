@@ -23,9 +23,10 @@ data class UndoInfo(
     val keepPage: Boolean = false,
 )
 
-/** 清理页上这一次视频压缩的展示。进度更新不重建会话序列。 */
+/** 清理页上队列压缩的展示状态。进度更新不重建会话序列。 */
 data class ReviewCompressUi(
-    val sourceId: Long? = null,
+    val activeSourceId: Long? = null,
+    val queuedIds: Set<Long> = emptySet(),
     val running: Boolean = false,
     val progressPercent: Int = 0,
 )

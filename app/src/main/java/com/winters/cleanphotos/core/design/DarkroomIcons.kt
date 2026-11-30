@@ -59,6 +59,8 @@ object DarkroomIcons {
     val SoundOff = icon("sound-off", "M4.5 9.5v5h3.2l3.8 3V6.5l-3.8 3zM16 9.2l4.2 5.6M20.2 9.2L16 14.8")
     /** 随机一天骰子：居中 16×16 圆角正方形（r=3.5、描边 1.6）+ 5 点梅花实心圆（r=1.15）。 */
     val Dice = diceIcon()
+    /** 视频压缩：对向双斜箭头。 */
+    val Compress = icon("compress", "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7")
 
     private fun icon(
         name: String,

@@ -137,8 +137,9 @@ fun RandomDayRoute(
                             onNavigateBack = onNavigateBack,
                             onDismissTutorial = reviewViewModel::dismissTutorial,
                             onPlaybackMuted = reviewViewModel::onPlaybackMuted,
-                            onCompress = reviewViewModel::requestCompress,
-                            onCancelCompress = reviewViewModel::cancelCompress,
+                            onInspectCompress = reviewViewModel::inspectCompress,
+                            onConfirmCompress = reviewViewModel::enqueueCompress,
+                            onOpenCompressDrawer = reviewViewModel::openCompressDrawer,
                             onShuffleDay = viewModel::onShuffleFromReview,
                         )
                     } else {

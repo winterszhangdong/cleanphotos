@@ -24,17 +24,26 @@ class CompressVideoUseCase @Inject constructor(
     private val seenStateRepository: SeenStateRepository,
     private val photoRepository: PhotoRepository,
 ) {
-    suspend operator fun invoke(photo: PhotoItem, onProgress: (Int) -> Unit = {}): CompressResult {
+    suspend operator fun invoke(
+        photo: PhotoItem,
+        preset: CompressVideoPlan.Preset = CompressVideoPlan.Preset.Clear,
+        onProgress: (Int) -> Unit = {},
+    ): CompressResult {
         if (photo.mediaType != MediaType.Video || photo.isTrashed) {
             return CompressResult.Failure(CompressFailure.Undecodable)
         }
-        when (val product = transcoder.execute(photo, onProgress)) {
+        when (val product = transcoder.execute(photo, preset, onProgress)) {
             is TranscodeProduct.Rejected -> return CompressResult.Failure(product.failure)
             TranscodeProduct.Cancelled -> return CompressResult.Failure(CompressFailure.Cancelled)
             is TranscodeProduct.Encoded -> {
                 if (!CompressVideoPlan.durationAcceptable(product.originalDurationMs, product.outputDurationMs)) {
                     transcoder.discard(product.token)
                     return CompressResult.Failure(CompressFailure.DurationMismatch)
+                }
+                val origBytes = if (product.originalBytes > 0L) product.originalBytes else (photo.size ?: 0L)
+                if (origBytes > 0L && product.outputBytes > 0L && !CompressVideoPlan.sizeAcceptable(origBytes, product.outputBytes)) {
+                    transcoder.discard(product.token)
+                    return CompressResult.Failure(CompressFailure.NotWorthwhile)
                 }
                 val created = try {
                     transcoder.publish(product.token)
@@ -60,7 +69,13 @@ class CompressVideoUseCase @Inject constructor(
                 }
                 seenStateRepository.markSeen(created.id)
                 photoRepository.refreshPhotos()
-                return CompressResult.Success(created.copy(isFavorite = photo.isFavorite))
+                val outBytes = if (product.outputBytes > 0L) product.outputBytes else (created.size ?: 0L)
+                val effectiveOrigBytes = if (origBytes > 0L) origBytes else (created.size ?: 0L)
+                return CompressResult.Success(
+                    created = created.copy(isFavorite = photo.isFavorite),
+                    originalBytes = effectiveOrigBytes,
+                    outputBytes = outBytes,
+                )
             }
         }
     }

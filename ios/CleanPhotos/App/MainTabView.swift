@@ -16,10 +16,12 @@ struct MainTabView: View {
     @State private var randomDayLaunch: RandomDayLaunch?
     @State private var hideTabBar = false
     @State private var dimTabBar = false
+    @State private var similarCompareOpen = false
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
     @EnvironmentObject private var entitlement: EntitlementStore
     @EnvironmentObject private var freedBytes: FreedBytesStore
+    @EnvironmentObject private var compressQueue: VideoCompressQueue
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var edgeBackVisibility = EdgeBackBackdrop.shared.visibility
@@ -54,7 +56,8 @@ struct MainTabView: View {
                             dimTabBar: $dimTabBar,
                             photosVisible: tab == .photos && ((reviewLaunch == nil && randomDayLaunch == nil) || transition.isActive || edgeBackVisibility.active),
                             onOpenTrash: { tab = .trash },
-                            onOpenRandomDay: { candidate, place in openRandomDay(candidate: candidate, place: place) }
+                            onOpenRandomDay: { candidate, place in openRandomDay(candidate: candidate, place: place) },
+                            onSimilarCompareChanged: { similarCompareOpen = $0 }
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .opacity(tab == .photos ? 1 : 0)
@@ -99,6 +102,13 @@ struct MainTabView: View {
             }
         }
         .darkroomUnlockOverlay(scope: .main)
+        .darkroomCompressOverlay(
+            scope: .main,
+            isActive: reviewLaunch == nil && randomDayLaunch == nil && !similarCompareOpen,
+            hasBottomBar: !hideTabBar
+        ) {
+            tab = .trash
+        }
         .animation(DarkroomMotion.menuIn, value: hideTabBar)
         .ignoresSafeArea(.keyboard)
         // 清理页仍用 fullScreenCover 承载（挂在同一层级里时网格的 UIKit 滚动视图会吞掉上层按钮的点按），
@@ -125,7 +135,11 @@ struct MainTabView: View {
                 ReviewView(launch: launch, library: library, seed: reviewSeed)
                     .environment(\.reviewClose, ReviewCloseAction(
                         handler: { id, visual in collapse(photoId: id, visual: visual) },
-                        immediate: { closeImmediately() }
+                        immediate: { closeImmediately() },
+                        goToTrash: {
+                            tab = .trash
+                            closeImmediately()
+                        }
                     ))
                     .environment(\.reviewSharedEntry, transition.enteredWithSharedTransition)
                     .environment(\.reviewTransitioning, transition.isActive)
@@ -143,6 +157,7 @@ struct MainTabView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
+            .environmentObject(compressQueue)
             .environment(\.unlockPresentationScope, .review)
             .darkroomUnlockOverlay(scope: .review)
             .reduceMotionGate()
@@ -150,7 +165,16 @@ struct MainTabView: View {
             .presentationBackground(.clear)
         }
         .fullScreenCover(item: $randomDayLaunch) { launch in
-            RandomDayFlowView(initialCandidate: launch.initialCandidate, initialPlace: launch.initialPlace) {
+            RandomDayFlowView(
+                initialCandidate: launch.initialCandidate,
+                initialPlace: launch.initialPlace,
+                onGoToTrash: {
+                    tab = .trash
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { randomDayLaunch = nil }
+                }
+            ) {
                 var tx = Transaction(animation: nil)
                 tx.disablesAnimations = true
                 withTransaction(tx) { randomDayLaunch = nil }
@@ -159,6 +183,7 @@ struct MainTabView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
+            .environmentObject(compressQueue)
             .environment(\.unlockPresentationScope, .randomDay)
             .darkroomUnlockOverlay(scope: .randomDay)
             .reduceMotionGate()

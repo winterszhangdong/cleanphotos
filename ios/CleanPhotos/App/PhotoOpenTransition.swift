@@ -66,6 +66,7 @@ struct ReviewCloseAction: Sendable {
     var handler: (@MainActor (String?, ReviewImageStore.Visual?) -> Void)?
     var immediate: (@MainActor () -> Void)?
     var returnToPhotos: (@MainActor () -> Void)?
+    var goToTrash: (@MainActor () -> Void)? = nil
 }
 
 private struct ReviewCloseKey: EnvironmentKey {

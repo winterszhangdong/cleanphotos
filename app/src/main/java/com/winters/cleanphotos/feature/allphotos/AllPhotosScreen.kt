@@ -128,9 +128,12 @@ import com.winters.cleanphotos.core.design.skeletonColor
 import com.winters.cleanphotos.core.util.FileSizeFormatter
 import com.winters.cleanphotos.core.util.NumberFormatter
 import com.winters.cleanphotos.domain.model.PhotoDaySection
+import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoSortOrder
 import com.winters.cleanphotos.domain.model.RandomDayInviteBanner
 import com.winters.cleanphotos.domain.model.ScopeLayout
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
+import com.winters.cleanphotos.feature.compress.CompressConfirmSheet
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
@@ -187,6 +190,9 @@ fun AllPhotosScreen(
     onRandomDayClick: () -> Unit = {},
     onInviteOpen: (RandomDayInviteBanner) -> Unit = {},
     onInviteDismiss: () -> Unit = {},
+    onSelectedVideosForCompress: () -> List<PhotoItem> = { emptyList() },
+    onInspectCompress: suspend (List<PhotoItem>) -> List<CompressVideoPlan.Request> = { emptyList() },
+    onConfirmBatchCompress: (List<PhotoItem>, CompressVideoPlan.Preset) -> Unit = { _, _ -> },
 ) {
     SystemBarIcons(lightBackground = false)
 
@@ -197,11 +203,25 @@ fun AllPhotosScreen(
     }
 
     var menuOpen by remember { mutableStateOf(false) }
+    var compressConfirmPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var compressInspected by remember { mutableStateOf<List<CompressVideoPlan.Request>?>(null) }
+    LaunchedEffect(compressConfirmPhotos) {
+        val target = compressConfirmPhotos
+        compressInspected = null
+        if (target.isNotEmpty()) {
+            compressInspected = onInspectCompress(target)
+        }
+    }
     BackHandler(enabled = menuOpen) { menuOpen = false }
     BackHandler(enabled = showLanguageSheet) { onDismissLanguageSheet() }
     val selecting = selection.isSelecting
-    BackHandler(enabled = selecting && !menuOpen) { selectionActions.onExit() }
-    LaunchedEffect(selecting) { if (selecting) menuOpen = false }
+    BackHandler(enabled = selecting && !menuOpen && compressConfirmPhotos.isEmpty()) { selectionActions.onExit() }
+    LaunchedEffect(selecting) {
+        if (selecting) menuOpen = false else if (compressConfirmPhotos.isNotEmpty()) {
+            compressConfirmPhotos = emptyList()
+            compressInspected = null
+        }
+    }
     val showingSimilar = uiState.scope == LibraryScope.Similar
     val sortToast = remember { SortToastState() }
     val locale = currentLocale()
@@ -481,11 +501,11 @@ fun AllPhotosScreen(
         snapPositionalThreshold = SCOPE_SNAP_FRACTION,
     )
     val flingState = rememberUpdatedState(fling)
-    val scopeScrollEnabled = !selecting && !menuOpen && !showLanguageSheet && !motion.on
+    val scopeScrollEnabled = !selecting && !menuOpen && !showLanguageSheet && compressConfirmPhotos.isEmpty() && !motion.on
 
     GlassBackdropHost {
         AppDockEffect(
-            mode = if (selecting || showLanguageSheet) DockMode.Hidden else DockMode.Visible,
+            mode = if (selecting || showLanguageSheet || compressConfirmPhotos.isNotEmpty()) DockMode.Hidden else DockMode.Visible,
             scrim = if (menuOpen) {
                 DockScrim(DarkroomColors.MenuScrim, MotionDurations.MENU, MotionDurations.SHORT) { menuOpen = false }
             } else null,
@@ -638,6 +658,16 @@ fun AllPhotosScreen(
                 enabled = !selection.isProcessing && selection.selectedIds.isNotEmpty(),
                 onFavorite = selectionActions.onFavorite,
                 onMoveToTrash = selectionActions.onMoveToTrash,
+                selectedVideoCount = selection.selectedVideoCount,
+                hasNonVideoSelected = selection.hasNonVideoSelected,
+                onCompressVideos = {
+                    val videos = onSelectedVideosForCompress()
+                    if (videos.isNotEmpty()) {
+                        compressConfirmPhotos = videos
+                    } else {
+                        selectionActions.onCompressVideos()
+                    }
+                },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             if (showingSimilar) {
@@ -764,6 +794,21 @@ fun AllPhotosScreen(
                 current = currentLanguage,
                 onSelect = onLanguageSelected,
                 onDismiss = onDismissLanguageSheet,
+            )
+            CompressConfirmSheet(
+                visible = compressConfirmPhotos.isNotEmpty(),
+                photos = compressConfirmPhotos,
+                inspected = compressInspected,
+                onConfirm = { preset ->
+                    val picked = compressConfirmPhotos
+                    compressConfirmPhotos = emptyList()
+                    compressInspected = null
+                    onConfirmBatchCompress(picked, preset)
+                },
+                onDismiss = {
+                    compressConfirmPhotos = emptyList()
+                    compressInspected = null
+                },
             )
         }
     }

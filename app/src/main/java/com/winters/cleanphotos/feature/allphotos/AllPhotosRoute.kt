@@ -171,5 +171,8 @@ fun AllPhotosRoute(
                 onUndoExpired = viewModel::onUndoExpired,
             )
         },
+        onSelectedVideosForCompress = viewModel::selectedVideosForCompress,
+        onInspectCompress = viewModel::inspectCompress,
+        onConfirmBatchCompress = viewModel::onConfirmBatchCompress,
     )
 }

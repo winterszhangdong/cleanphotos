@@ -1083,6 +1083,18 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         storeUndo(b)
     }
 
+    /// 清理页单条视频压缩完成：展示中性「已压缩 · 空出 X」撤回条，点「撤回」只恢复垃圾桶原片。
+    func presentCompressedUndo(sourceId: String, sampleId: String, title: String, subtitle: String) {
+        undoTask?.cancel()
+        var banner = UndoBanner(kind: .movedToTrash([sourceId]), sampleId: sampleId)
+        banner.single = true
+        banner.customTitle = title
+        banner.subtitle = subtitle
+        banner.keepPage = true
+        storeUndo(banner)
+        restartUndoTimer()
+    }
+
     private func restartUndoTimer() {
         undoTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(UndoBanner.lifetime * 1_000_000_000))

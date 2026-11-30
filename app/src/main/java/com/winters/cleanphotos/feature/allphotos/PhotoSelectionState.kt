@@ -15,6 +15,8 @@ data class PhotoSelectionState(
     val selectedIds: Set<Long> = emptySet(),
     /** 选中的全部已收藏：「收藏」按钮变成空心琥珀「取消收藏」。 */
     val allSelectedFavorite: Boolean = false,
+    val selectedVideoCount: Int = 0,
+    val hasNonVideoSelected: Boolean = false,
     val isProcessing: Boolean = false,
     val isDragSelecting: Boolean = false,
     val undo: BatchUndo? = null,

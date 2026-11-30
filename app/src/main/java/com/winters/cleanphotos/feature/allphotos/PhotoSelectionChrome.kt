@@ -2,6 +2,7 @@ package com.winters.cleanphotos.feature.allphotos
 
 import com.winters.cleanphotos.core.design.FontScaleCaps
 import com.winters.cleanphotos.core.design.CappedFontScale
+import com.winters.cleanphotos.core.locale.currentLocale
 import com.winters.cleanphotos.core.text.asString
 import com.winters.cleanphotos.R
 import androidx.compose.ui.res.stringResource
@@ -9,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -59,19 +62,19 @@ data class PhotoSelectionActions(
     val onToggleDay: (String) -> Unit,
     val onExit: () -> Unit,
     val onFavorite: () -> Unit,
+    val onCompressVideos: () -> Unit = {},
     val onMoveToTrash: () -> Unit,
     val onUndo: () -> Unit,
     val onUndoExpired: (Long) -> Unit,
 ) {
     companion object {
-        val None = PhotoSelectionActions({ false }, { false }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {})
+        val None = PhotoSelectionActions({ false }, { false }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
 }
 
 /**
- * 多选底栏：和底部导航同一枚 44dp 玻璃胶囊、同一位置（距底 24dp），两项各 112×36dp。
- * 「收藏」实心琥珀星 + 相纸白字；全部已收藏时变成空心琥珀星 + 琥珀字「取消收藏」；「移入垃圾桶」中性相纸白，不用红色。
- * 与导航交替出现：150ms 淡入淡出。
+ * 多选底栏：和底部导航同一枚 44dp 玻璃胶囊、同一位置（距底 24dp）。
+ * 未含普通视频时两项（「收藏 / 移入垃圾桶」）；含至少 1 条普通视频时三项（「收藏 / 压缩视频 / 移走」）。
  */
 @Composable
 fun SelectionActionBar(
@@ -81,10 +84,18 @@ fun SelectionActionBar(
     onFavorite: () -> Unit,
     onMoveToTrash: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedVideoCount: Int = 0,
+    hasNonVideoSelected: Boolean = false,
+    onCompressVideos: () -> Unit = {},
 ) {
+    val locale = currentLocale()
+    val showCompress = selectedVideoCount > 0
     AnimatedVisibility(
         visible = visible,
-        modifier = modifier.navigationBarsPadding().padding(bottom = Dimens.NavBottom),
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(horizontal = Dimens.ScreenSide)
+            .padding(bottom = Dimens.NavBottom),
         enter = fadeIn(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)),
         exit = fadeOut(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)),
     ) {
@@ -102,22 +113,58 @@ fun SelectionActionBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (allFavorite) {
-                ActionItem(DarkroomIcons.Star, DarkroomColors.Amber, stringResource(R.string.action_unfavorite), DarkroomColors.Amber, enabled, onFavorite)
+                ActionItem(DarkroomIcons.Star, DarkroomColors.Amber, stringResource(R.string.action_unfavorite), DarkroomColors.Amber, enabled, onFavorite, compact = showCompress)
             } else {
-                ActionItem(DarkroomIcons.StarSolid, DarkroomColors.Amber, stringResource(R.string.action_favorite), DarkroomColors.Paper, enabled, onFavorite)
+                ActionItem(DarkroomIcons.StarSolid, DarkroomColors.Amber, stringResource(R.string.action_favorite), DarkroomColors.Paper, enabled, onFavorite, compact = showCompress)
             }
-            ActionItem(DarkroomIcons.Trash, DarkroomColors.Paper, stringResource(R.string.action_move_to_trash), DarkroomColors.Paper, enabled, onMoveToTrash)
+            if (showCompress) {
+                val compressLabel = when {
+                    locale.language == "zh" -> stringResource(R.string.compress_bar_action)
+                    hasNonVideoSelected -> stringResource(R.string.compress_bar_action_mixed, selectedVideoCount)
+                    else -> stringResource(R.string.compress_bar_action)
+                }
+                ActionItem(
+                    icon = DarkroomIcons.Compress,
+                    iconTint = DarkroomColors.Paper,
+                    label = compressLabel,
+                    labelColor = DarkroomColors.Paper,
+                    enabled = enabled,
+                    onClick = onCompressVideos,
+                    compact = true,
+                    highlightedNeutral = true,
+                )
+            }
+            val trashLabel = stringResource(if (showCompress) R.string.compress_bar_trash else R.string.action_move_to_trash)
+            ActionItem(DarkroomIcons.Trash, DarkroomColors.Paper, trashLabel, DarkroomColors.Paper, enabled, onMoveToTrash, compact = showCompress)
         }
     }
 }
 
 @Composable
-private fun ActionItem(icon: ImageVector, iconTint: Color, label: String, labelColor: Color, enabled: Boolean, onClick: () -> Unit) {
+private fun ActionItem(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    labelColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    compact: Boolean = false,
+    highlightedNeutral: Boolean = false,
+) {
+    val itemShape = RoundedCornerShape(Dimens.NavItemHeight / 2)
     Row(
         Modifier
-            .size(Dimens.SelectActionWidth, Dimens.NavItemHeight)
-            .clip(RoundedCornerShape(Dimens.NavItemHeight / 2))
-            .plainClickable(enabled = enabled, onClick = onClick),
+            .then(
+                if (compact) {
+                    Modifier.widthIn(min = 84.dp, max = Dimens.SelectActionWidth).height(Dimens.NavItemHeight)
+                } else {
+                    Modifier.size(Dimens.SelectActionWidth, Dimens.NavItemHeight)
+                },
+            )
+            .clip(itemShape)
+            .then(if (highlightedNeutral) Modifier.background(DarkroomColors.Paper.copy(alpha = 0.08f)) else Modifier)
+            .plainClickable(enabled = enabled, onClick = onClick)
+            .then(if (compact) Modifier.padding(horizontal = 10.dp) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(Dimens.NavItemGap, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {

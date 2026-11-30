@@ -77,7 +77,7 @@ struct ReviewView: View {
     @GestureState private var dragLive = false
     @GestureState private var pinchLive = false
     @StateObject private var playback = PlaybackEngine()
-    @StateObject private var compress = VideoCompressController()
+    @EnvironmentObject private var compressQueue: VideoCompressQueue
     /// 这次进入清理页记住的静音。默认静音，不写盘。实况照片不改这个开关。
     @State private var playbackMuted = true
     @State private var transportShown = false
@@ -113,7 +113,7 @@ struct ReviewView: View {
         _undoPulse = ObservedObject(wrappedValue: library.undoPulse)
     }
 
-    private var edgeBackEnabled: Bool { !reviewTransitioning && !compress.isConfirming && !endingSession }
+    private var edgeBackEnabled: Bool { !reviewTransitioning && !endingSession }
 
     var body: some View {
         let _ = undoPulse.tick
@@ -150,12 +150,9 @@ struct ReviewView: View {
                             locale: language.effectiveLocale,
                             onUp: { a11ySwipe(up: true, size: size, insets: insets) },
                             onDown: { a11ySwipe(up: false, size: size, insets: insets) },
-                            onNext: { if !compress.isRunning, page(at: session.index + 1) != nil { advance(-1, size: size) } },
-                            onPrevious: { if !compress.isRunning, page(at: session.index - 1) != nil { advance(1, size: size) } }))
+                            onNext: { if page(at: session.index + 1) != nil { advance(-1, size: size) } },
+                            onPrevious: { if page(at: session.index - 1) != nil { advance(1, size: size) } }))
                     chrome(size: size, insets: insets)
-                    if compress.isConfirming {
-                        compressDialog(zh: language.isChineseUI, size: size, insets: insets)
-                    }
                     ReviewCueOverlay(
                         motion: stageMotion,
                         cue: cueModel,
@@ -179,6 +176,7 @@ struct ReviewView: View {
             .ignoresSafeArea()
             .onAppear {
                 library.reviewActive = true
+                compressQueue.setReviewFocusedPhoto(session.currentPhoto?.id)
                 stageMotion.onZoomedChanged = { zoomedPhoto = $0 }
                 if let id = startPhotoId, let seed { images.seed(id, seed) }
                 markSeenCurrent()
@@ -211,7 +209,7 @@ struct ReviewView: View {
                 drag.stop()
                 stageMotion.stop()
                 cueModel.stop()
-                compress.cancel()
+                compressQueue.setReviewFocusedPhoto(nil)
                 playbackHoldToken += 1
                 playback.release()
                 EmbeddedMotionCache.cancelPrefetch()
@@ -233,10 +231,32 @@ struct ReviewView: View {
                 PlayerHostPool.warm()
             }
             .onChange(of: session.currentKey) { _, _ in
-                compress.dismissFailure()
+                compressQueue.setReviewFocusedPhoto(session.currentPhoto?.id)
                 transportShown = false
                 if playbackSettled { loadCurrentPlayback() }
                 prepareSoon(size: size, insets: insets); markSeenCurrent(); resetZoom()
+            }
+            .onChange(of: compressQueue.lastAdoption?.generation) { _, _ in
+                guard let event = compressQueue.lastAdoption else { return }
+                let wasCurrent = (session.currentPhoto?.id == event.sourcePhoto.id)
+                session.replacePhoto(oldId: event.sourcePhoto.id, with: event.created)
+                prepare(size: size, insets: insets)
+                if wasCurrent {
+                    compressQueue.markAdoptedInReview(event.sourcePhoto.id)
+                    let zh = language.isChineseUI
+                    let saved = max(0, event.originalBytes - event.outputBytes)
+                    library.presentCompressedUndo(
+                        sourceId: event.sourcePhoto.id,
+                        sampleId: event.created.id,
+                        title: CompressCopy.doneSingleTitle(zh: zh, saved: FileSizeFormatter.format(saved)),
+                        subtitle: CompressCopy.doneSingleSubtitle(
+                            zh: zh,
+                            orig: FileSizeFormatter.format(event.originalBytes),
+                            out: FileSizeFormatter.format(event.outputBytes)
+                        )
+                    )
+                    loadCurrentPlayback()
+                }
             }
             .onChange(of: playbackMuted) { _, muted in playback.applyMute(remembered: muted) }
             .onChange(of: scenePhase) { _, phase in
@@ -302,6 +322,13 @@ struct ReviewView: View {
                 closeFromEdgeBack()
             }
         )
+        .darkroomCompressOverlay(scope: .review, isActive: unlockScope == .review, hasBottomBar: false) {
+            if let goToTrash = reviewClose.goToTrash {
+                goToTrash()
+            } else {
+                close()
+            }
+        }
         .environment(\.locale, language.effectiveLocale)
         .statusBarHidden(false)
     }
@@ -661,7 +688,9 @@ struct ReviewView: View {
         let showCenter: Bool; let showPause: Bool; let showProgress: Bool; let showBack: Bool
         let motion: Bool; let muted: Bool
         let fileDuration: Bool
-        let compress: VideoCompressController.Phase
+        let compressRunningHere: Bool
+        let compressQueuedHere: Bool
+        let compressPercent: Int
         let size: CGSize; let insets: EdgeInsets; let locale: String
     }
 
@@ -670,22 +699,35 @@ struct ReviewView: View {
         if let photo = session.currentPhoto {
             let cells = session.cells(for: photo)
             let decision = playbackChrome(for: photo)
-            let details = effectiveDetails(decision, photo: photo) || compress.keepsDetails
-            let showCenter = decision.showCenter && !tutorialVisible && !compress.keepsDetails
-            let showProgress = decision.showProgress && library.activeUndo == nil && !tutorialVisible && !compress.keepsDetails
+            let details = effectiveDetails(decision, photo: photo)
+            let showCenter = decision.showCenter && !tutorialVisible
+            let showProgress = decision.showProgress && library.activeUndo == nil && !tutorialVisible
             let showBack = decision.showBack
-            let motion = isCurrentMotion(photo) && details && !tutorialVisible && !compress.keepsDetails
+            let motion = isCurrentMotion(photo) && details && !tutorialVisible
+            let compressRunningHere = compressQueue.activeSourceId == photo.id
+            let compressQueuedHere = !compressRunningHere && compressQueue.isQueuedOrRunning(photo.id)
+            let compressPercent = compressRunningHere ? compressQueue.currentPercent : 0
+            let offerCompress = VideoCompressPlan.offersEntry(
+                isVideo: photo.isVideo,
+                isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
+                isTrashed: photo.isTrashed
+            )
+            let showCompress = details && !tutorialVisible && (offerCompress || compressRunningHere || compressQueuedHere)
             ReviewChromeAlphaHost(model: chromeAlpha) {
                 EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
                                             details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
                                             showCenter: showCenter,
                                             showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
-                                            muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress && !compress.keepsDetails,
-                                            compress: compress.phase,
+                                            muted: playbackMuted, fileDuration: photo.isVideo && details && !showProgress,
+                                            compressRunningHere: compressRunningHere,
+                                            compressQueuedHere: compressQueuedHere,
+                                            compressPercent: compressPercent,
                                             size: size, insets: insets, locale: language.effectiveLocale.identifier)) {
                     chromeBody(photo, cells: cells, size: size, insets: insets, details: details,
                                showCenter: showCenter, showPause: decision.showPauseIcon,
-                               showProgress: showProgress, showBack: showBack, motion: motion)
+                               showProgress: showProgress, showBack: showBack, motion: motion,
+                               showCompress: showCompress, compressRunningHere: compressRunningHere,
+                               compressQueuedHere: compressQueuedHere, compressPercent: compressPercent)
                 }
                 .equatable()
             }
@@ -698,7 +740,8 @@ struct ReviewView: View {
     }
 
     private func chromeBody(_ photo: PhotoItem, cells: [DayCellState], size: CGSize, insets: EdgeInsets,
-                            details: Bool, showCenter: Bool, showPause: Bool, showProgress: Bool, showBack: Bool, motion: Bool) -> some View {
+                            details: Bool, showCenter: Bool, showPause: Bool, showProgress: Bool, showBack: Bool, motion: Bool,
+                            showCompress: Bool, compressRunningHere: Bool, compressQueuedHere: Bool, compressPercent: Int) -> some View {
             let land = size.width > size.height
             let zh = language.isChineseUI
             let bottom = insets.bottom + (land ? 20 : 32)
@@ -706,7 +749,7 @@ struct ReviewView: View {
                 ? ScopeRules.formatDuration(seconds: photo.duration) : nil
             let showDate = details || tutorialVisible || initialDatePeek
             let barShown = details || tutorialVisible || showBack
-            let showShuffle = randomDay != nil && onShuffleDay != nil && details && !tutorialVisible && !compress.isRunning
+            let showShuffle = randomDay != nil && onShuffleDay != nil && details && !tutorialVisible
             let metaShown = details && library.activeUndo == nil
             let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: (details || initialDatePeek) ? DarkroomMotion.short : DarkroomMotion.micro)
             return ZStack {
@@ -734,7 +777,9 @@ struct ReviewView: View {
                         .padding(.top, insets.top + (land ? 12 : 8))
                         .opacity(tutorialVisible ? 0 : 1)
                         .allowsHitTesting(false)
-                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown, showShuffle: showShuffle)
+                    topBar(photo, motion: motion, showDate: showDate, showBack: barShown, showShuffle: showShuffle,
+                           showCompress: showCompress, compressRunningHere: compressRunningHere,
+                           compressQueuedHere: compressQueuedHere, compressPercent: compressPercent)
                         .padding(.leading, land ? 40 - 12 + insets.leading : 0)
                         .padding(.trailing, land ? 24 - 12 + insets.trailing : 0)
                         .padding(.top, land ? 12 : 12)
@@ -755,15 +800,12 @@ struct ReviewView: View {
                     }
                     .animation(reduceMotion ? nil : DarkroomMotion.shortCurve, value: showProgress)
                     if metaShown {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ReviewMetaRow(photo: photo, duration: fileDuration)
-                                .allowsHitTesting(false)
-                            compressControls(photo, zh: zh)
-                        }
-                        .padding(.leading, land ? 48 + insets.leading : 16)
-                        .padding(.trailing, land ? 16 + insets.trailing : 16)
-                        .padding(.bottom, bottom)
-                        .transition(.opacity)
+                        ReviewMetaRow(photo: photo, duration: fileDuration)
+                            .allowsHitTesting(false)
+                            .padding(.leading, land ? 48 + insets.leading : 16)
+                            .padding(.trailing, land ? 16 + insets.trailing : 16)
+                            .padding(.bottom, bottom)
+                            .transition(.opacity)
                     }
                 }
                 .animation(fade, value: metaShown)
@@ -778,119 +820,10 @@ struct ReviewView: View {
             }
     }
 
-    @ViewBuilder
-    private func compressControls(_ photo: PhotoItem, zh: Bool) -> some View {
-        let live = photo.asset.mediaSubtypes.contains(.photoLive)
-        let offer = VideoCompressPlan.offersEntry(isVideo: photo.isVideo, isLivePhoto: live, isTrashed: photo.isTrashed)
-        if offer || compress.isRunning {
-            HStack(spacing: 16) {
-                Button {
-                    guard !compress.isRunning else { return }
-                    compress.ask()
-                } label: {
-                    Text(compress.buttonTitle(zh: zh))
-                        .font(DarkroomFonts.plexMono(size: 10.5))
-                        .foregroundStyle(DarkroomColors.paper.opacity(0.88))
-                        .frame(minHeight: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("review-compress")
-                if compress.isRunning {
-                    Button {
-                        compress.cancel()
-                        loadCurrentPlayback()
-                    } label: {
-                        Text(CompressCopy.cancel(zh: zh))
-                            .font(DarkroomFonts.plexMono(size: 10.5))
-                            .foregroundStyle(DarkroomColors.paper.opacity(0.62))
-                            .frame(minHeight: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("review-compress-cancel")
-                }
-            }
-            if let message = compress.failureMessage(zh: zh) {
-                Text(message)
-                    .font(DarkroomFonts.plexMono(size: 10.5))
-                    .foregroundStyle(DarkroomColors.fadeText)
-                    .accessibilityIdentifier("review-compress-error")
-            }
-        }
-    }
-
-    private func compressDialog(zh: Bool, size: CGSize, insets: EdgeInsets) -> some View {
-        ZStack {
-            DarkroomColors.dialogScrim.ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { compress.dismissConfirm() }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(CompressCopy.title(zh: zh))
-                    .font(Font.custom("NotoSansSC-SemiBold", size: 17))
-                    .foregroundStyle(DarkroomColors.paper)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(CompressCopy.body(zh: zh))
-                    .font(Font.custom("NotoSansSC-Regular", size: 13))
-                    .foregroundStyle(DarkroomColors.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button { compress.dismissConfirm() } label: {
-                        Text(CompressCopy.cancel(zh: zh))
-                            .font(Font.custom("NotoSansSC-SemiBold", size: 14))
-                            .foregroundStyle(DarkroomColors.paper)
-                            .padding(.horizontal, 20).frame(height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("review-compress-dismiss")
-                    Button {
-                        guard let photo = session.currentPhoto else { return }
-                        compress.dismissConfirm()
-                        playback.clear()
-                        showDetails = true
-                        let original = photo
-                        compress.start(photo: photo, library: library) { item in
-                            if let item {
-                                if library.activeUndo?.sampleId == original.id {
-                                    decorateUndo(for: original, trash: true)
-                                }
-                                session.replaceCurrent(with: item)
-                                prepare(size: size, insets: insets)
-                                loadCurrentPlayback()
-                            } else if !compress.keepsDetails {
-                                loadCurrentPlayback()
-                            } else {
-                                showDetails = true
-                            }
-                        }
-                    } label: {
-                        Text(CompressCopy.confirm(zh: zh))
-                            .font(Font.custom("NotoSansSC-SemiBold", size: 14))
-                            .foregroundStyle(DarkroomColors.room)
-                            .padding(.horizontal, 20).frame(height: 40)
-                            .background(DarkroomColors.paper, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("review-compress-confirm")
-                }
-                .padding(.top, 24)
-            }
-            .padding(24)
-            .background(DarkroomColors.tray, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(DarkroomColors.rim, lineWidth: 1))
-            .shadow(color: DarkroomColors.dialogShadow, radius: 24, y: 24)
-            .padding(.horizontal, 24)
-        }
-    }
-
     /// 关闭清理页：有共享元素宿主时交给它收回到网格瓦片（控件先 100ms 淡出），否则普通 dismiss。
     private func close(toPhotos: Bool = false) {
         guard !closing else { return }
         closing = true
-        compress.cancel()
         library.flushDeferredSeen()
         if toPhotos, let returnToPhotos = reviewClose.returnToPhotos {
             returnToPhotos()
@@ -908,13 +841,13 @@ struct ReviewView: View {
     private func closeFromEdgeBack() {
         guard !closing else { return }
         closing = true
-        compress.cancel()
         library.flushDeferredSeen()
         if let immediate = reviewClose.immediate { immediate() } else { dismiss() }
     }
 
     /// .rv-top：40pt 玻璃返回 + 日期 15/20 500 + mono 10.5「星期 · 时间」相纸白 66%。
-    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool, showShuffle: Bool) -> some View {
+    private func topBar(_ photo: PhotoItem, motion: Bool, showDate: Bool, showBack: Bool, showShuffle: Bool,
+                        showCompress: Bool, compressRunningHere: Bool, compressQueuedHere: Bool, compressPercent: Int) -> some View {
         ZStack {
             HStack {
                 ReviewBackButton(shown: showBack) { close() }
@@ -922,25 +855,31 @@ struct ReviewView: View {
                     .accessibilityLabel(Text(L10n.string("cd_back", locale: language.effectiveLocale)))
                     .accessibilityIdentifier("review-back")
                 Spacer()
-                if showShuffle && motion {
+                if showShuffle && (motion || showCompress) {
                     HStack(spacing: 8) {
                         ToolIconButton(icon: .dice, glass: true, diameter: 40) {
                             triggerShuffleDay()
                         }
                         .accessibilityLabel(Text(RandomDayCopy.anotherDay(zh: language.isChineseUI)))
                         .accessibilityIdentifier("review-shuffle-day")
-                        PlaybackMotionPill(
-                            title: PlaybackCopy.motion(zh: language.isChineseUI),
-                            label: PlaybackCopy.replay(zh: language.isChineseUI)
-                        ) {
-                            playback.replayMotion()
-                            showDetails = false
+                        if showCompress {
+                            compressPill(photo, runningHere: compressRunningHere, queuedHere: compressQueuedHere, percent: compressPercent)
+                        } else if motion {
+                            PlaybackMotionPill(
+                                title: PlaybackCopy.motion(zh: language.isChineseUI),
+                                label: PlaybackCopy.replay(zh: language.isChineseUI)
+                            ) {
+                                playback.replayMotion()
+                                showDetails = false
+                            }
                         }
                     }
                 } else if showShuffle {
                     ReviewShufflePill(title: RandomDayCopy.anotherDay(zh: language.isChineseUI)) {
                         triggerShuffleDay()
                     }
+                } else if showCompress {
+                    compressPill(photo, runningHere: compressRunningHere, queuedHere: compressQueuedHere, percent: compressPercent)
                 } else if motion {
                     PlaybackMotionPill(
                         title: PlaybackCopy.motion(zh: language.isChineseUI),
@@ -1050,10 +989,25 @@ struct ReviewView: View {
         return EdgeSwipeBackRules.decideDirection(dx: translation.width, dy: translation.height) != .reject
     }
 
+    private func compressPill(_ photo: PhotoItem, runningHere: Bool, queuedHere: Bool, percent: Int) -> some View {
+        ReviewCompressPill(
+            isRunningHere: runningHere,
+            isQueuedHere: queuedHere,
+            percent: percent,
+            chinese: language.isChineseUI
+        ) {
+            if runningHere || queuedHere {
+                compressQueue.openDrawer()
+            } else {
+                compressQueue.presentConfirm(photos: [photo], origin: .review, scope: unlockScope)
+            }
+        }
+    }
+
     private func dragGesture(size: CGSize, insets: EdgeInsets) -> some Gesture {
         DragGesture(minimumDistance: ReviewTokens.touchSlop, coordinateSpace: .global)
             .onChanged { v in
-                if compress.isRunning { return }
+                let isCompressingCurrent = session.currentPhoto.map { compressQueue.activeSourceId == $0.id } ?? false
                 let t = v.translation
                 if pinched { return } // 这次触摸里捏合过：单指位移交给缩放
                 if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: t) { return }
@@ -1067,12 +1021,13 @@ struct ReviewView: View {
                 }
                 if axis == nil {
                     guard let a = decideAxis(t) else { return }
+                    if a == .vertical && isCompressingCurrent { return }
                     begin(a, t)
                 }
                 update(t, size: size)
             }
             .onEnded { v in
-                if compress.isRunning { return }
+                let isCompressingCurrent = session.currentPhoto.map { compressQueue.activeSourceId == $0.id } ?? false
                 if axis == nil && shouldDeferToEdgeBack(startLocation: v.startLocation, translation: v.translation) { return }
                 // 方向已经定过时，最后一段只出现在 onEnded 的 translation 里，也要并进 dx/dy 再判定。
                 switch ReviewGestureEnd.finish(pinched: pinched, axis: endAxis, translation: v.translation, panBase: panBase) {
@@ -1086,6 +1041,7 @@ struct ReviewView: View {
                     if axis == nil {
                         // 抬起前还没定方向但总位移已过 slop：补一次开始拖动（快速连滑不丢）
                         guard let a = decideAxis(v.translation) else { return }
+                        if a == .vertical && isCompressingCurrent { return }
                         begin(a, v.translation)
                     }
                     update(v.translation, size: size)
@@ -1262,7 +1218,6 @@ struct ReviewView: View {
     /// 弹簧写在 `drag` 上，不走这一页的 `withAnimation`，顶栏和进度条不跟着每帧重算。
     /// direction: -1 = 下一张，+1 = 上一张。
     private func advance(_ direction: Int, size: CGSize, velocity: CGFloat = 0) {
-        guard !compress.isRunning else { return }
         // 只有用户翻页才关教学（Android：页面 settle 到别的页）；重建页序导致的 index 变化不算
         if playbackPinnedId == nil, session.currentPhoto != nil { pinPlayback() }
         cancelDetailsToggle()
@@ -1300,7 +1255,7 @@ struct ReviewView: View {
 
     /// 读屏自定义操作：和过阈值松手走同一条路径（离场 + 撤回条）。
     private func a11ySwipe(up: Bool, size: CGSize, insets: EdgeInsets) {
-        guard !compress.isRunning, !session.isOnSummary, let photo = session.currentPhoto else { return }
+        guard !session.isOnSummary, let photo = session.currentPhoto, compressQueue.activeSourceId != photo.id else { return }
         hideDetails()
         trigger(photo, up: up, vy: up ? -1500 : 1500, size: size, insets: insets)
     }
@@ -1313,7 +1268,13 @@ struct ReviewView: View {
     }
 
     private func trigger(_ photo: PhotoItem, up: Bool, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
-        guard !compress.isRunning else { return }
+        guard compressQueue.activeSourceId != photo.id else {
+            stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
+            axis = nil
+            chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
+            releasePlayback(after: DarkroomMotion.long)
+            return
+        }
         let chargesQuota = !up || session.scope != .favorites
         let refund: QuotaRefund
         if chargesQuota {
@@ -1415,8 +1376,8 @@ struct ReviewView: View {
     /// 撤回：照片从去处减速飞回中央，后半段重新显影（Android ExitPath.undoPose）。
     private func undo(size: CGSize, insets: EdgeInsets) {
         guard let banner = library.activeUndo else { return }
-        // 撤回条不是这次清理页动作出的（或已对不上）：只撤图库状态，不往页序里插照片
-        guard let acted = lastActed, banner.sampleId == acted.photo.id else { library.undoLast(); return }
+        // 撤回条不是这次清理页动作出的（或已对不上，或压缩仅恢复原片不撤当前页）：只撤图库状态，不往页序里插照片
+        guard !banner.keepPage, let acted = lastActed, banner.sampleId == acted.photo.id else { library.undoLast(); return }
         library.undoLast()
         let now = Date()
         var t = Transaction(); t.disablesAnimations = true
@@ -1439,7 +1400,7 @@ struct ReviewView: View {
     private func pinchGesture(size: CGSize, insets: EdgeInsets) -> some Gesture {
         MagnifyGesture(minimumScaleDelta: 0.01)
             .onChanged { v in
-                guard !compress.isRunning, session.currentPhoto != nil, !session.isOnSummary else { return }
+                guard session.currentPhoto != nil, !session.isOnSummary else { return }
                 if pinchBase == nil {
                     pinched = true
                     cancelDetailsToggle()
@@ -1482,7 +1443,7 @@ struct ReviewView: View {
     }
 
     private func doubleTap(at loc: CGPoint, size: CGSize, insets: EdgeInsets) {
-        guard !compress.isRunning, session.currentPhoto != nil, !tutorialVisible else { return }
+        guard session.currentPhoto != nil, !tutorialVisible else { return }
         let target: CGFloat = stageMotion.zoom > 1.01 ? 1 : GestureTokensIOS.doubleTapScale
         let off: CGSize = target == 1 ? .zero : clampZoomOffset(
             CGSize(width: (loc.x - size.width / 2) * (1 - target), height: (loc.y - size.height / 2) * (1 - target)), target, size: size, insets: insets)
@@ -1510,11 +1471,6 @@ struct ReviewView: View {
     /// 抬手后再等 120ms。双击或拖动若先认出来，就取消，不靠「下一指按下」去撤。
     private func scheduleDetailsToggle() {
         detailsTask?.cancel()
-        guard !compress.isRunning else { return }
-        if case .failed = compress.phase {
-            compress.dismissFailure()
-            loadCurrentPlayback()
-        }
         guard Date() >= suppressDetailsUntil else { return }
         guard axis == nil, tutorialVisible == false, let photo = session.currentPhoto else { return }
         if initialDatePeek {
@@ -1602,7 +1558,7 @@ struct ReviewView: View {
     }
 
     private func triggerShuffleDay() {
-        guard !compress.isRunning, let onShuffleDay else { return }
+        guard let onShuffleDay else { return }
         cancelDetailsToggle()
         datePeekTask?.cancel()
         playback.clear()

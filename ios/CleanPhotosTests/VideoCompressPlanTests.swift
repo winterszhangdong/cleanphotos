@@ -1,74 +1,170 @@
 import XCTest
 
 final class VideoCompressPlanTests: XCTestCase {
-    func testFittedSizeScales4KAndPortrait() {
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 3840, height: 2160)), pair((1920, 1080)))
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 2160, height: 3840)), pair((1080, 1920)))
+    func testFittedSizeScales4KAndPortraitAcrossPresets() {
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 3840, height: 2160, preset: .clear)), [1920, 1080])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 2160, height: 3840, preset: .clear)), [1080, 1920])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 3840, height: 2160, preset: .compact)), [1280, 720])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 2160, height: 3840, preset: .compact)), [720, 1280])
     }
 
     func testDoesNotUpscale() {
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 1280, height: 720)), pair((1280, 720)))
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 640, height: 360)), pair((640, 360)))
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 1280, height: 720, preset: .clear)), [1280, 720])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 640, height: 360, preset: .compact)), [640, 360])
     }
 
     func testDimensionsRoundDownToEvenAtLeastTwo() {
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 1919, height: 1080)), pair((1918, 1080)))
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 100, height: 101)), pair((100, 100)))
-        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 3, height: 5)), pair((2, 4)))
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 1919, height: 1080)), [1918, 1080])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 100, height: 101)), [100, 100])
+        XCTAssertEqual(pair(VideoCompressPlan.fittedSize(width: 3, height: 5)), [2, 4])
     }
 
-    func testFrameRateCapsAt60AndUnknownIs30() {
-        XCTAssertEqual(VideoCompressPlan.frameRate(120), 60)
-        XCTAssertEqual(VideoCompressPlan.frameRate(24), 24)
-        XCTAssertEqual(VideoCompressPlan.frameRate(nil), 30)
-        XCTAssertEqual(VideoCompressPlan.frameRate(0), 30)
-        let fast = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 60, byteSize: 80_000_000, duration: 10)
-        XCTAssertEqual(fast.framesPerSecond, 60)
-        let unknown = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: nil, byteSize: 80_000_000, duration: 10)
-        XCTAssertEqual(unknown.framesPerSecond, 30)
+    func testFrameRateClear60Compact30AndUnknown30() {
+        XCTAssertEqual(VideoCompressPlan.frameRate(120, preset: .clear), 60)
+        XCTAssertEqual(VideoCompressPlan.frameRate(120, preset: .compact), 30)
+        XCTAssertEqual(VideoCompressPlan.frameRate(24, preset: .clear), 24)
+        XCTAssertEqual(VideoCompressPlan.frameRate(24, preset: .compact), 24)
+        XCTAssertEqual(VideoCompressPlan.frameRate(nil, preset: .clear), 30)
+        XCTAssertEqual(VideoCompressPlan.frameRate(0, preset: .clear), 30)
+
+        guard case .proceed(let clear60) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 60, byteSize: 80_000_000, duration: 10, preset: .clear
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(clear60.framesPerSecond, 60)
+
+        guard case .proceed(let compact30) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 60, byteSize: 80_000_000, duration: 10, preset: .compact
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(compact30.framesPerSecond, 30)
     }
 
-    func testBitrateDropsWhenTargetWouldStayAbove85Percent() {
-        let high = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 30, byteSize: 20_000_000, duration: 10)
-        XCTAssertEqual(high.videoBitrate, 8_000_000)
+    func testBitrateLadderHevcH264AndCap() {
+        guard case .proceed(let clearHevc) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 30, byteSize: 40_000_000, duration: 10, preset: .clear, supportsHevcEncode: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(clearHevc.codec, .hevc)
+        XCTAssertEqual(clearHevc.videoBitrate, 4_800_000)
 
-        let sixty = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 60, byteSize: 80_000_000, duration: 10)
-        let expected = Int((8_000_000.0 * sqrt(60.0 / 30.0)).rounded())
-        XCTAssertEqual(sixty.videoBitrate, expected)
+        guard case .proceed(let sixtyHevc) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 60, byteSize: 80_000_000, duration: 10, preset: .clear, supportsHevcEncode: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(sixtyHevc.videoBitrate, Int((4_800_000.0 * sqrt(60.0 / 30.0)).rounded()))
 
-        // 10s、10MB：原总码率 8 Mbps。8 Mbps + 160 kbps 大于它的 85%，降到 8e6 * 0.7 - 160000。
-        let reduced = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 30, byteSize: 10_000_000, duration: 10)
-        XCTAssertEqual(reduced.videoBitrate, 5_440_000)
+        guard case .proceed(let compactHevc) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 30, byteSize: 40_000_000, duration: 10, preset: .compact, supportsHevcEncode: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(compactHevc.codec, .hevc)
+        XCTAssertEqual(compactHevc.videoBitrate, 2_200_000)
 
-        let floor = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 30, byteSize: 1_000_000, duration: 10)
-        XCTAssertEqual(floor.videoBitrate, 500_000)
+        guard case .proceed(let clearH264) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 30, byteSize: 40_000_000, duration: 10, preset: .clear, supportsHevcEncode: false
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(clearH264.codec, .h264)
+        XCTAssertEqual(clearH264.videoBitrate, 7_500_000)
+
+        // 10s, 7 MB -> source 5.6 Mbps; 4.8M + 160k > 5.6M * 0.80 -> capped at 5.6M * 0.65 - 160k = 3_480_000
+        guard case .proceed(let capped) = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 30, byteSize: 7_000_000, duration: 10, preset: .clear, supportsHevcEncode: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(capped.videoBitrate, 3_480_000)
+
+        guard case .proceed(let floored) = VideoCompressPlan.decide(.init(
+            width: 3840, height: 2160, framesPerSecond: 30, byteSize: 800_000, duration: 10, preset: .clear, supportsHevcEncode: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(floored.videoBitrate, 500_000)
     }
 
-    func testSkipOnlyWhenAlreadyInsideTheBoxAndBitrateIsLowEnough() {
-        let small = VideoCompressPlan.output(width: 1280, height: 720, framesPerSecond: 30, byteSize: 400_000, duration: 10)
-        XCTAssertTrue(VideoCompressPlan.shouldSkip(width: 1280, height: 720, byteSize: 400_000, duration: 10, output: small))
+    func testHdrKeepVsToneMapAndDolbyVision() {
+        guard case .proceed(let keepHdr) = VideoCompressPlan.decide(.init(
+            width: 3840, height: 2160, framesPerSecond: 30, byteSize: 80_000_000, duration: 10,
+            isHdr: true, hdrTransfer: .hlg, isDolbyVision: false, preset: .clear,
+            supportsHevcEncode: true, supportsHevc10BitHdr: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(keepHdr.hdrHandling, .keepHdr)
+        XCTAssertEqual(keepHdr.hdrTransfer, .hlg)
+        XCTAssertEqual(keepHdr.videoBitrate, Int((4_800_000.0 * 1.15).rounded()))
 
-        let heavy = VideoCompressPlan.output(width: 1920, height: 1080, framesPerSecond: 30, byteSize: 20_000_000, duration: 10)
-        XCTAssertFalse(VideoCompressPlan.shouldSkip(width: 1920, height: 1080, byteSize: 20_000_000, duration: 10, output: heavy))
+        guard case .proceed(let dv) = VideoCompressPlan.decide(.init(
+            width: 3840, height: 2160, framesPerSecond: 30, byteSize: 80_000_000, duration: 10,
+            isHdr: true, hdrTransfer: .pq, isDolbyVision: true, preset: .clear,
+            supportsHevcEncode: true, supportsHevc10BitHdr: true
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(dv.hdrHandling, .toneMapToSdr)
+        XCTAssertEqual(dv.hdrTransfer, .sdr)
+        XCTAssertEqual(dv.videoBitrate, 4_800_000)
 
-        let fourK = VideoCompressPlan.output(width: 3840, height: 2160, framesPerSecond: 30, byteSize: 100_000, duration: 10)
-        XCTAssertFalse(VideoCompressPlan.shouldSkip(width: 3840, height: 2160, byteSize: 100_000, duration: 10, output: fourK))
+        guard case .proceed(let no10Bit) = VideoCompressPlan.decide(.init(
+            width: 3840, height: 2160, framesPerSecond: 30, byteSize: 80_000_000, duration: 10,
+            isHdr: true, hdrTransfer: .pq, isDolbyVision: false, preset: .clear,
+            supportsHevcEncode: true, supportsHevc10BitHdr: false
+        )) else { return XCTFail("Expected proceed") }
+        XCTAssertEqual(no10Bit.hdrHandling, .toneMapToSdr)
     }
 
-    func testDurationThreshold() {
+    func testSkipOnlyWhenInsideBoxAndSavingsBelow15Percent() {
+        let small = VideoCompressPlan.decide(.init(
+            width: 1280, height: 720, framesPerSecond: 30, byteSize: 400_000, duration: 10, preset: .clear
+        ))
+        XCTAssertEqual(small, .alreadySmall)
+
+        guard case .proceed = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 30, byteSize: 20_000_000, duration: 10, preset: .clear
+        )) else { return XCTFail("Expected proceed") }
+
+        guard case .proceed = VideoCompressPlan.decide(.init(
+            width: 3840, height: 2160, framesPerSecond: 30, byteSize: 100_000, duration: 10, preset: .clear
+        )) else { return XCTFail("Expected proceed for 4K downscale") }
+
+        guard case .proceed = VideoCompressPlan.decide(.init(
+            width: 1920, height: 1080, framesPerSecond: 60, byteSize: 1_000_000, duration: 10, preset: .compact
+        )) else { return XCTFail("Expected proceed for 1080p60 -> compact 720p30") }
+    }
+
+    func testPreviewSummaryAggregatesBothPresetsAndFlagsHdrFallback() {
+        let summary = VideoCompressPlan.previewSummary(requests: [
+            .init(
+                width: 3840, height: 2160, framesPerSecond: 30, byteSize: 60_000_000, duration: 10,
+                isHdr: true, hdrTransfer: .pq, isDolbyVision: false,
+                supportsHevcEncode: true, supportsHevc10BitHdr: false
+            ),
+            .init(
+                width: 1280, height: 720, framesPerSecond: 30, byteSize: 400_000, duration: 10
+            ),
+        ])
+        XCTAssertEqual(summary.requestedCount, 2)
+        let clear = summary.estimates[.clear]!
+        XCTAssertEqual(clear.runnableCount, 1)
+        XCTAssertEqual(clear.skippedCount, 1)
+        XCTAssertEqual(clear.totalOriginalBytes, 60_000_000)
+        XCTAssertTrue(clear.hasToneMapToSdr)
+        XCTAssertGreaterThan(clear.estimatedSavedBytes, 0)
+
+        let compact = summary.estimates[.compact]!
+        XCTAssertGreaterThan(compact.totalEstimatedOutputBytes, 0)
+        XCTAssertLessThan(compact.totalEstimatedOutputBytes, clear.totalEstimatedOutputBytes)
+    }
+
+    func testDurationSizeRoomAndFilenameHelpers() {
         XCTAssertTrue(VideoCompressPlan.durationAccepted(original: 10, output: 10.5))
         XCTAssertFalse(VideoCompressPlan.durationAccepted(original: 10, output: 10.5 + 0.001))
         XCTAssertTrue(VideoCompressPlan.durationAccepted(original: 100, output: 103))
         XCTAssertFalse(VideoCompressPlan.durationAccepted(original: 100, output: 103.01))
         XCTAssertTrue(VideoCompressPlan.durationAccepted(original: 2, output: 2.5))
         XCTAssertFalse(VideoCompressPlan.durationAccepted(original: 2, output: 2.51))
-    }
 
-    func testOutputFilename() {
-        XCTAssertEqual(VideoCompressPlan.outputFilename("IMG_0001.MOV"), "IMG_0001_1080p.mp4")
-        XCTAssertEqual(VideoCompressPlan.outputFilename("clip"), "clip_1080p.mp4")
-        XCTAssertEqual(VideoCompressPlan.outputFilename(nil), "video_1080p.mp4")
-        XCTAssertEqual(VideoCompressPlan.outputFilename("  "), "video_1080p.mp4")
+        XCTAssertTrue(VideoCompressPlan.sizeAccepted(originalBytes: 1000, outputBytes: 850))
+        XCTAssertFalse(VideoCompressPlan.sizeAccepted(originalBytes: 1000, outputBytes: 851))
+        XCTAssertFalse(VideoCompressPlan.sizeAccepted(originalBytes: 1000, outputBytes: 0))
+
+        XCTAssertEqual(VideoCompressPlan.headroomBytes, 64 * 1024 * 1024)
+        XCTAssertTrue(VideoCompressPlan.hasRoom(freeBytes: 64 * 1024 * 1024 + 1000, estimated: 1000))
+        XCTAssertFalse(VideoCompressPlan.hasRoom(freeBytes: 64 * 1024 * 1024 + 999, estimated: 1000))
+
+        XCTAssertEqual(VideoCompressPlan.outputFilename("IMG_0001.MOV", preset: .clear), "IMG_0001_1080p.mp4")
+        XCTAssertEqual(VideoCompressPlan.outputFilename("IMG_0001.MOV", preset: .compact), "IMG_0001_720p.mp4")
+        XCTAssertEqual(VideoCompressPlan.outputFilename("clip", preset: .clear), "clip_1080p.mp4")
+        XCTAssertEqual(VideoCompressPlan.outputFilename(nil, preset: .compact), "video_720p.mp4")
+        XCTAssertEqual(VideoCompressPlan.outputFilename("  ", preset: .clear), "video_1080p.mp4")
     }
 
     func testEntryHiddenForLivePhotoAndTrash() {
@@ -79,7 +175,6 @@ final class VideoCompressPlanTests: XCTestCase {
     }
 
     func testPortraitTransformLandsInsideTheOutputBox() {
-        // 1920×1080 缓冲，顺时针转正成 1080×1920。
         let preferred = VideoCompressAffine(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
         let display = VideoCompressGeometry.displaySize(naturalWidth: 1920, naturalHeight: 1080, transform: preferred)
         XCTAssertEqual(display.width, 1080, accuracy: 0.001)
@@ -113,7 +208,11 @@ final class VideoCompressPlanTests: XCTestCase {
 }
 
 final class VideoCompressJobTests: XCTestCase {
-    private func source(favorite: Bool = true, system: Bool = true) -> VideoCompressSource {
+    private func source(
+        favorite: Bool = true,
+        system: Bool = true,
+        albums: [String] = ["alb-1", "alb-2"]
+    ) -> VideoCompressSource {
         VideoCompressSource(
             id: "old",
             creationDate: Date(timeIntervalSince1970: 1_700_000_000),
@@ -121,7 +220,8 @@ final class VideoCompressJobTests: XCTestCase {
             longitude: 139.0,
             originalFilename: "IMG_0001.MOV",
             appFavorite: favorite,
-            systemFavorite: system
+            systemFavorite: system,
+            userAlbumIds: albums
         )
     }
 
@@ -129,11 +229,13 @@ final class VideoCompressJobTests: XCTestCase {
         .ready(VideoCompressMediaFacts(width: 3840, height: 2160, framesPerSecond: 30, byteSize: 50_000_000, duration: 10))
     }
 
-    func testSuccessMigratesFavoriteSeenAndTrashesOriginal() async {
+    func testSuccessMigratesFavoriteSeenAlbumsAndTrashesOriginal() async {
         let log = SideEffects()
-        let result = await run(media: fourK(), source: source(), log: log) { _ in 10 }
-        guard case .success(let id) = result else { return XCTFail("\(result)") }
-        XCTAssertEqual(id, "new-id")
+        let result = await run(media: fourK(), source: source(), log: log, outputBytes: 12_000_000) { _ in 10 }
+        guard case .success(let output) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(output.localIdentifier, "new-id")
+        XCTAssertEqual(output.originalBytes, 50_000_000)
+        XCTAssertEqual(output.outputBytes, 12_000_000)
         XCTAssertEqual(log.favorites, ["new-id"])
         XCTAssertEqual(log.seen, ["new-id"])
         XCTAssertEqual(log.trashed, ["old"])
@@ -141,8 +243,16 @@ final class VideoCompressJobTests: XCTestCase {
         XCTAssertEqual(log.saved?.systemFavorite, true)
         XCTAssertEqual(log.saved?.latitude, 35)
         XCTAssertEqual(log.saved?.creationDate, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(log.saved?.userAlbumIds, ["alb-1", "alb-2"])
         XCTAssertEqual(log.deleted, 1)
         XCTAssertTrue(log.wrote)
+    }
+
+    func testCompactPresetTags720pFilename() async {
+        let log = SideEffects()
+        let result = await run(media: fourK(), source: source(), preset: .compact, log: log, outputBytes: 6_000_000) { _ in 10 }
+        guard case .success = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(log.saved?.filename, "IMG_0001_720p.mp4")
     }
 
     func testNotAppFavoriteDoesNotAddFavoriteButStillMarksSeenAndTrashes() async {
@@ -153,6 +263,17 @@ final class VideoCompressJobTests: XCTestCase {
         XCTAssertEqual(log.seen, ["new-id"])
         XCTAssertEqual(log.trashed, ["old"])
         XCTAssertEqual(log.saved?.systemFavorite, false)
+    }
+
+    func testNotWorthwhileWhenSavingsUnder15PercentDiscardsTempWithoutSaving() async {
+        let log = SideEffects()
+        let result = await run(media: fourK(), source: source(), log: log, outputBytes: 43_000_000) { _ in 10 }
+        guard case .failure(.notWorthwhile) = result else { return XCTFail("\(result)") }
+        XCTAssertNil(log.saved)
+        XCTAssertTrue(log.favorites.isEmpty)
+        XCTAssertTrue(log.seen.isEmpty)
+        XCTAssertTrue(log.trashed.isEmpty)
+        XCTAssertEqual(log.deleted, 1)
     }
 
     func testExportFailureDoesNotSaveOrTrash() async {
@@ -222,15 +343,19 @@ final class VideoCompressJobTests: XCTestCase {
     private func run(
         media: VideoCompressMedia,
         source: VideoCompressSource,
+        preset: VideoCompressPreset = .clear,
         log: SideEffects,
+        outputBytes: Int64 = 10_000_000,
         cancelled: Bool = false,
         write: @escaping @Sendable (VideoCompressPlan.Output) async throws -> TimeInterval
-    ) async -> Result<String, VideoCompressFailure> {
+    ) async -> Result<VideoCompressJobOutput, VideoCompressFailure> {
         await VideoCompressJob.run(
             source: source,
             media: media,
+            preset: preset,
             freeBytes: 5_000_000_000,
             makeTemp: { URL(fileURLWithPath: "/tmp/compress-test.mp4") },
+            fileSize: { _ in outputBytes },
             write: { @Sendable plan, _, _ in
                 log.wrote = true
                 return try await write(plan)

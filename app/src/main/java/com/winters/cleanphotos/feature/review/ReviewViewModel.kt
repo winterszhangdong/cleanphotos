@@ -9,8 +9,7 @@ import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
 import com.winters.cleanphotos.core.coroutines.UptimeClock
 import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.util.DayDisplay
-import com.winters.cleanphotos.core.util.FileSizeFormatter
-import com.winters.cleanphotos.domain.model.CompressFailure
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
 import com.winters.cleanphotos.domain.model.PhotoAction
 import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoFilterMode
@@ -41,6 +40,9 @@ import com.winters.cleanphotos.domain.usecase.RemoveFavoritePhotoUseCase
 import com.winters.cleanphotos.domain.usecase.SetTutorialSeenUseCase
 import com.winters.cleanphotos.domain.usecase.StartReviewSessionUseCase
 import com.winters.cleanphotos.domain.usecase.UndoPhotoActionUseCase
+import com.winters.cleanphotos.feature.compress.CompressAdoptionEvent
+import com.winters.cleanphotos.feature.compress.CompressOrigin
+import com.winters.cleanphotos.feature.compress.CompressQueueStatus
 import com.winters.cleanphotos.feature.compress.VideoCompressController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import android.util.Log
@@ -166,30 +168,27 @@ class ReviewViewModel @Inject constructor(
         viewModelScope.launch {
             core.map { photoIdOf(it.currentKey) }.distinctUntilChanged().collect { id ->
                 if (id != null) savedStateHandle[KEY_CURRENT_PHOTO] = id
+                videoCompressController.setReviewFocusedPhoto(id)
             }
         }
         viewModelScope.launch {
             core.map { it.currentKey }.distinctUntilChanged().collect { resolvePlayback(it) }
         }
         viewModelScope.launch {
-            var seen = videoCompressController.state.value.generation
+            var seenAdoption = videoCompressController.state.value.lastAdoption?.generation ?: 0L
             videoCompressController.state.collect { incoming ->
                 compressUi.value = ReviewCompressUi(
-                    sourceId = incoming.sourceId,
-                    running = incoming.running,
-                    progressPercent = incoming.progressPercent,
+                    activeSourceId = incoming.activeSourceId,
+                    queuedIds = incoming.entries
+                        .filter { it.status is CompressQueueStatus.Pending || it.status is CompressQueueStatus.Running }
+                        .mapTo(HashSet()) { it.photo.id },
+                    running = incoming.isRunning,
+                    progressPercent = incoming.currentPercent,
                 )
-                if (incoming.generation == seen) return@collect
-                seen = incoming.generation
-                if (incoming.running) return@collect
-                val failure = incoming.failure
-                val created = incoming.created
-                val sourceId = incoming.sourceId
-                when {
-                    failure == null && created != null && sourceId != null -> adoptCompressed(sourceId, created)
-                    failure == null || failure == CompressFailure.Cancelled -> Unit
-                    else -> core.update { it.copy(error = compressFailureText(failure)) }
-                }
+                val adoption = incoming.lastAdoption ?: return@collect
+                if (adoption.generation == seenAdoption) return@collect
+                seenAdoption = adoption.generation
+                adoptCompressed(adoption)
             }
         }
     }
@@ -197,6 +196,7 @@ class ReviewViewModel @Inject constructor(
     override fun onCleared() {
         // 系统授权还在等用户时，页面已经没了。结束等待，后面已经接纳的写入才能继续，队列不会停在这次授权上。
         alive = false
+        videoCompressController.setReviewFocusedPhoto(null)
         pendingApproval?.complete(false)
         pendingApproval = null
         super.onCleared()
@@ -419,16 +419,17 @@ class ReviewViewModel @Inject constructor(
 
     fun dismissError() = core.update { it.copy(error = null) }
 
-    /** 确认框点了压缩。一次只压一条普通视频。 */
-    fun requestCompress(photoId: Long) {
-        if (videoCompressController.state.value.running) return
-        val photo = photoOf(ReviewPage.keyOf(photoId)) ?: return
-        if (photo.mediaType != MediaType.Video || photo.isTrashed) return
-        videoCompressController.start(photo)
+    suspend fun inspectCompress(photo: PhotoItem): List<CompressVideoPlan.Request> {
+        return videoCompressController.inspect(listOf(photo)).mapNotNull { it.request }
     }
 
-    fun cancelCompress() {
-        videoCompressController.cancel()
+    fun enqueueCompress(photo: PhotoItem, preset: CompressVideoPlan.Preset) {
+        if (photo.mediaType != MediaType.Video || photo.isTrashed) return
+        videoCompressController.enqueue(listOf(photo), preset, CompressOrigin.Review)
+    }
+
+    fun openCompressDrawer() {
+        videoCompressController.openDrawer()
     }
 
     /** 点「知道了」或完成任意一次滑动后永久关闭教学。 */
@@ -444,6 +445,7 @@ class ReviewViewModel @Inject constructor(
         val c = core.value
         val ledger = c.ledger ?: return null
         if (photoId in c.removed) return null
+        if (videoCompressController.state.value.activeSourceId == photoId) return null
         // 只取相邻两页，不在主线程重建整条序列（几千张时每次滑动都是 O(n) + 小结判断）
         val neighbors = neighborsOf(c, photoId) ?: return null
         val photo = ledger.photo(photoId)
@@ -624,42 +626,42 @@ class ReviewViewModel @Inject constructor(
         return result
     }
 
-    /** 成品已经进相册、原片已经进垃圾桶。当前页换成新视频，撤回不拉回原片。 */
-    private fun adoptCompressed(sourceId: Long, created: PhotoItem) {
+    /** 成品已经进相册、原片已经进垃圾桶。停在原视频页则无感原位替换并给撤回；否则只更新账本。 */
+    private fun adoptCompressed(event: CompressAdoptionEvent) {
         val c = core.value
         val ledger = c.ledger ?: return
+        val sourceId = event.sourcePhoto.id
         if (ledger.indexOrNull(sourceId) == null) return
-        val original = ledger.photo(sourceId)
-        val version = nextVersion++
-        settledAct[version] = true
-        val undo = UndoInfo(
-            seq = ++undoSeq,
-            photo = original,
-            type = PhotoActionType.MoveToTrash,
-            title = undoTitle(PhotoActionType.MoveToTrash),
-            subtitle = undoSubtitle(ledger, original, PhotoActionType.MoveToTrash),
-            version = version,
-            deadlineUptimeMillis = uptimeClock.uptimeMillis() + MotionDurations.UNDO_COUNTDOWN,
-            keepPage = true,
-        )
-        core.value = c.copy(
-            ledger = ledger.replacePhoto(sourceId, created),
-            currentKey = ReviewPage.keyOf(created.id),
-            activeSummaryDay = null,
-            undo = undo,
-        )
+        val newLedger = ledger.replacePhoto(sourceId, event.created)
+        if (c.currentKey == ReviewPage.keyOf(sourceId) && sourceId !in c.removed) {
+            videoCompressController.markAdoptedInReview(sourceId)
+            val savedBytes = (event.originalBytes - event.outputBytes).coerceAtLeast(0L)
+            val version = nextVersion++
+            settledAct[version] = true
+            val undo = UndoInfo(
+                seq = ++undoSeq,
+                photo = event.sourcePhoto,
+                type = PhotoActionType.MoveToTrash,
+                title = UiText.Res(R.string.compress_done_single_title, UiText.Bytes(savedBytes)),
+                subtitle = UiText.Res(
+                    R.string.compress_done_single_subtitle,
+                    UiText.Bytes(event.originalBytes),
+                    UiText.Bytes(event.outputBytes),
+                ),
+                version = version,
+                deadlineUptimeMillis = uptimeClock.uptimeMillis() + MotionDurations.UNDO_COUNTDOWN,
+                keepPage = true,
+            )
+            core.value = c.copy(
+                ledger = newLedger,
+                currentKey = ReviewPage.keyOf(event.created.id),
+                activeSummaryDay = null,
+                undo = undo,
+            )
+        } else {
+            core.value = c.copy(ledger = newLedger)
+        }
     }
-
-    private fun compressFailureText(failure: CompressFailure): UiText = UiText.Res(
-        when (failure) {
-            CompressFailure.Undecodable -> R.string.compress_error_decode
-            CompressFailure.HdrOnOldAndroid -> R.string.compress_error_hdr
-            CompressFailure.NotEnoughSpace -> R.string.compress_error_space
-            CompressFailure.DurationMismatch -> R.string.compress_error_duration
-            CompressFailure.AlreadySmall -> R.string.compress_error_small
-            CompressFailure.Cancelled, CompressFailure.Failed -> R.string.compress_error_failed
-        },
-    )
 
     private fun undoTitle(type: PhotoActionType) = when (type) {
         PhotoActionType.Favorite -> UiText.Res(R.string.undo_favorited)

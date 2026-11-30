@@ -37,6 +37,13 @@ import com.winters.cleanphotos.domain.usecase.BatchFavoritePhotosUseCase
 import com.winters.cleanphotos.domain.usecase.BatchMovePhotosToTrashUseCase
 import com.winters.cleanphotos.domain.usecase.ResolveBatchFavoriteUseCase
 import com.winters.cleanphotos.domain.usecase.UndoBatchActionUseCase
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
+import com.winters.cleanphotos.domain.repository.VideoInspectResult
+import com.winters.cleanphotos.feature.compress.CompressOrigin
+import com.winters.cleanphotos.feature.compress.VideoCompressController
+import com.winters.cleanphotos.feature.compress.VideoCompressQueueState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertTrue
 import io.mockk.every
 import io.mockk.mockk
@@ -88,12 +95,14 @@ class AllPhotosViewModelTest {
 
     private lateinit var fakeUserPreferences: FakeUserPreferencesRepository
     private var resolvedInvitePlace: PlaceName? = PlaceName("杭州", "Hangzhou")
+    private lateinit var fakeCompressController: FakeBatchCompressController
 
     @Before
     fun setUp() {
         fakePhotoRepository = FakePhotoRepository()
         fakeUserPreferences = FakeUserPreferencesRepository()
         resolvedInvitePlace = PlaceName("杭州", "Hangzhou")
+        fakeCompressController = FakeBatchCompressController()
         mockApplication = mockk<Application>(relaxed = true)
 
         // AppSeenStateDataSource 使用 relaxed mock，默认返回空集合
@@ -147,6 +156,7 @@ class AllPhotosViewModelTest {
             observeRandomDayInviteSeenUseCase = ObserveRandomDayInviteSeenUseCase(fakeUserPreferences),
             setRandomDayInviteSeenUseCase = SetRandomDayInviteSeenUseCase(fakeUserPreferences),
             resolveDayPlaceUseCase = ResolveDayPlaceUseCase(fakePlaceRepo),
+            videoCompressController = fakeCompressController,
             uptimeClock = UptimeClock { now },
             computeDispatcher = testDispatcher,
         )
@@ -922,6 +932,51 @@ class AllPhotosViewModelTest {
 
         assertEquals(PlaceName("杭州", "Hangzhou"), vm.randomDayInvite.value?.place)
     }
+
+    @Test
+    fun `多选混选统计视频条数，确认批量压缩只入队普通视频并退出多选`() = runTest(testDispatcher) {
+        val img = TestPhotoData.createTestPhoto(1L, "2024-05-20").copy(mediaType = MediaType.Image)
+        val vid1 = TestPhotoData.createTestPhoto(2L, "2024-05-20").copy(mediaType = MediaType.Video, size = 8_000_000L)
+        val vid2 = TestPhotoData.createTestPhoto(3L, "2024-05-20").copy(mediaType = MediaType.Video, size = 12_000_000L)
+        fakePhotoRepository.setPhotos(listOf(img, vid1, vid2))
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.onLongPressPhoto(1L)
+        assertEquals(0, vm.selection.value.selectedVideoCount)
+        assertTrue(vm.selection.value.hasNonVideoSelected)
+
+        vm.onToggleSelection(2L)
+        vm.onToggleSelection(3L)
+        assertEquals(2, vm.selection.value.selectedVideoCount)
+        assertTrue(vm.selection.value.hasNonVideoSelected)
+
+        val pickedVideos = vm.selectedVideosForCompress()
+        assertEquals(listOf(3L, 2L), pickedVideos.map { it.id })
+
+        vm.onConfirmBatchCompress(pickedVideos, CompressVideoPlan.Preset.Compact)
+        assertFalse(vm.selection.value.isSelecting)
+        assertEquals(listOf(listOf(3L, 2L) to CompressVideoPlan.Preset.Compact), fakeCompressController.batches)
+    }
+}
+
+private class FakeBatchCompressController : VideoCompressController {
+    override val state: StateFlow<VideoCompressQueueState> = MutableStateFlow(VideoCompressQueueState())
+    val batches = mutableListOf<Pair<List<Long>, CompressVideoPlan.Preset>>()
+    override suspend fun inspect(photos: List<PhotoItem>): List<VideoInspectResult> =
+        photos.map { VideoInspectResult(it, null) }
+    override fun enqueue(photos: List<PhotoItem>, preset: CompressVideoPlan.Preset, origin: CompressOrigin) {
+        batches += photos.map { it.id } to preset
+    }
+    override fun openDrawer() = Unit
+    override fun closeDrawer() = Unit
+    override fun cancelCurrent() = Unit
+    override fun removePending(photoId: Long) = Unit
+    override fun stopRemaining() = Unit
+    override fun dismissBanner() = Unit
+    override fun dismissError() = Unit
+    override fun setReviewFocusedPhoto(photoId: Long?) = Unit
+    override fun markAdoptedInReview(sourceId: Long) = Unit
 }
 
 /** 往前第 n 个与今天月日相同的日期。2 月 29 日跳过非闰年。 */

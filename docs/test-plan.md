@@ -143,9 +143,10 @@ Android 8–9 DATA → relativePath（relativePathFromData / normalizeRelativePa
 权限判定（图片可用、13+ 完整访问要图片+视频、请求列表含 10+ 媒体定位、能否读视频与媒体定位；压缩通知只在 Android 13+、尚未允许且尚未拒绝时询问）
 动态照片识别（MotionPhotoLocatorTest：Google 属性与元素、Padding 不计入、多项 Length 相加、同一份 XMP 出现两次不把 Length 加两遍、MicroVideo、vivo Exif 0x02BC 与 uuid 越界尾、vivo Description 夹无关 rdf:li、属性反序、目录项缺 Length 不借用相邻项、OPPO VideoLength 截尾、OPPO 长度失败后的 EOI 扫描、三星 SEFT 有 mpv2 头和无 mpv2 头、荣耀 LIVE_、LIVE_ 起点晚 20 字节时就近扫描、HEIC mpvd、华为 Make 扫描、普通 JPEG null、偏移不是 ftyp null、moov 越出文件 null）
 是否自动播放（iOS PlaybackRulesTests：视频和动态照片都不循环；动画开 = 自动播一次，动画关 = 不自动播）。中心键 / 返回跟播放控件 / 详情 / 单击分流 / 播完回到 0（PlaybackChromeTest）
-压缩计划（CompressVideoPlanTest：3840×2160 → 1920×1080，2160×3840 → 1080×1920，90/270 的 1920×1080 当成 1080×1920 且不再缩小，180° 的 4K 仍缩小，720p 和 640×480 不放大，奇数向下取偶，帧率超过 60 封顶、未知按 30，1080p30 为 8Mbps，1080p60 按根号放大，原片总码率太小时下调，框内且码率已不超过目标则跳过，分辨率仍超出则不跳过，HDR 在 API 28 拒绝、29 允许并标成 SDR，时长差超过 max(500ms, 3%) 作废，显示名加 `_1080p.mp4`）
-压缩执行（CompressVideoUseCaseTest，假的 Transcoder：成功后收藏和看过迁到新 id，原片进入垃圾桶；未收藏则不写新收藏；拒绝、取消、时长不符时丢掉半成品或不发布，原片不动，没有新收藏；非视频不调用转码）
-iOS 压缩计划与编排（VideoCompressPlanTests、ReviewLedgerTests：尺寸、不放大、偶数、帧率、码率、跳过、时长；成功迁收藏/看过并 moveToTrash；失败、取消、时长不符、iCloud 无本地文件时不入库）
+压缩计划（CompressVideoPlanTest：Clear 1080p≤60fps 与 Compact 720p≤30fps 两档尺寸与不放大、90/270 旋转先对调、奇数向下取偶、HEVC 与 H.264 码率及 10-bit HDR ×1.15、低码率封顶下调、已在框内且省不出 15% 则跳过、安卓杜比视界 8.4 优先原格式再选 HLG、HLG/PQ 保留原传递函数、无法保留 HDR 时跳过、时长偏差 ≤ max(500ms, 3%) 与体积压缩率 ≤ 85% `sizeAcceptable`、64MB 余量、`_1080p.mp4`/`_720p.mp4` 命名与两档预估汇总）
+压缩执行与队列（CompressVideoUseCaseTest & VideoCompressQueueTest，假的 Transcoder：两档预设透传、成功后收藏和看过迁到新 id 并返回原/新大小、原片进入垃圾桶；体积省不出 15% 返回 NotWorthwhile 且删半成品不动原片；拒绝/取消/时长不符时原片不动；队列串行逐条执行、去重、取消当前项不丢后续、移除等待项、停止剩余队列、单条与批量完成胶囊状态）
+iOS 压缩计划与编排（VideoCompressPlanTests、ReviewLedgerTests：Clear/Compact 两档、HEVC/H.264 码率、HDR 保留与降级、15% 省空间 `sizeAccepted`、时长校验；成功迁收藏/看过并 moveToTrash；省空间不足、失败、取消、时长不符、iCloud 无本地文件时不入库）
+真机样片验收（不进单测）：4K HEVC/H.264、iPhone 杜比视界 / HDR10、慢动作、竖屏旋转、低码率 1080p 触发 15% 拦截；核对 MP4 文件头及相册中拍摄日期、经纬度、iOS 原自定义相册保留完整，且「去清空」直达垃圾桶后空间真实释放
 ```
 
 ### ViewModel 测试
@@ -1617,6 +1618,14 @@ P0
 ```
 
 ***
+
+### 用例：安卓确认压缩后启动前台服务
+
+在 Android 15 或更新版本用 release 包，从清理页和照片多选栏分别压缩一条本地测试视频。点「开始压缩」后应留在 App 内并显示进度。`adb shell dumpsys activity services com.winters.cleanphotos` 应显示 `VideoCompressService` 作为前台服务运行，类型为 `mediaProcessing`（`0x00002000`）。完成后成品应可见，前台服务应退出。Android 14 同样验收，服务类型应为 `dataSync`（`0x00000001`）。允许和拒绝通知权限均应完成压缩。
+
+### 用例：安卓保留 HDR 动态范围
+
+用 4K 杜比视界 8.4 样片打开压缩托盘，检查提示与设备能力一致。高清档完成后用 ffprobe 检查编码尺寸、10-bit、BT.2020 和 HLG 传递函数。杜比视界成品还须包含 8.4 配置和 RPU。只有 HLG 编码可用时，成品应为 HLG HDR。无法保留 HDR 时，该条保留原片，垃圾桶和媒体库均无新增项。批量混选时，其余可压缩项继续执行。
 
 ## 6 撤回测试用例
 

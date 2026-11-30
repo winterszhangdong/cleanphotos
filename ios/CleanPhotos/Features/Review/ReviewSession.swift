@@ -254,11 +254,17 @@ final class ReviewSessionModel: ObservableObject {
 
     /// 压缩成功：当前页换成成品，不前进到下一张。
     func replaceCurrent(with photo: PhotoItem) {
-        guard let current = currentPhoto, current.id != photo.id else { return }
+        guard let current = currentPhoto else { return }
+        replacePhoto(oldId: current.id, with: photo)
+    }
+
+    /// 后台压缩完成：把会话账本里的原视频局部替换为压缩成品；浏览别的页时不切当前页。
+    func replacePhoto(oldId: String, with photo: PhotoItem) {
+        guard oldId != photo.id else { return }
         photosById[photo.id] = photo
         let ledgerPhoto = LedgerPhoto(id: photo.id, day: Self.dayKey(photo.creationDate), size: 0)
-        core.replace(current.id, with: ledgerPhoto)
-        if isHydratingFull { pendingOps.append(.replace(oldId: current.id, newPhoto: ledgerPhoto)) }
+        core.replace(oldId, with: ledgerPhoto)
+        if isHydratingFull { pendingOps.append(.replace(oldId: oldId, newPhoto: ledgerPhoto)) }
         publish()
     }
 

@@ -3,6 +3,7 @@ package com.winters.cleanphotos.domain.usecase
 import com.winters.cleanphotos.TestPhotoData
 import com.winters.cleanphotos.domain.model.CompressFailure
 import com.winters.cleanphotos.domain.model.CompressResult
+import com.winters.cleanphotos.domain.model.CompressVideoPlan
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoOperationFailureReason
@@ -10,6 +11,7 @@ import com.winters.cleanphotos.domain.model.PhotoOperationResult
 import com.winters.cleanphotos.domain.model.SwipeSideEffects
 import com.winters.cleanphotos.domain.repository.ReviewRepository
 import com.winters.cleanphotos.domain.repository.TranscodeProduct
+import com.winters.cleanphotos.domain.repository.VideoInspectResult
 import com.winters.cleanphotos.domain.repository.VideoTranscoder
 import com.winters.cleanphotos.fake.FakePhotoRepository
 import com.winters.cleanphotos.fake.FakeReviewRepository
@@ -31,15 +33,17 @@ class CompressVideoUseCaseTest {
     fun `成功后收藏和看过迁到新文件，原片进入垃圾桶`() = runTest {
         val original = video(id = 7, favorite = true)
         val created = video(id = 70, favorite = false)
-        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000)
+        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000, originalBytes = 20_000_000L, outputBytes = 5_000_000L)
         transcoder.published = created
 
-        val result = useCase(original)
+        val result = useCase(original, CompressVideoPlan.Preset.Clear)
 
         val success = result as CompressResult.Success
         assertEquals(70L, success.created.id)
+        assertEquals(20_000_000L, success.originalBytes)
+        assertEquals(5_000_000L, success.outputBytes)
         assertTrue(success.created.isFavorite)
-        assertEquals(listOf("execute:7", "publish:tok"), transcoder.calls)
+        assertEquals(listOf("execute:7:Clear", "publish:tok"), transcoder.calls)
         assertEquals(listOf(70L), review.favored)
         assertEquals(listOf(7L), review.trashed)
         assertTrue(70L in seen.seenIds.value)
@@ -49,12 +53,13 @@ class CompressVideoUseCaseTest {
     @Test
     fun `未收藏的成功只记看过并移走原片`() = runTest {
         val original = video(id = 3, favorite = false)
-        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000)
+        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000, originalBytes = 10_000_000L, outputBytes = 4_000_000L)
         transcoder.published = video(id = 30)
 
-        val result = useCase(original)
+        val result = useCase(original, CompressVideoPlan.Preset.Compact)
 
         assertTrue(result is CompressResult.Success)
+        assertEquals(listOf("execute:3:Compact", "publish:tok"), transcoder.calls)
         assertTrue(review.favored.isEmpty())
         assertEquals(listOf(3L), review.trashed)
         assertTrue(30L in seen.seenIds.value)
@@ -77,12 +82,18 @@ class CompressVideoUseCaseTest {
     }
 
     @Test
-    fun `时长不符时丢掉成品，原片不动且没有新收藏`() = runTest {
-        transcoder.product = TranscodeProduct.Encoded("tok", 10_501, 10_000)
+    fun `时长不符或省不出百分之十五时丢掉成品，原片不动且没有新收藏`() = runTest {
+        transcoder.product = TranscodeProduct.Encoded("tok", 10_501, 10_000, originalBytes = 10_000_000L, outputBytes = 5_000_000L)
         transcoder.published = video(id = 9)
         val result = useCase(video(id = 1, favorite = true))
         assertEquals(CompressFailure.DurationMismatch, (result as CompressResult.Failure).reason)
-        assertEquals(listOf("execute:1", "discard:tok"), transcoder.calls)
+        assertEquals(listOf("execute:1:Clear", "discard:tok"), transcoder.calls)
+
+        transcoder.calls.clear()
+        transcoder.product = TranscodeProduct.Encoded("tok2", 10_000, 10_000, originalBytes = 10_000_000L, outputBytes = 8_600_000L)
+        val notWorth = useCase(video(id = 2, favorite = true))
+        assertEquals(CompressFailure.NotWorthwhile, (notWorth as CompressResult.Failure).reason)
+        assertEquals(listOf("execute:2:Clear", "discard:tok2"), transcoder.calls)
         assertTrue(review.favored.isEmpty())
         assertTrue(review.trashed.isEmpty())
         assertTrue(seen.seenIds.value.isEmpty())
@@ -91,7 +102,7 @@ class CompressVideoUseCaseTest {
     @Test
     fun `收藏或移入垃圾桶失败时删掉已入库的成品，原片不动`() = runTest {
         val created = video(id = 70, favorite = false)
-        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000)
+        transcoder.product = TranscodeProduct.Encoded("tok", 10_000, 10_000, originalBytes = 10_000_000L, outputBytes = 4_000_000L)
         transcoder.published = created
         review.favoriteResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
 
@@ -148,8 +159,13 @@ class CompressVideoUseCaseTest {
         val removed = mutableListOf<Long>()
         var product: TranscodeProduct = TranscodeProduct.Cancelled
         var published: PhotoItem? = null
-        override suspend fun execute(photo: PhotoItem, onProgress: (Int) -> Unit): TranscodeProduct {
-            calls += "execute:${photo.id}"
+        override suspend fun inspect(photo: PhotoItem): VideoInspectResult = VideoInspectResult(photo, null)
+        override suspend fun execute(
+            photo: PhotoItem,
+            preset: CompressVideoPlan.Preset,
+            onProgress: (Int) -> Unit,
+        ): TranscodeProduct {
+            calls += "execute:${photo.id}:$preset"
             return product
         }
         override suspend fun publish(token: String): PhotoItem {

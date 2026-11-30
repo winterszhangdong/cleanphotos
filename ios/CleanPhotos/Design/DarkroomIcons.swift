@@ -27,6 +27,7 @@ enum DarkroomIcon: String, Hashable, CaseIterable {
     case soundOn
     case soundOff
     case dice
+    case compress
 }
 
 /// 内存缓存的模板图。UIKit 列表直接拿 `UIImage`；SwiftUI 用 `DarkroomIconView`。
@@ -191,6 +192,13 @@ enum DarkroomIcons {
                 p(8.5, 15.5),
                 p(15.5, 15.5),
             ], radius: 1.2, ctx)
+        case .compress:
+            stroke([
+                [p(4, 14), p(10, 14), p(10, 20)],
+                [p(20, 10), p(14, 10), p(14, 4)],
+                [p(14, 10), p(21, 3)],
+                [p(3, 21), p(10, 14)],
+            ], width: 1.6, ctx)
         }
     }
 

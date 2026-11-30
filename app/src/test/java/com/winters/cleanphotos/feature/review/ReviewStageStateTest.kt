@@ -361,4 +361,24 @@ class ReviewStageStateTest {
         assertEquals(1080f * (z - 1f) / 2f, s.zoomOffset.x, 0.01f)
         assertEquals(0f, s.zoomOffset.y, 0.01f)
     }
+
+    @Test fun `禁用上下滑后拦截竖拖和读屏上下滑但仍允许左右翻页`() {
+        val s = bounceStage(three, "p2")
+        s.verticalEnabled = { false }
+        var swiped = false
+        s.onSwipe = { _, _ -> swiped = true; "p3" }
+
+        s.handler.onDown()
+        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDrag(DragAxis.Vertical, Offset(0f, 400f))
+        s.handler.onDragEnd(DragAxis.Vertical, Velocity.Zero)
+        assertEquals(0f, s.dy, 0.01f)
+        assertEquals("p2", s.currentKey)
+        assertTrue(!swiped)
+        assertTrue(!s.accessibilitySwipe(up = true))
+
+        s.goNext()
+        s.handler.onDown()
+        assertEquals("p3", s.currentKey)
+    }
 }

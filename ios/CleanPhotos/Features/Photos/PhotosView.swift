@@ -8,6 +8,7 @@ struct PhotosView: View {
     @EnvironmentObject private var language: LanguageStore
     @EnvironmentObject private var entitlement: EntitlementStore
     @EnvironmentObject private var freedBytes: FreedBytesStore
+    @EnvironmentObject private var compressQueue: VideoCompressQueue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var reviewLaunch: ReviewLaunch?
     @Binding var hideTabBar: Bool
@@ -16,6 +17,7 @@ struct PhotosView: View {
     var photosVisible: Bool = true
     var onOpenTrash: () -> Void = {}
     var onOpenRandomDay: (_ candidate: RandomDayCandidate?, _ place: PlaceName?) -> Void = { _, _ in }
+    var onSimilarCompareChanged: (Bool) -> Void = { _ in }
 
     @State private var scope: LibraryScope = .all
     @State private var unseenOnly = false
@@ -115,9 +117,20 @@ struct PhotosView: View {
             .environmentObject(language)
             .environmentObject(entitlement)
             .environmentObject(freedBytes)
+            .environmentObject(compressQueue)
             .environment(\.unlockPresentationScope, .similarCompare)
             .darkroomUnlockOverlay(scope: .similarCompare)
+            .darkroomCompressOverlay(scope: .similarCompare, isActive: true, hasBottomBar: false) {
+                similarCompare = nil
+                onOpenTrash()
+            }
             .presentationBackground(.clear)
+        }
+        .onChange(of: similarCompare != nil) { _, open in
+            onSimilarCompareChanged(open)
+        }
+        .onDisappear {
+            onSimilarCompareChanged(false)
         }
         .onChange(of: library.sections) { _, _ in
             seedDevelopIfNeeded()
@@ -808,9 +821,22 @@ struct PhotosView: View {
         }
     }
 
+    private var compressibleSelectedVideos: [PhotoItem] {
+        library.photosOrdered.filter { photo in
+            selected.contains(photo.id) && VideoCompressPlan.offersEntry(
+                isVideo: photo.isVideo,
+                isLivePhoto: photo.asset.mediaSubtypes.contains(.photoLive),
+                isTrashed: photo.isTrashed
+            )
+        }
+    }
+
     private var selectionBar: some View {
         let enabled = !selected.isEmpty
         let labelColor = enabled ? DarkroomColors.paper : DarkroomColors.disabledButtonText
+        let videos = compressibleSelectedVideos
+        let hasCompress = !videos.isEmpty
+        let mixedCount = videos.count < selected.count ? videos.count : nil
         return HStack(spacing: 4) {
             Button {
                 let ids = Array(selected)
@@ -834,13 +860,37 @@ struct PhotosView: View {
                     DarkroomIconView(icon: .starSolid, size: 16)
                         .foregroundStyle(enabled ? DarkroomColors.amber : labelColor)
                     Text(L10n.string("action_favorite", locale: locale))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
                 .foregroundStyle(labelColor)
-                .frame(width: 112, height: 36)
+                .modifier(SelectionActionFrameModifier(threeItems: hasCompress))
                 .contentShape(Rectangle())
             }
             .buttonStyle(DarkroomButtonStyle())
+
+            if hasCompress {
+                Button {
+                    compressQueue.presentConfirm(photos: videos, origin: .batch, scope: .main) {
+                        exitSelection()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        DarkroomIconView(icon: .compress, size: 16)
+                        Text(CompressCopy.barAction(zh: chinese, mixedCount: mixedCount))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .font(Font.custom("NotoSansSC-Medium", size: 13))
+                    .foregroundStyle(labelColor)
+                    .modifier(SelectionActionFrameModifier(threeItems: true))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(DarkroomButtonStyle())
+                .accessibilityIdentifier("photos-compress")
+            }
+
             Button {
                 let ids = Array(selected)
                 let count = library.eligibleTrashCount(for: ids)
@@ -861,13 +911,13 @@ struct PhotosView: View {
             } label: {
                 HStack(spacing: 4) {
                     DarkroomIconView(icon: .trash, size: 16)
-                    Text(L10n.string("action_move_to_trash", locale: locale))
+                    Text(hasCompress ? CompressCopy.barTrash(zh: chinese) : L10n.string("action_move_to_trash", locale: locale))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
                 .font(Font.custom("NotoSansSC-Medium", size: 13))
                 .foregroundStyle(labelColor)
-                .frame(width: 112, height: 36)
+                .modifier(SelectionActionFrameModifier(threeItems: hasCompress))
                 .contentShape(Rectangle())
             }
             .buttonStyle(DarkroomButtonStyle())
@@ -1019,6 +1069,22 @@ struct AllSeenView: View {
             Text(L10n.string(label, locale: locale))
                 .font(Font.custom("NotoSansSC-Regular", size: 11))
                 .foregroundStyle(DarkroomColors.dim)
+        }
+    }
+}
+
+private struct SelectionActionFrameModifier: ViewModifier {
+    let threeItems: Bool
+
+    func body(content: Content) -> some View {
+        if threeItems {
+            content
+                .padding(.horizontal, 12)
+                .frame(minWidth: 92)
+                .frame(height: 36)
+        } else {
+            content
+                .frame(width: 112, height: 36)
         }
     }
 }

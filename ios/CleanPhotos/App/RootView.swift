@@ -5,6 +5,7 @@ struct RootView: View {
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var language: LanguageStore
     @EnvironmentObject private var entitlement: EntitlementStore
+    @EnvironmentObject private var compressQueue: VideoCompressQueue
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -23,6 +24,7 @@ struct RootView: View {
         .environment(\.locale, language.effectiveLocale)
         .onAppear { PerfLog.once("rootAppear", "auth=\(library.authorization.rawValue)") }
         .task {
+            compressQueue.attach(library: library)
             library.onQuotaRefund = { [weak entitlement] refund in
                 entitlement?.refund(refund)
             }
