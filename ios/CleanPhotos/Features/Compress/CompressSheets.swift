@@ -67,7 +67,7 @@ private struct CompressRing: View {
     }
 }
 
-/// 压缩确认托盘：展示高清/极致双预设、实时体积预估与比例条、条件式 HDR 转 SDR 提示，按「开始压缩」入队。
+/// 压缩确认托盘：展示高清/极致双预设和体积预估，按「开始压缩」入队。
 struct CompressConfirmSheet: View {
     let request: CompressConfirmRequest?
     let chinese: Bool
@@ -101,7 +101,10 @@ struct CompressConfirmSheet: View {
 
             if visible, let active = request ?? heldRequest {
                 sheetContent(active)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    // 预估结果可能在进场途中插入，须继承托盘当前的位移，避免文字跳到终点。
+                    .geometryGroup()
+                    .transition(.move(edge: .bottom))
+                    .zIndex(1) // 收起时也保持在渐隐的暗幕上方。
             }
         }
         .onChange(of: request?.id) { _, nextId in
