@@ -2,6 +2,7 @@ package com.winters.cleanphotos.feature.review
 
 import android.net.Uri
 import com.winters.cleanphotos.TestPhotoData
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
 import com.winters.cleanphotos.domain.model.ReviewPage
 import io.mockk.every
 import io.mockk.mockk
@@ -190,26 +191,32 @@ class ReviewStageStateTest {
         }
     }
 
-    @Test fun `离场终点落到导航目标并缩到 0_05`() {
-        for (kind in ExitKind.entries) {
-            val f = flight(kind, -200f, 0.9f)
-            val p = ExitPath.pose(f, 1f)
-            assertEquals(900f, p.y, 0.5f)
-            assertEquals(100f, p.x, 0.5f)
-            assertEquals(ExitPath.EXIT_END_SCALE, p.scale, 0.001f)
-            assertEquals(0f, p.alpha, 0.001f)
-        }
+    @Test fun `离场终点落到目标位置并缩小淡出`() {
+        val up = ExitPath.pose(flight(ExitKind.Up, -200f, 0.9f), 1f)
+        assertEquals(900f, up.y, 0.5f)
+        assertEquals(100f, up.x, 0.5f)
+        assertEquals(ExitPath.EXIT_END_SCALE, up.scale, 0.001f)
+        assertEquals(0f, up.saturation, 0.001f)
+        assertEquals(ExitPath.TRASH_END_BRIGHTNESS, up.brightness, 0.001f)
+        assertEquals(0f, up.alpha, 0.001f)
+
+        val down = ExitPath.pose(flight(ExitKind.Down, 200f, 0.9f), 1f)
+        assertEquals(900f, down.y, 0.5f)
+        assertEquals(100f, down.x, 0.5f)
+        assertEquals(ExitPath.DOCK_END_SCALE, down.scale, 0.001f)
+        assertEquals(0.5f, down.saturation, 0.001f)
+        assertEquals(0f, down.alpha, 0.001f)
     }
 
-    @Test fun `收藏离场先顺惯性上冲再下落`() {
+    @Test fun `上滑移走加速离场且去色压暗`() {
         val f = flight(ExitKind.Up, -300f, 0.9f)
-        val atRise = ExitPath.pose(f, ExitPath.RISE_FRACTION)
-        assertEquals(-340f, atRise.y, 0.5f)
-        assertTrue(ExitPath.pose(f, 0.1f).y < f.startY)
+        val mid = ExitPath.pose(f, 0.5f)
+        assertTrue(mid.saturation < f.startSaturation)
+        assertTrue(mid.brightness < f.startBrightness)
     }
 
     @Test fun `撤回飞回终点在中央原尺寸_后半段才显影`() {
-        val u = UndoFlight("p1", ExitKind.Down, Offset(300f, 800f), null)
+        val u = UndoFlight("p1", ExitKind.Up, Offset(0f, -800f), null)
         val end = ExitPath.undoPose(u, 1f)
         assertEquals(0f, end.x, 0.01f); assertEquals(0f, end.y, 0.01f)
         assertEquals(1f, end.scale, 0.001f); assertEquals(1f, end.brightness, 0.001f)
@@ -240,7 +247,7 @@ class ReviewStageStateTest {
         var swiped = false
         s.onSwipe = { _, _ -> swiped = true; null }
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
         repeat(10) { s.handler.onDrag(DragAxis.Vertical, Offset(0f, 60f)) }   // 手指下移 600px
         assertEquals(0f, s.dy)
         assertTrue("应有回弹位移", s.summaryBounce > 0f)
@@ -255,11 +262,11 @@ class ReviewStageStateTest {
         val pages = listOf(photo(1, "d1"), ReviewPage.Summary("d1"), photo(2, "d2"))
         val s = bounceStage(pages, ReviewPage.summaryKeyOf("d1"))
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
         s.handler.onDrag(DragAxis.Vertical, Offset(0f, 120f))
         // 不松手结算（回弹动画需要帧时钟），直接开始下一次横向手势：位移不受上一次回弹影响
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Horizontal)
+        s.handler.onDragStart(DragAxis.Horizontal, Offset(540f, 1200f))
         s.handler.onDrag(DragAxis.Horizontal, Offset(-150f, 0f))
         assertEquals(-150f, s.dx)
         assertEquals("p2", s.nextPage?.key)
@@ -304,11 +311,42 @@ class ReviewStageStateTest {
         var swiped = false
         s.onSwipe = { _, _ -> swiped = true; "p3" }
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
         s.handler.onDrag(DragAxis.Vertical, Offset(0f, -400f))   // 超过 300 的阈值
         s.handler.onDragCancel()
         assertTrue(!swiped)
         assertEquals("p2", s.currentKey)
+    }
+
+    private val fourTargets = listOf(ReviewDropTarget.Favorite, ReviewDropTarget.More, ReviewDropTarget.More, ReviewDropTarget.More)
+
+    @Test fun `下滑横拨切袋_中间起手_死区内不换袋_过死区切一格`() {
+        val s = bounceStage(three, "p2")
+        s.densityValue = 3f   // 1080px = 360dp
+        s.dockTargets = fourTargets
+        var ticks = 0
+        s.onDockIndexChanged = { ticks++ }
+        s.handler.onDown()
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(30f, 200f))   // 10dp：死区内
+        assertEquals(0, s.dockHoverIndex)
+        s.handler.onDrag(DragAxis.Vertical, Offset(30f, 0f))     // 20dp
+        assertEquals(1, s.dockHoverIndex)
+        assertEquals(1, ticks)
+    }
+
+    @Test fun `下滑横拨切袋_靠右边起手_按锁轴时的手指位置压缩步长_拨到最后一格`() {
+        val s = bounceStage(three, "p2")
+        s.densityValue = 3f
+        s.dockTargets = fourTargets
+        s.handler.onDown()
+        // 右侧离边距线只剩 20px（约 6.7dp），按 28dp 的基础步长一格都拨不动
+        s.handler.onDragStart(DragAxis.Vertical, Offset(1000f, 1200f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(0f, 200f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(20f, 0f))
+        assertEquals(3, s.dockHoverIndex)
+        s.handler.onDrag(DragAxis.Vertical, Offset(-20f, 0f))   // 拨回起点
+        assertEquals(0, s.dockHoverIndex)
     }
 
     @Test fun `连续下滑跨天_小结还不在舞台列表时补上_旧序列也不盖掉`() {
@@ -318,7 +356,7 @@ class ReviewStageStateTest {
         val summaryKey = ReviewPage.summaryKeyOf(day)
         s.onSwipe = { _, _ -> summaryKey }
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
         s.handler.onDrag(DragAxis.Vertical, Offset(0f, 400f)) // 超过 300 的阈值
         s.handler.onDragEnd(DragAxis.Vertical, Velocity.Zero)
         assertEquals(summaryKey, s.currentKey)
@@ -332,9 +370,9 @@ class ReviewStageStateTest {
         val s = bounceStage(three, "p2")
         var n = 0
         s.onDetailsDismiss = { n++ }
-        s.handler.onDragStart(DragAxis.Horizontal)
-        s.handler.onDragStart(DragAxis.Vertical)
-        s.handler.onDragStart(DragAxis.Pan)
+        s.handler.onDragStart(DragAxis.Horizontal, Offset(540f, 1200f))
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
+        s.handler.onDragStart(DragAxis.Pan, Offset(540f, 1200f))
         assertEquals(2, n)
     }
 
@@ -369,7 +407,7 @@ class ReviewStageStateTest {
         s.onSwipe = { _, _ -> swiped = true; "p3" }
 
         s.handler.onDown()
-        s.handler.onDragStart(DragAxis.Vertical)
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
         s.handler.onDrag(DragAxis.Vertical, Offset(0f, 400f))
         s.handler.onDragEnd(DragAxis.Vertical, Velocity.Zero)
         assertEquals(0f, s.dy, 0.01f)

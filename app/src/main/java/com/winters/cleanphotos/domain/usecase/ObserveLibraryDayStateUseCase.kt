@@ -12,6 +12,7 @@ data class LibraryDayState(
     val libraryPhotos: List<PhotoItem>,
     val processedIds: Set<Long>,
     val seenIds: Set<Long>,
+    val trashedIds: Set<Long> = emptySet(),
 )
 
 class ObserveLibraryDayStateUseCase @Inject constructor(
@@ -29,6 +30,7 @@ class ObserveLibraryDayStateUseCase @Inject constructor(
             libraryPhotos = (visible + processed).distinctBy { it.id },
             processedIds = processed.map { it.id }.toSet(),
             seenIds = seen,
+            trashedIds = trashed.mapTo(HashSet()) { it.id },
         )
     }
 }

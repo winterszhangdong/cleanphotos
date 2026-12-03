@@ -21,6 +21,7 @@ struct PhotosView: View {
 
     @State private var scope: LibraryScope = .all
     @State private var unseenOnly = false
+    @State private var unfiledOnly = false
     @State private var viewMode: PhotosViewMode = .dateGrouped
     @State private var expandedDayId: String?
     @State private var menuOpen = false
@@ -92,7 +93,7 @@ struct PhotosView: View {
         .animation(DarkroomMotion.menuIn, value: menuOpen)
         .animation(DarkroomMotion.menuIn, value: selecting)
         .task {
-            library.setPage(scope: scope, unseenOnly: unseenOnly)
+            library.setPage(scope: scope, unseenOnly: unseenOnly, unfiledOnly: unfiledOnly)
             if library.sections.isEmpty { await library.reload() }
             if scope == .similar { SimilarSession.shared.start(library) }
             seedDevelopIfNeeded()
@@ -198,7 +199,7 @@ struct PhotosView: View {
             guard let next = LibraryScope(rawValue: raw) else { return }
             if next == .onThisDay && !scopes.contains(.onThisDay) {
                 scope = .onThisDay
-                library.setPage(scope: .onThisDay, unseenOnly: unseenOnly)
+                library.setPage(scope: .onThisDay, unseenOnly: unseenOnly, unfiledOnly: unfiledOnly)
             } else {
                 pager.jumpToScope(next)
             }
@@ -227,6 +228,7 @@ struct PhotosView: View {
             sizesReady: library.sizesReady,
             totalCount: library.totalCount,
             unseenOnly: unseenOnly,
+            unfiledOnly: unfiledOnly,
             initialIDs: initialIDs,
             selecting: selecting,
             selected: selected,
@@ -249,7 +251,7 @@ struct PhotosView: View {
             onScopeChanged: { nextScope in
                 if scope != nextScope {
                     scope = nextScope
-                    library.setPage(scope: nextScope, unseenOnly: unseenOnly)
+                    library.setPage(scope: nextScope, unseenOnly: unseenOnly, unfiledOnly: unfiledOnly)
                 }
             },
             onTapPhoto: { item in
@@ -281,7 +283,10 @@ struct PhotosView: View {
                 }
             },
             onShowAllSeen: {
-                setUnseen(false)
+                unseenOnly = false
+                unfiledOnly = false
+                library.setPage(scope: scope, unseenOnly: false, unfiledOnly: false)
+                overlay.setCollapse(0, animated: false)
             },
             onSelectAllScope: {
                 if let idx = scopes.firstIndex(of: .all) {
@@ -319,7 +324,7 @@ struct PhotosView: View {
                     chinese: chinese,
                     locale: locale,
                     menuOpen: menuOpen,
-                    pip: unseenOnly,
+                    pip: unseenOnly || unfiledOnly,
                     randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
                     onRandomDay: openRandomDayFromHeader,
                     onMore: toggleMenu,
@@ -334,7 +339,7 @@ struct PhotosView: View {
                     skeleton: headerSkeleton,
                     loadingText: nil,
                     menuOpen: menuOpen,
-                    pip: unseenOnly,
+                    pip: unseenOnly || unfiledOnly,
                     selecting: selecting,
                     onRandomDay: openRandomDayFromHeader,
                     randomDayDisabled: library.isPartial || library.photosOrdered.isEmpty,
@@ -400,6 +405,7 @@ struct PhotosView: View {
             isLoading: library.isLoading || library.isPartial,
             pageReady: ready,
             unseenOnly: unseenOnly,
+            unfiledOnly: unfiledOnly,
             visibleCount: page.visibleCount,
             scopeCount: page.scopeCount,
             totalCount: library.totalCount
@@ -412,7 +418,14 @@ struct PhotosView: View {
 
     private func setUnseen(_ on: Bool) {
         unseenOnly = on
-        library.setPage(scope: scope, unseenOnly: on)
+        library.setPage(scope: scope, unseenOnly: on, unfiledOnly: unfiledOnly)
+        overlay.setCollapse(0, animated: false)
+        closeMenu()
+    }
+
+    private func setUnfiled(_ on: Bool) {
+        unfiledOnly = on
+        library.setPage(scope: scope, unseenOnly: unseenOnly, unfiledOnly: on)
         overlay.setCollapse(0, animated: false)
         closeMenu()
     }
@@ -421,7 +434,7 @@ struct PhotosView: View {
 
     private func openDay(_ day: PhotoDaySection) {
         guard let first = day.allItems.first else { return }
-        reviewLaunch = ReviewLaunch(scope: .allPhotos, startPhotoId: first.id, dayId: day.id)
+        reviewLaunch = ReviewLaunch(scope: .allPhotos, startPhotoId: first.id, dayId: day.id, unfiledOnly: unfiledOnly)
     }
 
     private func tap(_ item: PhotoItem) {
@@ -430,7 +443,7 @@ struct PhotosView: View {
             if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
             if selected.isEmpty { selecting = false }
         } else {
-            reviewLaunch = ReviewLaunch(scope: .allPhotos, startPhotoId: item.id, dayId: nil)
+            reviewLaunch = ReviewLaunch(scope: .allPhotos, startPhotoId: item.id, dayId: nil, unfiledOnly: unfiledOnly)
         }
     }
 
@@ -476,6 +489,7 @@ struct PhotosView: View {
               scope == .all,
               viewMode == .dateGrouped,
               !unseenOnly,
+              !unfiledOnly,
               !library.isLoading,
               !library.isPartial,
               let candidate = inviteCandidate else {
@@ -556,7 +570,7 @@ struct PhotosView: View {
 
     private func leavePhotosPage() {
         let metrics = gridMetrics()
-        let bannerH = (!inviteDismissed && inviteCandidate != nil && !unseenOnly && !library.isLoading && !library.isPartial) ? RandomDayInviteBanner.sliceHeight : 0
+        let bannerH = (!inviteDismissed && inviteCandidate != nil && !unseenOnly && !unfiledOnly && !library.isLoading && !library.isPartial) ? RandomDayInviteBanner.sliceHeight : 0
         let allOffset = allRestoreOffset(metrics: gridMetrics(topBannerHeight: bannerH))
         let todayOffset = todayRestoreOffset(metrics: metrics)
         pager.prepareLeave(metrics: metrics, allOffset: allOffset, todayOffset: todayOffset)
@@ -743,6 +757,9 @@ struct PhotosView: View {
         sections.append(DarkroomMenuSection(header: nil, options: [
             DarkroomMenuOption(label: PhotoPageCopy.unseenOnly(chinese: chinese), trailing: nil, selected: false, toggle: unseenOnly) {
                 setUnseen(!unseenOnly)
+            },
+            DarkroomMenuOption(label: PhotoPageCopy.unfiledOnly(chinese: chinese), trailing: nil, selected: false, toggle: unfiledOnly) {
+                setUnfiled(!unfiledOnly)
             },
         ]))
         var languageOptions = [

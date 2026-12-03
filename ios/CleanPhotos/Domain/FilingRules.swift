@@ -16,7 +16,69 @@ struct FilingLogRow: Codable, Hashable {
     var assetId: String
     var albumTitle: String
     var dayKey: String
+    var albumId: String? = nil
     var filedAt: TimeInterval
+}
+
+enum ReviewDropTarget: Hashable {
+    case favorite, unfavorite, album(FilingAlbumRef), more
+
+    static func first(for scope: ReviewScope) -> Self {
+        scope == .favorites ? .unfavorite : .favorite
+    }
+}
+
+struct ReviewDropSelection {
+    private var defaultAlbumId: String?
+    private(set) var recentAlbumId: String?
+
+    func target(in albums: [FilingAlbumRef], scope: ReviewScope) -> ReviewDropTarget {
+        if let album = albums.first(where: { $0.id == defaultAlbumId }) { return .album(album) }
+        return .first(for: scope)
+    }
+
+    mutating func select(_ target: ReviewDropTarget) {
+        switch target {
+        case .album(let album): defaultAlbumId = album.id
+        case .favorite, .unfavorite: defaultAlbumId = nil
+        case .more: break
+        }
+    }
+
+    mutating func didFile(_ albumId: String) {
+        defaultAlbumId = albumId
+        recentAlbumId = albumId
+    }
+}
+
+enum ReviewDropRules {
+    static func targets(
+        albums: [FilingAlbumRef],
+        recentAlbumId: String?,
+        dayKey: String,
+        log: [FilingLogRow],
+        scope: ReviewScope,
+        sameDayAlbumIds: Set<String> = []
+    ) -> [ReviewDropTarget] {
+        let sameDay = log.filter { $0.dayKey == dayKey }
+        let loggedIds = Set(sameDay.compactMap(\.albumId))
+        let loggedTitles = Set(sameDay.filter { $0.albumId == nil }.map { AlbumNameRules.normalize($0.albumTitle) })
+        let byId = Dictionary(grouping: log.filter { $0.albumId != nil }, by: \.albumId)
+        let byTitle = Dictionary(grouping: log.filter { $0.albumId == nil }) { AlbumNameRules.normalize($0.albumTitle) }
+        let used = TrayRules.sorted(albums) { album in
+            let rows = (byId[album.id] ?? []) + (byTitle[AlbumNameRules.normalize(album.title)] ?? [])
+            return rows.map(\.filedAt).max() ?? album.lastFiledAt
+        }
+        let recent = used.first { $0.id == recentAlbumId }
+        let others = used.filter { $0.id != recent?.id }
+        let matching = others.filter {
+            sameDayAlbumIds.contains($0.id) || loggedIds.contains($0.id)
+                || loggedTitles.contains(AlbumNameRules.normalize($0.title))
+        }
+        let matchingIds = Set(matching.map(\.id))
+        let ordered = (recent.map { [$0] } ?? []) + matching + others.filter { !matchingIds.contains($0.id) }
+        return [.first(for: scope)] + ordered.prefix(3).map(ReviewDropTarget.album) + [.more]
+    }
 }
 
 struct FavoriteDayRef: Hashable {
@@ -65,10 +127,10 @@ enum TrayRules {
     static func moreCount(total: Int) -> Int { max(0, total - limit) }
 
     /// 最后装进去的在前；没装过的按张数从多到少，再按标题、id。
-    static func sorted(_ albums: [FilingAlbumRef]) -> [FilingAlbumRef] {
+    static func sorted(_ albums: [FilingAlbumRef], lastFiledAt: (FilingAlbumRef) -> TimeInterval? = { $0.lastFiledAt }) -> [FilingAlbumRef] {
         albums.sorted { a, b in
-            let af = a.lastFiledAt ?? -.greatestFiniteMagnitude
-            let bf = b.lastFiledAt ?? -.greatestFiniteMagnitude
+            let af = lastFiledAt(a) ?? -.greatestFiniteMagnitude
+            let bf = lastFiledAt(b) ?? -.greatestFiniteMagnitude
             if af != bf { return af > bf }
             if a.count != b.count { return a.count > b.count }
             let at = AlbumNameRules.normalize(a.title)
@@ -198,6 +260,12 @@ enum FilingLogRules {
         let ids = Set(adding.map(\.assetId))
         let kept = existing.filter { !ids.contains($0.assetId) }
         return Array((kept + adding).sorted { $0.filedAt > $1.filedAt }.prefix(maxEntries))
+    }
+
+    static func undo(_ existing: [FilingLogRow], row: FilingLogRow, previous: FilingLogRow?) -> [FilingLogRow] {
+        guard existing.first(where: { $0.assetId == row.assetId }) == row else { return existing }
+        let remaining = remove(existing, ids: [row.assetId])
+        return upsert(remaining, adding: previous.map { [$0] } ?? [])
     }
 
     static func remove(_ existing: [FilingLogRow], ids: Set<String>) -> [FilingLogRow] {

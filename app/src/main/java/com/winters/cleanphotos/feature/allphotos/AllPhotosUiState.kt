@@ -1,5 +1,8 @@
 package com.winters.cleanphotos.feature.allphotos
 
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
+import com.winters.cleanphotos.domain.model.SystemMediaActionRequest
+
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.text.UiText
 import com.winters.cleanphotos.domain.model.AllSeenStats
@@ -131,6 +134,11 @@ sealed interface LibraryContent {
     data object Grid : LibraryContent
 }
 
+sealed interface PendingFilingEffect {
+    data class LaunchSystemAction(val request: SystemMediaActionRequest) : PendingFilingEffect
+    data object RequestWritePermission : PendingFilingEffect
+}
+
 data class AllPhotosUiState(
     /** 照片页张数（不含收藏、垃圾桶）。 */
     val totalCount: Int = 0,
@@ -146,6 +154,10 @@ data class AllPhotosUiState(
     val scope: LibraryScope = LibraryScope.All,
     /** 和范围叠加。不持久化。相似范围不吃这个开关。 */
     val unseenOnly: Boolean = false,
+    val unfiledOnly: Boolean = false,
+    val pendingFilings: List<AppPendingFilingEntry> = emptyList(),
+    val committingPendingFilings: Boolean = false,
+    val pendingFilingMessage: UiText? = null,
     /** 只作用于「全部」。不持久化。 */
     val viewMode: AllPhotosViewMode = AllPhotosViewMode.DateGrouped,
     val sections: List<PhotoDaySection> = emptyList(),
@@ -166,6 +178,8 @@ data class AllPhotosUiState(
      */
     val expandedDays: Map<LibraryScope, String> = emptyMap(),
 ) {
+    val showFilterIndicator: Boolean get() = unseenOnly || unfiledOnly
+
     /** 数量为 0 且当前不是这个范围时，不显示「那年今天」。 */
     val showOnThisDay: Boolean
         get() = onThisDayCount > 0 || scope == LibraryScope.OnThisDay

@@ -31,6 +31,8 @@ data class ContactSheetUiState(
     val undo: SheetUndo? = null,
     val summary: SheetSummary? = null,
     val message: SheetMessage? = null,
+    val isAllDays: Boolean = false,
+    val pendingDayCount: Int = 0,
 )
 
 /** [favorite] 为 true 是取消收藏（琥珀小样），否则是装袋（中性、保留颜色）。[deadlineUptimeMillis] 是单调时钟上的到期时刻。 */

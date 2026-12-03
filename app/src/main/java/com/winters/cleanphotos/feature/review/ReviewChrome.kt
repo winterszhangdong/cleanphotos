@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -189,7 +190,7 @@ private fun DrawScope.drawCell(s: DayCellState, at: Offset, size: Size, radius: 
             when (s) {
                 DayCellState.Favorited -> drawRoundRect(DarkroomColors.Amber, at, filled, radius)
                 DayCellState.Trashed -> drawRoundRect(DarkroomColors.FadeDeep, at, filled, radius)
-                DayCellState.Kept -> drawRoundRect(DarkroomColors.SegKept, at, filled, radius)
+                DayCellState.Kept, DayCellState.Filed -> drawRoundRect(DarkroomColors.SegKept, at, filled, radius)
                 DayCellState.Unfavorited -> drawRoundRect(
                     DarkroomColors.Amber, at + Offset(0.5f, 0.5f), Size(filled.width - 1f, filled.height - 1f), radius,
                     style = Stroke(width = 1f),
@@ -218,7 +219,7 @@ private fun DrawScope.drawContinuous(cells: List<DayCellState>, radius: CornerRa
         val color = when (s) {
             DayCellState.Favorited, DayCellState.Unfavorited -> DarkroomColors.Amber
             DayCellState.Trashed -> DarkroomColors.FadeDeep
-            DayCellState.Kept -> DarkroomColors.SegKept
+            DayCellState.Kept, DayCellState.Filed -> DarkroomColors.SegKept
             else -> null
         }
         if (color != null) drawRect(color, Offset(i * per, 0f), Size(per + 0.5f, size.height), alpha = if (s == DayCellState.Unfavorited) 0.4f else 1f)
@@ -383,72 +384,58 @@ internal fun ReviewCompressPill(
 // ---------------------------------------------------------------- 过阈值提示
 
 /**
- * 未过阈值是 32dp 空心细线圆（描边进度 = 距离 / 阈值）+ 横向文案；
- * 过阈值瞬间变 56dp 实心（上滑琥珀 + 6dp 光晕；下滑相纸白），1.14 过冲 pop。
+ * 上滑移入垃圾桶的提示（纯中性退影灰 / 相纸白，无红色，不配文字）。
+ * 过阈值前是进度环 + 垃圾桶图标，过阈值后在同一个圆心弹出相纸白圆徽章。
+ * 下滑改为底片袋托盘 [ReviewFilingDockTray]，不再走这里。
  */
 @Composable
-internal fun ReviewCue(state: ReviewStageState, up: Boolean, scope: ReviewScope, modifier: Modifier = Modifier, released: Boolean = false) {
+internal fun ReviewTrashCue(state: ReviewStageState, modifier: Modifier = Modifier, released: Boolean = false) {
     val past = state.pastThreshold || released
-    val accent = if (up) DarkroomColors.Amber else DarkroomColors.Paper
-    val unfav = up && scope == ReviewScope.Favorites
-    val icon = if (up) (if (unfav) DarkroomIcons.Star else DarkroomIcons.StarSolid) else DarkroomIcons.Trash
-    if (!past) {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            val ringColor = if (up) DarkroomColors.Amber.copy(alpha = 0.6f) else PAPER_WARM.copy(alpha = 0.32f)
-            val textColor = if (up) DarkroomColors.Amber.copy(alpha = 0.8f) else PAPER_WARM.copy(alpha = 0.5f)
-            Box(
-                Modifier.size(32.dp).drawBehind {
-                    val w = 1.5.dp.toPx()
-                    drawCircle(ringColor.copy(alpha = ringColor.alpha * 0.45f), radius = size.minDimension / 2f - w / 2f, style = Stroke(w))
-                    val p = ReviewGestureMath.cueProgress(state.dy, state.thresholds)
-                    drawArc(
-                        ringColor, -90f, 360f * p, false,
-                        topLeft = Offset(w / 2f, w / 2f), size = Size(size.width - w, size.height - w),
-                        style = Stroke(w, cap = StrokeCap.Round),
-                    )
-                },
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = textColor, modifier = Modifier.size(16.dp)) }
-            Text(
-                stringResource(if (up) (if (unfav) R.string.cue_keep_unfavorite else R.string.cue_keep_favorite) else R.string.cue_keep_down),
-                style = DarkroomText.CuePre.copy(color = textColor),
-            )
-        }
-    } else {
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier
-                    .graphicsLayer { val k = if (released) 1f else state.popScale.value; scaleX = k; scaleY = k }
-                    .size(56.dp)
-                    .then(
-                        if (up) Modifier.dropShadow(CircleShape, DropShadow(radius = 32.dp, color = DarkroomColors.AmberGlow))
-                        else Modifier,
-                    )
-                    .drawBehind {
-                        // 6dp 光晕（box-shadow 0 0 0 6px）
-                        drawCircle(
-                            if (up) DarkroomColors.Amber.copy(alpha = 0.18f) else DarkroomColors.Paper.copy(alpha = 0.08f),
-                            radius = size.minDimension / 2f + 6.dp.toPx(),
+    val icon = DarkroomIcons.Trash
+    // 外层固定为徽章尺寸，进度环和徽章共用圆心，过阈值时原地弹出而不是跳位置。
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.size(TRASH_BADGE), contentAlignment = Alignment.Center) {
+            if (!past) {
+                val ringColor = PAPER_WARM.copy(alpha = 0.34f)
+                val iconColor = PAPER_WARM.copy(alpha = 0.56f)
+                Box(
+                    Modifier.size(TRASH_RING).drawBehind {
+                        val w = 1.5.dp.toPx()
+                        drawCircle(ringColor.copy(alpha = ringColor.alpha * 0.45f), radius = size.minDimension / 2f - w / 2f, style = Stroke(w))
+                        val p = ReviewGestureMath.cueProgress(state.dy, state.thresholds)
+                        drawArc(
+                            ringColor, -90f, 360f * p, false,
+                            topLeft = Offset(w / 2f, w / 2f), size = Size(size.width - w, size.height - w),
+                            style = Stroke(w, cap = StrokeCap.Round),
                         )
-                    }
-                    .clip(CircleShape)
-                    .background(accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, null, tint = if (up) AMBER_INK else DarkroomColors.Room, modifier = Modifier.size(24.dp))
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, null, tint = iconColor, modifier = Modifier.size(16.dp)) }
+            } else {
+                Box(
+                    Modifier
+                        .graphicsLayer { val k = if (released) 1f else state.popScale.value; scaleX = k; scaleY = k }
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawCircle(
+                                DarkroomColors.Paper.copy(alpha = 0.08f),
+                                radius = size.minDimension / 2f + 6.dp.toPx(),
+                            )
+                        }
+                        .clip(CircleShape)
+                        .background(DarkroomColors.Paper),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, null, tint = DarkroomColors.Room, modifier = Modifier.size(24.dp))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                stringResource(if (up) (if (unfav) R.string.cue_release_unfavorite else R.string.cue_release_favorite) else R.string.cue_release_trash),
-                style = DarkroomText.CueTitle.copy(color = accent),
-            )
         }
     }
 }
 
 // ---------------------------------------------------------------- 撤回
 
-/** 撤回胶囊（组件在 core/design/UndoCapsule.kt，照片页多选共用）。 */
+/** 清理页撤回胶囊：位于顶部进度条下方，停留 2.5 秒，与底部底片袋零遮挡冲突。 */
 @Composable
 internal fun ReviewUndoBar(
     undo: UndoInfo?,
@@ -459,14 +446,25 @@ internal fun ReviewUndoBar(
 ) {
     UndoBar(
         content = undo?.let {
+            val isFav = it.type == PhotoActionType.Favorite || it.type == PhotoActionType.Unfavorite
+            val isFiled = it.type == PhotoActionType.FileToAlbum
             UndoCapsuleContent(
-                it.seq, it.photo.id, it.photo.uri, it.type != PhotoActionType.MoveToTrash,
-                it.title.asString(), it.subtitle.asString(), deadlineUptimeMillis = it.deadlineUptimeMillis,
+                seq = it.seq,
+                thumbKey = it.photo.id,
+                thumbModel = it.photo.uri,
+                favorite = isFav,
+                title = it.title.asString(),
+                subtitle = it.subtitle.asString(),
+                keepColor = isFiled || it.keepPage,
+                deadlineUptimeMillis = it.deadlineUptimeMillis,
+                durationMillis = REVIEW_UNDO_DURATION_MS.toInt(),
+                accentColor = if (isFiled) DarkroomColors.KraftHigh else null,
             )
         },
         visible = visible,
         onUndo = onUndo,
         onExpired = onExpired,
+        fromTop = true,
         modifier = modifier,
     )
 }
@@ -480,6 +478,8 @@ private val SEG_DASH_GAP = 2.dp
 private val AMBER_INK = Color(0xFF2A1A04)
 /** .down.pre 的 rgba(238,238,226)。 */
 private val PAPER_WARM = Color(0xFFEEEEE2)
+private val TRASH_RING = 32.dp
+private val TRASH_BADGE = 56.dp
 
 private const val GLOW_OUT_MS = 156f
 private const val GLOW_IN_DELAY_MS = 52f

@@ -9,7 +9,7 @@ import java.time.YearMonth
  */
 
 /** 本次会话中某张照片的处理结果。 */
-enum class ReviewOutcome { Favorited, Unfavorited, Trashed }
+enum class ReviewOutcome { Favorited, Unfavorited, Filed, Trashed }
 
 /**
  * 会话账本：保存会话**初始**顺序（继承入口排序与筛选）以及本次会话里看过 / 处理过的记录。
@@ -89,7 +89,7 @@ private class LedgerIndex(photos: List<PhotoItem>) {
 }
 
 /** 进度条每一格的状态。 */
-enum class DayCellState { Favorited, Unfavorited, Trashed, Kept, Current, Pending }
+enum class DayCellState { Favorited, Unfavorited, Filed, Trashed, Kept, Current, Pending }
 
 data class SessionDayProgress(
     val dayKey: String,
@@ -140,6 +140,7 @@ data class DaySummary(
     val month: MonthProgress,
     /** 会话顺序里的下一组日期；会话结束为 null（隐藏「下一天」）。 */
     val nextDay: NextDayInfo?,
+    val filedCount: Int = 0,
 )
 
 /** 垃圾桶「可释放」、全部看过了「待释放」。 */

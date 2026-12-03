@@ -50,6 +50,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
         var sizesReady: Bool
         var totalCount: Int
         var unseenOnly: Bool
+        var unfiledOnly: Bool
         var initialIDs: Set<String>
         var selecting: Bool
         var selected: Set<String>
@@ -832,6 +833,7 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
                 isLoading: props.isLoading || props.isPartial,
                 pageReady: ready,
                 unseenOnly: props.unseenOnly,
+                unfiledOnly: props.unfiledOnly,
                 visibleCount: page.visibleCount,
                 scopeCount: page.scopeCount,
                 totalCount: props.totalCount
@@ -850,6 +852,8 @@ final class PhotosPagerController: NSObject, UIScrollViewDelegate {
             initialIDs: props.initialIDs,
             selecting: props.selecting,
             selected: props.selected,
+            unseenOnly: props.unseenOnly,
+            unfiledOnly: props.unfiledOnly,
             chinese: props.chinese,
             locale: props.locale,
             chromeHeight: props.chromeHeight,
@@ -1133,6 +1137,8 @@ private final class ScopePageSlot: UIView {
         initialIDs: Set<String>,
         selecting: Bool,
         selected: Set<String>,
+        unseenOnly: Bool,
+        unfiledOnly: Bool,
         chinese: Bool,
         locale: Locale,
         chromeHeight: CGFloat,
@@ -1231,6 +1237,8 @@ private final class ScopePageSlot: UIView {
             emptyModel.active = photosVisible && isActiveScope
             emptyModel.body = body
             emptyModel.scope = scope
+            emptyModel.unseenOnly = unseenOnly
+            emptyModel.unfiledOnly = unfiledOnly
             emptyModel.chromeHeight = chromeHeight
             emptyModel.chinese = chinese
             emptyModel.locale = locale
@@ -1258,6 +1266,8 @@ private final class PhotosEmptyHostModel: ObservableObject {
     @Published var active = true
     @Published var body: PhotosBody = .loading
     @Published var scope: LibraryScope = .all
+    @Published var unseenOnly = false
+    @Published var unfiledOnly = false
     @Published var chromeHeight: CGFloat = 96
     @Published var chinese = true
     @Published var locale: Locale = .current
@@ -1277,9 +1287,19 @@ private struct PhotosEmptyHostView: View {
                 case .loading:
                     LoadingSkeletonGrid(active: model.active)
                 case .allSeen:
-                    AllSeenView(locale: model.locale, onTrash: onOpenTrash, onShowAll: onShowAllSeen)
+                    if model.unfiledOnly && !model.unseenOnly {
+                        message(PhotoPageCopy.scopeFilteredTitle(chinese: model.chinese), button: PhotoPageCopy.showAllFiltered(chinese: model.chinese), action: onShowAllSeen)
+                    } else {
+                        AllSeenView(locale: model.locale, onTrash: onOpenTrash, onShowAll: onShowAllSeen)
+                    }
                 case .scopeSeen:
-                    message(PhotoPageCopy.scopeSeenTitle(chinese: model.chinese), button: PhotoPageCopy.showSeen(chinese: model.chinese), action: onShowAllSeen)
+                    let title = (model.unfiledOnly && !model.unseenOnly)
+                        ? PhotoPageCopy.scopeFilteredTitle(chinese: model.chinese)
+                        : PhotoPageCopy.scopeSeenTitle(chinese: model.chinese)
+                    let btn = model.unfiledOnly
+                        ? PhotoPageCopy.showAllFiltered(chinese: model.chinese)
+                        : PhotoPageCopy.showSeen(chinese: model.chinese)
+                    message(title, button: btn, action: onShowAllSeen)
                 case .scopeEmpty:
                     message(PhotoPageCopy.emptyTitle(model.scope, chinese: model.chinese), button: L10n.string("show_all_photos", locale: model.locale), action: onSelectAllScope)
                 case .libraryEmpty:

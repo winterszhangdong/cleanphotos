@@ -168,7 +168,7 @@ internal fun ReviewStage(
                 )
             }
         }
-        state.flights.forEach { f -> if (f.kind == ExitKind.Up) androidx.compose.runtime.key(f) { AmberAfterimages(f, imageSize) } }
+        state.flights.forEach { f -> if (f.amberTrail) androidx.compose.runtime.key(f) { AmberAfterimages(f, imageSize) } }
     }
 }
 
@@ -240,7 +240,12 @@ private fun PageLayer(
                             clip = true
                         } else {
                             val s = ReviewGestureMath.dragScale(state.dy, t) * state.currentEntryScale(page.key) * state.zoom
-                            translationX = state.dx + state.zoomOffset.x
+                            val dockFollowX = if (state.axis == DragAxis.Vertical && state.dy > 0f) {
+                                state.verticalDx * ReviewStageState.VERTICAL_DX_FOLLOW
+                            } else {
+                                0f
+                            }
+                            translationX = state.dx + dockFollowX + state.zoomOffset.x
                             translationY = state.dy + state.zoomOffset.y + (if (page is ReviewPage.Summary) state.summaryBounce else 0f)
                             scaleX = s; scaleY = s
                             val lift = ReviewGestureMath.cueProgress(state.dy, t)
@@ -626,43 +631,57 @@ private fun reviewBitmapReady(context: android.content.Context, request: ImageRe
     return context.imageLoader.memoryCache?.get(key) != null
 }
 
-/** 上滑底部琥珀显影光（未过阈值约 38%），下滑四周极淡中性暗角。 */
+/** 上滑顶部中性暗角（移走），下滑底部琥珀显影光（收藏）或暖褐暗房光（底片袋）。 */
 @Composable
 private fun SwipeGlow(state: ReviewStageState, modifier: Modifier) {
     Box(
         modifier
             .fillMaxSize()
             .drawWithCache {
-                val up = Brush.radialGradient(
-                    0f to DarkroomColors.Amber.copy(alpha = 0.55f),
+                val amber = Brush.radialGradient(
+                    0f to DarkroomColors.Amber.copy(alpha = 0.48f),
                     0.55f to DarkroomColors.Amber.copy(alpha = 0.12f),
                     0.75f to Color.Transparent,
                     center = Offset(size.width / 2f, size.height),
-                    radius = size.width * 1.4f,
+                    radius = size.width * 1.35f,
                 )
-                val down = Brush.radialGradient(
+                val kraft = Brush.radialGradient(
+                    0f to DarkroomColors.KraftHigh.copy(alpha = 0.44f),
+                    0.55f to DarkroomColors.Kraft.copy(alpha = 0.12f),
+                    0.75f to Color.Transparent,
+                    center = Offset(size.width / 2f, size.height),
+                    radius = size.width * 1.35f,
+                )
+                val trashVignette = Brush.radialGradient(
                     0.4f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.55f),
-                    center = Offset(size.width / 2f, size.height * 0.62f),
+                    center = Offset(size.width / 2f, size.height * 0.38f),
                     radius = maxOf(size.width * 1.2f, size.height * 0.7f),
                 )
                 onDrawBehind {
                     val dy = state.dy
                     val after = state.releaseCue.value
                     if (dy == 0f && after > 0f) {
-                        // 松手余光：满强度起淡出
-                        drawRect(if (state.releaseCueUp) up else down, alpha = after)
+                        val brush = when {
+                            state.releaseCueUp -> trashVignette
+                            state.releaseCueAmber -> amber
+                            else -> kraft
+                        }
+                        drawRect(brush, alpha = after)
                         return@onDrawBehind
                     }
                     if (dy == 0f) return@onDrawBehind
                     val pre = ReviewGestureMath.cueProgress(dy, state.thresholds)
                     val past = state.pastAnim.value
                     if (dy < 0f) {
-                        val a = (pre * UP_GLOW_PRE + (1f - UP_GLOW_PRE) * past).coerceIn(0f, 1f)
-                        drawRect(up, alpha = a)
-                    } else {
                         val a = (pre * DOWN_VIGNETTE_PRE + (1f - DOWN_VIGNETTE_PRE) * past).coerceIn(0f, 1f)
-                        drawRect(down, alpha = a)
+                        drawRect(trashVignette, alpha = a)
+                    } else {
+                        val hovered = state.hoveredDropTarget
+                        val isFav = hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Favorite ||
+                            hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Unfavorite
+                        val a = (pre * UP_GLOW_PRE + (1f - UP_GLOW_PRE) * past).coerceIn(0f, 1f)
+                        drawRect(if (isFav) amber else kraft, alpha = a)
                     }
                 }
             },
@@ -757,8 +776,15 @@ private fun Modifier.liftRim(state: ReviewStageState, photo: PhotoItem?, brightn
         if (dy == 0f || state.axis != DragAxis.Vertical) return@onDrawWithContent
         val lift = ReviewGestureMath.cueProgress(dy, state.thresholds)
         val past = state.pastAnim.value
-        val color = if (dy < 0f) DarkroomColors.Amber.copy(alpha = 0.2f + 0.35f * past)
-        else DarkroomColors.Paper.copy(alpha = 0.06f + 0.02f * past)
+        val color = if (dy < 0f) {
+            DarkroomColors.Paper.copy(alpha = 0.06f + 0.02f * past)
+        } else {
+            val hovered = state.hoveredDropTarget
+            val isFav = hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Favorite ||
+                hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Unfavorite
+            if (isFav) DarkroomColors.Amber.copy(alpha = 0.2f + 0.35f * past)
+            else DarkroomColors.Paper.copy(alpha = 0.14f + 0.2f * past)
+        }
         drawRoundRect(color = color, topLeft = topLeft, size = fit, cornerRadius = CornerRadius(corner * lift), style = stroke, alpha = lift * brightness().coerceIn(0f, 1f))
     }
 }

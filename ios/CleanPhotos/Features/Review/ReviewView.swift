@@ -85,6 +85,10 @@ struct ReviewView: View {
     @State private var playbackPinnedId: String?
     @State private var playbackUnsettled = false
     @State private var playbackHoldToken = 0
+    /// 底部目标胶囊或「更多」打开的目标选择面板。
+    @State private var pickerMode: ReviewTargetPickerMode? = nil
+    /// 单次下滑手势期间锁定托盘槽位顺序，避免后台刷新中途跳位。
+    @State private var dockTargetsSnapshot: [ReviewDropTarget] = []
 
     enum DragAxis { case horizontal, vertical, pan }
 
@@ -106,16 +110,20 @@ struct ReviewView: View {
             items = custom
             start = 0
         } else {
-            (items, start) = library.reviewQueue(scope: launch.scope, startingAt: launch.startPhotoId, dayId: launch.dayId)
+            (items, start) = library.reviewQueue(scope: launch.scope, startingAt: launch.startPhotoId, dayId: launch.dayId, unfiledOnly: launch.unfiledOnly)
         }
         let minSummary = launch.randomDay != nil ? 1 : ReviewRules.daySummaryMinPhotos
         _session = StateObject(wrappedValue: ReviewSessionModel(scope: launch.scope, items: items, startIndex: start, library: library, minSummaryPhotos: minSummary))
         _undoPulse = ObservedObject(wrappedValue: library.undoPulse)
     }
 
-    private var edgeBackEnabled: Bool { !reviewTransitioning && !endingSession }
+    private var edgeBackEnabled: Bool { !reviewTransitioning && !endingSession && pickerMode == nil }
     private var hasBlockingModal: Bool {
-        (compressQueue?.hasActiveModal(in: unlockScope) ?? false) || entitlement.hasPresentedSheet(in: unlockScope)
+        pickerMode != nil || (compressQueue?.hasActiveModal(in: unlockScope) ?? false) || entitlement.hasPresentedSheet(in: unlockScope)
+    }
+
+    private var activeDockTargets: [ReviewDropTarget] {
+        dockTargetsSnapshot.isEmpty ? session.dropTargets : dockTargetsSnapshot
     }
 
     var body: some View {
@@ -151,8 +159,8 @@ struct ReviewView: View {
                             favorites: session.scope == .favorites,
                             label: session.currentPhoto.map { dateTitle($0.creationDate) + " " + timeLine($0.creationDate) } ?? "",
                             locale: language.effectiveLocale,
-                            onUp: { a11ySwipe(up: true, size: size, insets: insets) },
-                            onDown: { a11ySwipe(up: false, size: size, insets: insets) },
+                            onTrash: { a11ySwipe(trash: true, size: size, insets: insets) },
+                            onFavorite: { a11ySwipe(trash: false, size: size, insets: insets) },
                             onNext: { if page(at: session.index + 1) != nil { advance(-1, size: size) } },
                             onPrevious: { if page(at: session.index - 1) != nil { advance(1, size: size) } }))
                     chrome(size: size, insets: insets)
@@ -160,11 +168,23 @@ struct ReviewView: View {
                         motion: stageMotion,
                         cue: cueModel,
                         isSummary: session.isOnSummary,
-                        unfavorite: session.scope == .favorites,
                         insets: insets
                     )
                     .allowsHitTesting(false)
                     .opacity(reviewStageHidden ? 0 : 1)
+                    ReviewFilingDockTray(
+                        motion: stageMotion,
+                        targets: activeDockTargets,
+                        isSummary: session.isOnSummary,
+                        insets: insets,
+                        landscape: size.width > size.height,
+                        locale: language.effectiveLocale,
+                        pipeline: library.thumbnails,
+                        assetForId: { library.allById[$0]?.asset }
+                    )
+                    .opacity(reviewStageHidden ? 0 : 1)
+                    targetPillLayer(size: size, insets: insets)
+                        .opacity(reviewStageHidden ? 0 : 1)
                     edgeHint(size: size)
                         .opacity(reviewStageHidden ? 0 : 1)
                     undoLayer(size: size, insets: insets)
@@ -173,12 +193,35 @@ struct ReviewView: View {
                         ReviewTutorialOverlay(topInset: insets.top, bottomInset: insets.bottom, locale: language.effectiveLocale) { dismissTutorial() }
                             .opacity(reviewStageHidden ? 0 : 1)
                     }
+                    if let mode = pickerMode {
+                        ReviewTargetPickerSheet(
+                            mode: mode,
+                            scope: session.scope,
+                            defaultTarget: session.defaultDropTarget,
+                            albums: session.filingAlbums,
+                            locale: language.effectiveLocale,
+                            pipeline: library.thumbnails,
+                            assetForId: { library.allById[$0]?.asset },
+                            onSelectTarget: { target in
+                                handlePickerTarget(target, mode: mode, size: size, insets: insets)
+                            },
+                            onCreateAlbum: { title in
+                                handlePickerCreate(title: title, mode: mode, size: size, insets: insets)
+                            },
+                            onDismiss: {
+                                pickerMode = nil
+                            }
+                        )
+                        .transition(.opacity)
+                        .zIndex(10)
+                    }
                 }
             }
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
             .onAppear {
                 library.reviewActive = true
+                Task { await library.refreshArchivedAssets() }
                 compressQueue?.setReviewFocusedPhoto(session.currentPhoto?.id)
                 stageMotion.onZoomedChanged = { zoomedPhoto = $0 }
                 if let id = startPhotoId, let seed { images.seed(id, seed) }
@@ -379,8 +422,14 @@ struct ReviewView: View {
     private func stage(size: CGSize, insets: EdgeInsets) -> some View {
         let placed = placedPages
         return ZStack {
-            ReviewSwipeGlow(motion: stageMotion, cue: cueModel, isSummary: session.isOnSummary, size: size)
-                .zIndex(1)
+            ReviewSwipeGlow(
+                motion: stageMotion,
+                cue: cueModel,
+                targets: activeDockTargets,
+                isSummary: session.isOnSummary,
+                size: size
+            )
+            .zIndex(1)
             if let r = receding, let e = entry, e.undoFrom != nil {
                 ReviewRecedingHost(entry: e) {
                     pageContent(r, size: size, insets: insets)
@@ -440,8 +489,9 @@ struct ReviewView: View {
             baseX: CGFloat(item.role) * size.width,
             active: item.flight == nil
         ) {
-            ReviewPageMotionHost(
+                ReviewPageMotionHost(
                 motion: stageMotion,
+                targets: activeDockTargets,
                 role: item.role,
                 flight: item.flight?.path,
                 entry: (item.role == 0 && item.flight == nil && entry?.pageId == item.page.id) ? entry : nil,
@@ -688,11 +738,11 @@ struct ReviewView: View {
             let decision = playbackChrome(for: photo)
             let details = effectiveDetails(decision, photo: photo)
             let showCenter = decision.showCenter && !tutorialVisible
-            let showProgress = decision.showProgress && library.activeUndo == nil && !tutorialVisible
+            let showProgress = decision.showProgress && !tutorialVisible
             let showBack = decision.showBack
             let motion = isCurrentMotion(photo) && details && !tutorialVisible
             ReviewChromeAlphaHost(model: chromeAlpha) {
-                EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: library.activeUndo == nil,
+                EquatableBox(key: ChromeKey(photo: photo, cells: cells, tutorial: tutorialVisible, undoNil: true,
                                             details: details, datePeek: initialDatePeek, randomDay: randomDay != nil,
                                             showCenter: showCenter,
                                             showPause: decision.showPauseIcon, showProgress: showProgress, showBack: showBack, motion: motion,
@@ -722,7 +772,7 @@ struct ReviewView: View {
             let showDate = details || tutorialVisible || initialDatePeek
             let barShown = details || tutorialVisible || showBack
             let showShuffle = randomDay != nil && onShuffleDay != nil && details && !tutorialVisible
-            let metaShown = details && library.activeUndo == nil
+            let metaShown = details
             let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: (details || initialDatePeek) ? DarkroomMotion.short : DarkroomMotion.micro)
             return ZStack {
                 // 渐变、返回、日期从进入起就在树上。单击抬手后再等 120ms 才改透明度。
@@ -908,17 +958,46 @@ struct ReviewView: View {
         .padding(.horizontal, 12)
     }
 
+    @ViewBuilder
+    private func targetPillLayer(size: CGSize, insets: EdgeInsets) -> some View {
+        if let photo = session.currentPhoto, !session.isOnSummary {
+            let decision = playbackChrome(for: photo)
+            let details = effectiveDetails(decision, photo: photo)
+            let showProgress = decision.showProgress && !tutorialVisible
+            // 方案 B：展开详情或视频进度条时自动隐藏底部目标胶囊，避免底部叠层。
+            let pillVisible = chromeVisible && !tutorialVisible && !details && !showProgress && pickerMode == nil && !endingSession
+            let land = size.width > size.height
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ReviewTargetPillHost(
+                    motion: stageMotion,
+                    target: session.defaultDropTarget,
+                    visible: pillVisible,
+                    locale: language.effectiveLocale
+                ) {
+                    cancelDetailsToggle()
+                    hideDetails()
+                    pickerMode = .selectDefault
+                }
+                .padding(.bottom, insets.bottom + (land ? 12 : 24))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
     private struct UndoKey: Equatable {
         let banner: UndoBanner?; let size: CGSize; let insets: EdgeInsets; let locale: String
     }
 
     private func undoLayer(size: CGSize, insets: EdgeInsets) -> some View {
-        let shown = (!session.isOnSummary && !vertical && !tutorialVisible) ? library.activeUndo : nil
-        return EquatableBox(key: UndoKey(banner: shown, size: size, insets: insets,
-                                         locale: language.effectiveLocale.identifier)) {
-            undoBody(shown, size: size, insets: insets)
+        let shown = (!session.isOnSummary && !tutorialVisible && !showDetails && !initialDatePeek && pickerMode == nil) ? library.activeUndo : nil
+        return ReviewUndoHost(motion: stageMotion) {
+            EquatableBox(key: UndoKey(banner: shown, size: size, insets: insets,
+                                             locale: language.effectiveLocale.identifier)) {
+                undoBody(shown, size: size, insets: insets)
+            }
+            .equatable()
         }
-        .equatable()
     }
 
     @ViewBuilder
@@ -926,7 +1005,6 @@ struct ReviewView: View {
         let land = size.width > size.height
         if let banner = shown {
             VStack {
-                Spacer()
                 HStack {
                     if land { Spacer() }
                     UndoCapsule(banner: banner, locale: language.effectiveLocale) { undo(size: size, insets: insets) }
@@ -934,8 +1012,9 @@ struct ReviewView: View {
                 }
                 .padding(.leading, land ? 0 : 16)
                 .padding(.trailing, land ? 24 + insets.trailing : 16)
-                .padding(.bottom, insets.bottom + (land ? 20 : 32))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.top, insets.top + (land ? 22 : 20))
+                .transition(.move(edge: .top).combined(with: .opacity))
+                Spacer()
             }
             .animation(DarkroomMotion.standard, value: shown != nil)
         }
@@ -1020,7 +1099,7 @@ struct ReviewView: View {
                 if axis == nil {
                     guard let a = decideAxis(t) else { return }
                     if a == .vertical && isCompressingCurrent { return }
-                    begin(a, t)
+                    begin(a, t, fingerX: v.startLocation.x + t.width, width: size.width)
                 }
                 update(t, size: size)
             }
@@ -1040,7 +1119,7 @@ struct ReviewView: View {
                         // 抬起前还没定方向但总位移已过 slop：补一次开始拖动（快速连滑不丢）
                         guard let a = decideAxis(v.translation) else { return }
                         if a == .vertical && isCompressingCurrent { return }
-                        begin(a, v.translation)
+                        begin(a, v.translation, fingerX: v.startLocation.x + v.translation.width, width: size.width)
                     }
                     update(v.translation, size: size)
                     let vel = v.velocity
@@ -1064,7 +1143,7 @@ struct ReviewView: View {
                 let span = size.width * (slow ? 0.55 : 0.32)
                 let steps = slow ? 60 : 14 // 120Hz 触摸采样：慢拖 ~500ms，快甩 ~115ms
                 axis = nil
-                begin(.horizontal, CGSize(width: sign * ReviewTokens.touchSlop, height: 0))
+                begin(.horizontal, CGSize(width: sign * ReviewTokens.touchSlop, height: 0), fingerX: size.width / 2, width: size.width)
                 for i in 1...steps {
                     let p = CGFloat(i) / CGFloat(steps)
                     update(CGSize(width: sign * (ReviewTokens.touchSlop + span * p), height: 0), size: size)
@@ -1096,7 +1175,7 @@ struct ReviewView: View {
                 let span = ReviewTokens.verticalThreshold * 1.6
                 let steps = 14
                 axis = nil
-                begin(.vertical, CGSize(width: 0, height: sign * ReviewTokens.touchSlop))
+                begin(.vertical, CGSize(width: 0, height: sign * ReviewTokens.touchSlop), fingerX: size.width / 2, width: size.width)
                 for i in 1...steps {
                     let p = CGFloat(i) / CGFloat(steps)
                     update(CGSize(width: 0, height: sign * (ReviewTokens.touchSlop + span * p)), size: size)
@@ -1126,7 +1205,8 @@ struct ReviewView: View {
         return nil
     }
 
-    private func begin(_ a: DragAxis, _ t: CGSize) {
+    /// `fingerX` 是定方向那一刻手指的横坐标，下滑横拨切袋据此判断离屏幕边缘还剩多远。
+    private func begin(_ a: DragAxis, _ t: CGSize, fingerX: CGFloat, width: CGFloat) {
         FrameMonitor.shared.start()
         axis = a
         // 定方向那一刻扣掉 touch slop，跟手不跳
@@ -1141,11 +1221,22 @@ struct ReviewView: View {
         if a == .vertical {
             ReviewHaptics.prepare()
             drag.set(0)
-            stageMotion.beginVertical(photoId: session.currentPhoto?.id)
+            let targets = session.dropTargets
+            dockTargetsSnapshot = targets
+            let defaultIdx = targets.firstIndex(of: session.defaultDropTarget) ?? 0
+            stageMotion.beginVertical(
+                photoId: session.currentPhoto?.id,
+                defaultDockIndex: defaultIdx,
+                dockCount: targets.count,
+                startX: fingerX,
+                lockDx: t.width,
+                width: width
+            )
             chromeAlpha.set(0, duration: 0.08, reduce: reduceMotion)
         } else {
             drag.cancelSpring()
             stageMotion.resetVerticalImmediate()
+            dockTargetsSnapshot = []
         }
     }
 
@@ -1163,6 +1254,7 @@ struct ReviewView: View {
         case .vertical:
             stageMotion.updateVertical(
                 dy: ReviewGestureEnd.displacement(raw: t.height, slop: slop),
+                dx: t.width,
                 isSummary: session.isOnSummary,
                 reduce: reduceMotion,
                 cue: cueModel
@@ -1237,6 +1329,7 @@ struct ReviewView: View {
     private func releaseVertical(vy: CGFloat, size: CGSize, insets: EdgeInsets) {
         if session.isOnSummary {
             axis = nil
+            dockTargetsSnapshot = []
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             return
         }
@@ -1244,66 +1337,80 @@ struct ReviewView: View {
         guard release != .none, let photo = session.currentPhoto else {
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             axis = nil
+            dockTargetsSnapshot = []
             chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
             releasePlayback(after: DarkroomMotion.long)
             return
         }
-        trigger(photo, up: release == .up, vy: vy, size: size, insets: insets)
-    }
-
-    /// 读屏自定义操作：和过阈值松手走同一条路径（离场 + 撤回条）。
-    private func a11ySwipe(up: Bool, size: CGSize, insets: EdgeInsets) {
-        guard !session.isOnSummary, let photo = session.currentPhoto, compressQueue?.activeSourceId != photo.id else { return }
-        hideDetails()
-        trigger(photo, up: up, vy: up ? -1500 : 1500, size: size, insets: insets)
-    }
-
-    /// 导航胶囊「收藏」（第 2 项）/「垃圾桶」（第 3 项）中心，相对屏幕中心。
-    private func navTarget(_ kind: ExitKind, size: CGSize, insets: EdgeInsets) -> CGPoint {
-        let x: CGFloat = kind == .up ? 0 : DarkroomDimens.navItemWidth // Android: (index − 1) · NavItemWidth，三项之间无间距
-        let y = size.height / 2 - (insets.bottom + DarkroomDimens.navBottom + DarkroomDimens.navHeight / 2)
-        return CGPoint(x: x, y: y)
-    }
-
-    private func trigger(_ photo: PhotoItem, up: Bool, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
-        guard compressQueue?.activeSourceId != photo.id else {
+        if release == .up {
+            dockTargetsSnapshot = []
+            triggerTrash(photo, vy: vy, size: size, insets: insets)
+            return
+        }
+        let targets = dockTargetsSnapshot.isEmpty ? session.dropTargets : dockTargetsSnapshot
+        let idx = min(max(0, stageMotion.dockIndex), max(0, targets.count - 1))
+        let target = targets.indices.contains(idx) ? targets[idx] : ReviewDropTarget.first(for: session.scope)
+        dockTargetsSnapshot = []
+        switch target {
+        case .favorite:
+            triggerFavorite(photo, unfavorite: false, slotIndex: idx, slotCount: targets.count, vy: vy, size: size, insets: insets)
+        case .unfavorite:
+            triggerFavorite(photo, unfavorite: true, slotIndex: idx, slotCount: targets.count, vy: vy, size: size, insets: insets)
+        case .album(let album):
+            triggerAlbum(photo, album: album, slotIndex: idx, slotCount: targets.count, vy: vy, size: size, insets: insets)
+        case .more:
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             axis = nil
             chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
             releasePlayback(after: DarkroomMotion.long)
+            pickerMode = .fileCurrent
+        }
+    }
+
+    /// 读屏自定义操作：和过阈值松手走同一条路径（离场 + 撤回条）。
+    private func a11ySwipe(trash: Bool, size: CGSize, insets: EdgeInsets) {
+        guard !session.isOnSummary, let photo = session.currentPhoto, compressQueue?.activeSourceId != photo.id else { return }
+        hideDetails()
+        if trash {
+            triggerTrash(photo, vy: -1500, size: size, insets: insets)
+        } else {
+            let targets = session.dropTargets
+            triggerFavorite(photo, unfavorite: session.scope == .favorites, slotIndex: 0, slotCount: targets.count, vy: 1500, size: size, insets: insets)
+        }
+    }
+
+    /// 移入垃圾桶的离场终点（顶部中央上方，相对屏幕中心）。
+    private func trashTarget(size: CGSize, insets: EdgeInsets) -> CGPoint {
+        CGPoint(x: 0, y: -(size.height / 2 - insets.top - 44))
+    }
+
+    private func triggerTrash(_ photo: PhotoItem, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
+        guard compressQueue?.activeSourceId != photo.id else {
+            settleBlockedVertical(vy: vy)
             return
         }
-        let chargesQuota = !up || session.scope != .favorites
         let refund: QuotaRefund
-        if chargesQuota {
-            switch entitlement.tryConsume(count: 1) {
-            case .allowed(_, let r):
-                refund = r
-            case .insufficient(let needed, _, _):
-                stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
-                axis = nil
-                chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
-                releasePlayback(after: DarkroomMotion.long)
-                entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
-                return
-            }
-        } else {
-            refund = .none
+        switch entitlement.tryConsume(count: 1) {
+        case .allowed(_, let r):
+            refund = r
+        case .insufficient(let needed, _, _):
+            settleBlockedVertical(vy: vy)
+            entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
+            return
         }
 
         let now = Date()
-        let kind: ExitKind = up ? .up : .down
         let currentDy = stageMotion.dy
         let e = (entry?.pageId == ReviewPage.photo(photo).id) ? entry : nil
-        let target = navTarget(kind, size: size, insets: insets)
+        let target = trashTarget(size: size, insets: insets)
         let flight = ExitFlight(
             page: .photo(photo),
-            kind: kind,
+            kind: .up,
             startY: currentDy,
             startScale: ReviewMath.dragScale(currentDy) * (e?.scale(now) ?? 1),
             startSaturation: ReviewMath.dragSaturation(currentDy),
             startBrightness: ReviewMath.dragBrightness(currentDy) * (e?.brightness(now) ?? 1),
-            rise: up ? min(max(abs(vy) * 0.04, ReviewTokens.minFlingDistance), 3 * ReviewTokens.minFlingDistance) : 0,
+            rise: 0,
             target: target,
             start: now
         )
@@ -1320,37 +1427,250 @@ struct ReviewView: View {
                                  width: fitted.size.width, height: fitted.size.height)
                 flights.append(StageFlight(
                     path: flight,
-                    favoriteVisual: up ? images.visual(photo.id) : nil,
+                    favoriteVisual: nil,
                     fit: fit,
-                    rendersNativePlate: up && !ReviewImageStore.liveGlow && playback.loaded?.id != photo.id
+                    rendersNativePlate: false
                 ))
-                cueModel.startReleaseFade(up: up, reduce: reduceMotion)
+                cueModel.startReleaseFade(.trash, reduce: reduceMotion)
             }
-            if up {
-                if session.scope == .favorites {
-                    appliedCount = session.applyVertical(favorite: false, unfavorite: true, trash: false, library: library)
-                } else {
-                    appliedCount = session.applyVertical(favorite: true, unfavorite: false, trash: false, library: library, quotaRefund: activeRefund)
-                }
+            appliedCount = session.applyVertical(favorite: false, unfavorite: false, trash: true, library: library, quotaRefund: activeRefund)
+            if appliedCount == 0, let activeRefund {
+                entitlement.refund(activeRefund)
+            }
+            if let b = library.activeUndo, b.shownAt != bannerBefore, b.sampleId == photo.id {
+                decorateUndo(for: photo, trash: true)
+                lastActed = (photo, .up, target)
+            }
+            finishVerticalTransition(photo: photo, flight: flight, hasTrails: false, now: now)
+        }
+        finalizeVerticalPostActions(photo: photo, flight: flight, hasTrails: false, now: now)
+    }
+
+    private func triggerFavorite(_ photo: PhotoItem, unfavorite: Bool, slotIndex: Int, slotCount: Int, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
+        guard compressQueue?.activeSourceId != photo.id else {
+            settleBlockedVertical(vy: vy)
+            return
+        }
+        let chargesQuota = !unfavorite
+        let refund: QuotaRefund
+        if chargesQuota {
+            switch entitlement.tryConsume(count: 1) {
+            case .allowed(_, let r):
+                refund = r
+            case .insufficient(let needed, _, _):
+                settleBlockedVertical(vy: vy)
+                entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
+                return
+            }
+        } else {
+            refund = .none
+        }
+
+        let now = Date()
+        let currentDy = stageMotion.dy
+        let e = (entry?.pageId == ReviewPage.photo(photo).id) ? entry : nil
+        let target = ReviewDockLayout.slotTarget(index: slotIndex, count: slotCount, size: size, insets: insets)
+        let flight = ExitFlight(
+            page: .photo(photo),
+            kind: .down,
+            startY: currentDy,
+            startScale: ReviewMath.dragScale(currentDy) * (e?.scale(now) ?? 1),
+            startSaturation: ReviewMath.dragSaturation(currentDy),
+            startBrightness: ReviewMath.dragBrightness(currentDy) * (e?.brightness(now) ?? 1),
+            rise: 0,
+            target: target,
+            start: now
+        )
+        let bannerBefore = library.activeUndo?.shownAt
+        let activeRefund = refund.totalCount > 0 ? refund : nil
+        let showTrails = !unfavorite
+        var appliedCount = 0
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) {
+            if !reduceMotion {
+                let fitted = ZoomClamp.fit(pixelWidth: photo.asset.pixelWidth, pixelHeight: photo.asset.pixelHeight,
+                                           screen: size, top: insets.top, bottom: insets.bottom)
+                let fit = CGRect(x: (size.width - fitted.size.width) / 2,
+                                 y: (size.height - fitted.size.height) / 2 + fitted.centerShiftY,
+                                 width: fitted.size.width, height: fitted.size.height)
+                flights.append(StageFlight(
+                    path: flight,
+                    favoriteVisual: showTrails ? images.visual(photo.id) : nil,
+                    fit: fit,
+                    rendersNativePlate: showTrails && !ReviewImageStore.liveGlow && playback.loaded?.id != photo.id
+                ))
+                cueModel.startReleaseFade(.favorite, reduce: reduceMotion)
+            }
+            if unfavorite {
+                appliedCount = session.applyVertical(favorite: false, unfavorite: true, trash: false, library: library)
             } else {
-                appliedCount = session.applyVertical(favorite: false, unfavorite: false, trash: true, library: library, quotaRefund: activeRefund)
+                appliedCount = session.applyVertical(favorite: true, unfavorite: false, trash: false, library: library, quotaRefund: activeRefund)
             }
             if appliedCount == 0, let activeRefund {
                 entitlement.refund(activeRefund)
             }
-            // 只有这次真的出了新撤回条才认领它（收藏 / 移入没生效时不改上一条的文案，也不让撤回对错照片）
             if let b = library.activeUndo, b.shownAt != bannerBefore, b.sampleId == photo.id {
-                decorateUndo(for: photo, trash: !up)
-                lastActed = (photo, kind, target)
+                decorateUndo(for: photo, trash: false)
+                lastActed = (photo, .down, target)
             }
-            stageMotion.resetVerticalImmediate()
-            cueModel.resetPop()
-            axis = nil
-            drag.set(0)
-            if !reduceMotion, let next = session.pages.indices.contains(session.index) ? session.pages[session.index] : nil {
-                entry = EntryAnim(pageId: next.id, start: now)
+            finishVerticalTransition(photo: photo, flight: flight, hasTrails: showTrails, now: now)
+        }
+        finalizeVerticalPostActions(photo: photo, flight: flight, hasTrails: showTrails, now: now)
+    }
+
+    private func triggerAlbum(_ photo: PhotoItem, album: FilingAlbumRef, slotIndex: Int, slotCount: Int, vy: CGFloat, size: CGSize, insets: EdgeInsets) {
+        guard compressQueue?.activeSourceId != photo.id, !session.isWritingAlbum else {
+            settleBlockedVertical(vy: vy)
+            return
+        }
+        let currentDy = stageMotion.dy
+        let target = ReviewDockLayout.slotTarget(index: slotIndex, count: slotCount, size: size, insets: insets)
+        axis = nil
+        Task { @MainActor in
+            do {
+                let result = try await session.fileCurrentToAlbum(album.id, entitlement: entitlement)
+                switch result {
+                case .quotaReached(let needed):
+                    settleBlockedVertical(vy: vy)
+                    entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
+                case .unavailable:
+                    settleBlockedVertical(vy: vy)
+                case .filed:
+                    let now = Date()
+                    let e = (entry?.pageId == ReviewPage.photo(photo).id) ? entry : nil
+                    let flight = ExitFlight(
+                        page: .photo(photo),
+                        kind: .down,
+                        startY: currentDy,
+                        startScale: ReviewMath.dragScale(currentDy) * (e?.scale(now) ?? 1),
+                        startSaturation: 1,
+                        startBrightness: e?.brightness(now) ?? 1,
+                        rise: 0,
+                        target: target,
+                        start: now
+                    )
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) {
+                        if !reduceMotion {
+                            let fitted = ZoomClamp.fit(pixelWidth: photo.asset.pixelWidth, pixelHeight: photo.asset.pixelHeight,
+                                                       screen: size, top: insets.top, bottom: insets.bottom)
+                            let fit = CGRect(x: (size.width - fitted.size.width) / 2,
+                                             y: (size.height - fitted.size.height) / 2 + fitted.centerShiftY,
+                                             width: fitted.size.width, height: fitted.size.height)
+                            flights.append(StageFlight(
+                                path: flight,
+                                favoriteVisual: nil,
+                                fit: fit,
+                                rendersNativePlate: false
+                            ))
+                            cueModel.startReleaseFade(.album, reduce: reduceMotion)
+                        }
+                        lastActed = (photo, .down, target)
+                        finishVerticalTransition(photo: photo, flight: flight, hasTrails: false, now: now)
+                    }
+                    finalizeVerticalPostActions(photo: photo, flight: flight, hasTrails: false, now: now)
+                }
+            } catch {
+                settleBlockedVertical(vy: vy)
             }
         }
+    }
+
+    private func handlePickerTarget(_ target: ReviewDropTarget, mode: ReviewTargetPickerMode, size: CGSize, insets: EdgeInsets) {
+        pickerMode = nil
+        switch mode {
+        case .selectDefault:
+            session.selectDefaultDropTarget(target)
+        case .fileCurrent:
+            guard let photo = session.currentPhoto else { return }
+            let targets = session.dropTargets
+            switch target {
+            case .favorite:
+                triggerFavorite(photo, unfavorite: false, slotIndex: 0, slotCount: targets.count, vy: 1200, size: size, insets: insets)
+            case .unfavorite:
+                triggerFavorite(photo, unfavorite: true, slotIndex: 0, slotCount: targets.count, vy: 1200, size: size, insets: insets)
+            case .album(let album):
+                let idx = targets.firstIndex(of: .album(album)) ?? max(0, targets.count - 1)
+                triggerAlbum(photo, album: album, slotIndex: idx, slotCount: targets.count, vy: 1200, size: size, insets: insets)
+            case .more:
+                break
+            }
+        }
+    }
+
+    private func handlePickerCreate(title: String, mode: ReviewTargetPickerMode, size: CGSize, insets: EdgeInsets) {
+        pickerMode = nil
+        let fileCurrent = (mode == .fileCurrent)
+        guard let photo = session.currentPhoto else {
+            Task { _ = try? await session.createAlbum(title: title, fileCurrent: false, entitlement: entitlement) }
+            return
+        }
+        Task { @MainActor in
+            do {
+                guard let created = try await session.createAlbum(title: title, fileCurrent: fileCurrent, entitlement: entitlement) else { return }
+                guard fileCurrent else { return }
+                switch created.result {
+                case .quotaReached(let needed):
+                    entitlement.presentUnlock(from: unlockScope, reason: .quotaReached(needed: needed))
+                case .unavailable:
+                    break
+                case .filed:
+                    let now = Date()
+                    let targets = session.dropTargets
+                    let idx = targets.firstIndex(of: .album(created.album)) ?? max(0, targets.count - 1)
+                    let target = ReviewDockLayout.slotTarget(index: idx, count: targets.count, size: size, insets: insets)
+                    let flight = ExitFlight(
+                        page: .photo(photo),
+                        kind: .down,
+                        startY: 0,
+                        startScale: 1,
+                        startSaturation: 1,
+                        startBrightness: 1,
+                        rise: 0,
+                        target: target,
+                        start: now
+                    )
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) {
+                        if !reduceMotion {
+                            let fitted = ZoomClamp.fit(pixelWidth: photo.asset.pixelWidth, pixelHeight: photo.asset.pixelHeight,
+                                                       screen: size, top: insets.top, bottom: insets.bottom)
+                            let fit = CGRect(x: (size.width - fitted.size.width) / 2,
+                                             y: (size.height - fitted.size.height) / 2 + fitted.centerShiftY,
+                                             width: fitted.size.width, height: fitted.size.height)
+                            flights.append(StageFlight(path: flight, favoriteVisual: nil, fit: fit, rendersNativePlate: false))
+                            cueModel.startReleaseFade(.album, reduce: reduceMotion)
+                        }
+                        lastActed = (photo, .down, target)
+                        finishVerticalTransition(photo: photo, flight: flight, hasTrails: false, now: now)
+                    }
+                    finalizeVerticalPostActions(photo: photo, flight: flight, hasTrails: false, now: now)
+                }
+            } catch {
+                // 相册创建或写入失败，停留在当前页，不悄悄吞掉状态变化。
+            }
+        }
+    }
+
+    private func settleBlockedVertical(vy: CGFloat) {
+        stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
+        axis = nil
+        dockTargetsSnapshot = []
+        chromeAlpha.set(1, duration: DarkroomMotion.short, reduce: reduceMotion)
+        releasePlayback(after: DarkroomMotion.long)
+    }
+
+    private func finishVerticalTransition(photo: PhotoItem, flight: ExitFlight, hasTrails: Bool, now: Date) {
+        stageMotion.resetVerticalImmediate()
+        cueModel.resetPop()
+        axis = nil
+        drag.set(0)
+        if !reduceMotion, let next = session.pages.indices.contains(session.index) ? session.pages[session.index] : nil {
+            entry = EntryAnim(pageId: next.id, start: now)
+        }
+    }
+
+    private func finalizeVerticalPostActions(photo: PhotoItem, flight: ExitFlight, hasTrails: Bool, now: Date) {
         ReviewPrefs.recordSwipe()
         hideDetails()
         dismissTutorial()
@@ -1361,8 +1681,7 @@ struct ReviewView: View {
         }
         releasePlayback(after: ReviewTokens.exitDuration)
         let fid = flight.id
-        // 收藏离场的两层余影比主体晚 20% / 40%：离场层留到最后一层余影走完再拿掉（之前 250ms 一到，余影在 80% / 60% 处整块消失）
-        let life = ReviewTokens.exitDuration * (up ? 1 + (ReviewTokens.afterimages.map(\.0).max() ?? 0) : 1)
+        let life = ReviewTokens.exitDuration * (hasTrails ? 1 + (ReviewTokens.afterimages.map(\.0).max() ?? 0) : 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + life + 0.02) {
             flights.removeAll { $0.id == fid }
         }
@@ -1374,9 +1693,31 @@ struct ReviewView: View {
     /// 撤回：照片从去处减速飞回中央，后半段重新显影（Android ExitPath.undoPose）。
     private func undo(size: CGSize, insets: EdgeInsets) {
         guard let banner = library.activeUndo else { return }
+        if case .filed = banner.kind {
+            let acted = lastActed
+            let currentBeforeUndo = page(at: session.index)
+            Task { @MainActor in
+                let ok = (try? await session.undoFiling(entitlement: entitlement)) ?? false
+                guard ok, let acted, banner.sampleId == acted.photo.id else { return }
+                let now = Date()
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) {
+                    flights.removeAll { $0.page.id == ReviewPage.photo(acted.photo).id }
+                    receding = reduceMotion ? nil : currentBeforeUndo
+                    if !reduceMotion {
+                        entry = EntryAnim(pageId: ReviewPage.photo(acted.photo).id, start: now, undoFrom: acted.target, undoKind: acted.kind)
+                    }
+                    lastActed = nil
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + ReviewTokens.undoFlight + 0.02) {
+                    if let en = entry, en.start == now { entry = nil; receding = nil }
+                }
+            }
+            return
+        }
         // 撤回条不是这次清理页动作出的（或已对不上，或压缩仅恢复原片不撤当前页）：只撤图库状态，不往页序里插照片
         guard !banner.keepPage, let acted = lastActed, banner.sampleId == acted.photo.id else { library.undoLast(); return }
-        library.undoLast()
+        guard library.undoLast() else { return }
         let now = Date()
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) {
@@ -1676,7 +2017,7 @@ struct ReviewView: View {
         let _ = rawFlagsRev
         if case .photo(let photo) = page, ReviewFileFlagsCache.shared.cachedFlags(for: photo.id)?.raw == true {
             let land = size.width > size.height
-            let hidden = showDetails || tutorialVisible || library.activeUndo != nil
+            let hidden = showDetails || tutorialVisible
             Text("RAW")
                 .font(DarkroomFonts.plexMono(size: 10.5))
                 .tracking(0.21)
@@ -1807,65 +2148,45 @@ private final class ReviewFileFlagsCache: @unchecked Sendable {
     }
 }
 
-/// 提示圆（Android ReviewCue）：未过阈值 32pt 空心细线圆（描边进度 = 距离 / 阈值）+ 横向文案；
-/// 过阈值 56pt 实心（上滑琥珀 + 6pt 光晕 + 投影光；下滑相纸白），主文案 + 副文案，1.14 过冲 pop。
+/// 上滑移入垃圾桶的顶部提示圆，不配文字：未过阈值 32pt 中性空心细线圆 + 进度弧；过阈值在同一圆心弹出
+/// 56pt 相纸白实心圆 + 1.14 过冲 pop。下滑归档 / 收藏由底部 `ReviewFilingDockTray` 的底片袋承接，不叠提示圆。
 struct ReviewCueView: View {
-    @Environment(\.locale) private var cueLocale
-    let up: Bool
     let past: Bool
     let progress: CGFloat
-    let unfavorite: Bool
     let popScale: CGFloat
 
-    private static let amberInk = Color(red: 0x2A/255, green: 0x1A/255, blue: 0x04/255)
     private static let paperWarm = Color(red: 0xEE/255, green: 0xEE/255, blue: 0xE2/255)
 
-    private var icon: DarkroomIcon {
-        if !up { return .trash }
-        return unfavorite ? .star : .starSolid
-    }
-
     var body: some View {
-        if !past {
-            let ring = up ? DarkroomColors.amber.opacity(0.6) : Self.paperWarm.opacity(0.32)
-            let text = up ? DarkroomColors.amber.opacity(0.8) : Self.paperWarm.opacity(0.5)
-            HStack(spacing: 8) {
+        // 外框固定为徽章尺寸：进度环和徽章共用圆心，过阈值时原地弹出而不是跳位置。
+        ZStack {
+            if !past {
+                let ring = Self.paperWarm.opacity(0.32)
                 ZStack {
                     Circle().stroke(ring.opacity(0.45), lineWidth: 1.5)
                     Circle().trim(from: 0, to: progress)
                         .stroke(ring, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    DarkroomIconView(icon: icon, size: 16)
-                        .foregroundStyle(text)
+                    DarkroomIconView(icon: .trash, size: 16)
+                        .foregroundStyle(Self.paperWarm.opacity(0.5))
                 }
                 .frame(width: 32, height: 32)
-                Text(L10n.string(up ? (unfavorite ? "cue_keep_unfavorite" : "cue_keep_favorite") : "cue_keep_down", locale: cueLocale))
-                    .font(Font.custom("NotoSansSC-Medium", size: 14))
-                    .tracking(0.56)
-                    .foregroundStyle(text)
-            }
-        } else {
-            let accent = up ? DarkroomColors.amber : DarkroomColors.paper
-            VStack(spacing: 0) {
+            } else {
                 ZStack {
                     Circle()
-                        .fill(up ? DarkroomColors.amber.opacity(0.18) : DarkroomColors.paper.opacity(0.08))
+                        .fill(DarkroomColors.paper.opacity(0.08))
                         .frame(width: 68, height: 68)
                     Circle()
-                        .fill(accent)
+                        .fill(DarkroomColors.paper)
                         .frame(width: 56, height: 56)
-                        .shadow(color: up ? DarkroomColors.amberGlow : .clear, radius: 16)
-                    DarkroomIconView(icon: icon, size: 24)
-                        .foregroundStyle(up ? Self.amberInk : DarkroomColors.room)
+                    DarkroomIconView(icon: .trash, size: 24)
+                        .foregroundStyle(DarkroomColors.room)
                 }
                 .frame(width: 56, height: 56)
                 .scaleEffect(popScale)
-                Spacer().frame(height: 12)
-                Text(L10n.string(up ? (unfavorite ? "cue_release_unfavorite" : "cue_release_favorite") : "cue_release_trash", locale: cueLocale))
-                    .font(Font.custom("NotoSansSC-SemiBold", size: 15))
-                    .foregroundStyle(accent)
             }
         }
+        .frame(width: 56, height: 56)
     }
 }
 
@@ -1958,8 +2279,8 @@ private struct StageAccessibility: ViewModifier {
     let favorites: Bool
     let label: String
     let locale: Locale
-    let onUp: () -> Void
-    let onDown: () -> Void
+    let onTrash: () -> Void
+    let onFavorite: () -> Void
     let onNext: () -> Void
     let onPrevious: () -> Void
 
@@ -1969,8 +2290,8 @@ private struct StageAccessibility: ViewModifier {
             .accessibilityLabel(Text(photo == nil ? "" : label))
             .accessibilityActions {
                 if photo != nil {
-                    Button(L10n.string(favorites ? "action_unfavorite" : "action_favorite", locale: locale), action: onUp)
-                    Button(L10n.string("action_move_to_trash", locale: locale), action: onDown)
+                    Button(L10n.string(favorites ? "action_unfavorite" : "action_favorite", locale: locale), action: onFavorite)
+                    Button(L10n.string("action_move_to_trash", locale: locale), action: onTrash)
                 }
             }
             .accessibilityAdjustableAction { dir in
@@ -2045,12 +2366,30 @@ private struct ReviewChromeAlphaHost<Content: View>: View {
     }
 }
 
+private struct ReviewUndoHost<Content: View>: View {
+    let motion: ReviewStageMotion
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // 仅在向上拖往垃圾桶时避让顶部撤回条；向下连续归档/收藏时保持可见不挡底片袋。
+        let hiddenForTrashDrag = motion.verticalDragging && motion.dy < -8
+        content()
+            .opacity(hiddenForTrashDrag ? 0 : 1)
+            .allowsHitTesting(!hiddenForTrashDrag)
+            .animation(
+                reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: DarkroomMotion.micro),
+                value: hiddenForTrashDrag
+            )
+    }
+}
+
 private struct ReviewGlowDimOverlay: View {
     let motion: ReviewStageMotion
     let photoId: String
 
     var body: some View {
-        if motion.activePhotoId == photoId && motion.dy > 0 {
+        if motion.activePhotoId == photoId && motion.dy < 0 {
             let desaturate = CGFloat(max(0, min(1, 1 - ReviewMath.dragSaturation(motion.dy))))
             if desaturate > 0.001 {
                 DarkroomColors.room.opacity(Double(desaturate) * 0.65).allowsHitTesting(false)
@@ -2063,6 +2402,7 @@ private struct ReviewGlowDimOverlay: View {
 /// 静态 `page`、`video`、`raw` 作为已构造好的子视图传入，帧刷新不再触发 `ReviewView.body` 或 `EquatableBox`。
 private struct ReviewPageMotionHost<PageContent: View, VideoOverlay: View, RawOverlay: View>: View {
     let motion: ReviewStageMotion
+    let targets: [ReviewDropTarget]
     let role: Int
     let flight: ExitFlight?
     let entry: EntryAnim?
@@ -2185,9 +2525,15 @@ private struct ReviewPageMotionHost<PageContent: View, VideoOverlay: View, RawOv
             }
             .overlay {
                 if isCur, !isSummary, let fitInfo, state.lift > 0.001 {
+                    let hovered: ReviewDropTarget? = {
+                        guard state.activeDy > 0, !targets.isEmpty else { return nil }
+                        let idx = min(max(0, motion.dockIndex), targets.count - 1)
+                        return targets[idx]
+                    }()
                     Self.liftRimView(
                         lift: state.lift,
                         up: state.activeDy < 0,
+                        hovered: hovered,
                         past: state.pastAnim,
                         fullBleed: !fitInfo.letterboxed
                     )
@@ -2211,9 +2557,18 @@ private struct ReviewPageMotionHost<PageContent: View, VideoOverlay: View, RawOv
             .allowsHitTesting(flight == nil)
     }
 
-    static func liftRimView(lift: CGFloat, up: Bool, past: CGFloat, fullBleed: Bool) -> some View {
-        let color = up ? DarkroomColors.amber.opacity(Double(0.2 + 0.35 * past))
-                       : DarkroomColors.paper.opacity(Double(0.06 + 0.02 * past))
+    static func liftRimView(lift: CGFloat, up: Bool, hovered: ReviewDropTarget? = nil, past: CGFloat, fullBleed: Bool) -> some View {
+        let color: Color = {
+            if up { return DarkroomColors.paper.opacity(Double(0.06 + 0.02 * past)) }
+            switch hovered {
+            case .favorite:
+                return DarkroomColors.amber.opacity(Double(0.2 + 0.35 * past))
+            case .album:
+                return DarkroomColors.kraftHigh.opacity(Double(0.24 + 0.4 * past))
+            case .unfavorite, .more, nil:
+                return DarkroomColors.paper.opacity(Double(0.12 + 0.2 * past))
+            }
+        }()
         return RoundedRectangle(cornerRadius: fullBleed ? ReviewTokens.liftCorner * lift : 0, style: .continuous)
             .strokeBorder(color, lineWidth: 1)
             .opacity(Double(lift))
@@ -2379,29 +2734,40 @@ private enum ReviewAfterimagesHost {
 private struct ReviewSwipeGlow: View {
     let motion: ReviewStageMotion
     let cue: ReviewCueModel
+    let targets: [ReviewDropTarget]
     let isSummary: Bool
     let size: CGSize
 
-    private func resolvedGlow() -> (up: Bool, alpha: CGFloat) {
+    private func resolvedGlow() -> (kind: ReviewCueModel.ReleaseKind, alpha: CGFloat) {
         let dragging = motion.verticalDragging && motion.dy != 0 && !isSummary
         if dragging {
-            let up = motion.dy < 0
             let pre = ReviewMath.cueProgress(motion.dy)
-            let alpha = up ? pre * ReviewTokens.upGlowPre + (1 - ReviewTokens.upGlowPre) * motion.pastAnim
-                           : pre * ReviewTokens.downVignettePre + (1 - ReviewTokens.downVignettePre) * motion.pastAnim
-            return (up, alpha)
+            if motion.dy < 0 {
+                let alpha = pre * ReviewTokens.downVignettePre + (1 - ReviewTokens.downVignettePre) * motion.pastAnim
+                return (.trash, alpha)
+            }
+            let hovered: ReviewDropTarget? = targets.isEmpty ? nil : targets[min(max(0, motion.dockIndex), targets.count - 1)]
+            let kind: ReviewCueModel.ReleaseKind = {
+                switch hovered {
+                case .album: return .album
+                case .favorite, .unfavorite, .more, nil: return .favorite
+                }
+            }()
+            let alpha = pre * ReviewTokens.upGlowPre + (1 - ReviewTokens.upGlowPre) * motion.pastAnim
+            return (kind, alpha)
         }
         if cue.releaseAlpha > 0.001 {
-            return (cue.releaseUp, cue.releaseAlpha)
+            return (cue.releaseKind, cue.releaseAlpha)
         }
-        return (true, 0)
+        return (.trash, 0)
     }
 
     var body: some View {
         let glow = resolvedGlow()
         if glow.alpha > 0.001 {
             ZStack {
-                if glow.up {
+                switch glow.kind {
+                case .favorite:
                     RadialGradient(
                         stops: [
                             .init(color: DarkroomColors.amber.opacity(0.55), location: 0),
@@ -2410,13 +2776,22 @@ private struct ReviewSwipeGlow: View {
                         ],
                         center: .bottom, startRadius: 0, endRadius: size.width * 1.4
                     )
-                } else {
+                case .album:
+                    RadialGradient(
+                        stops: [
+                            .init(color: DarkroomColors.kraftHigh.opacity(0.48), location: 0),
+                            .init(color: DarkroomColors.kraft.opacity(0.14), location: 0.55),
+                            .init(color: .clear, location: 0.75),
+                        ],
+                        center: .bottom, startRadius: 0, endRadius: size.width * 1.4
+                    )
+                case .trash:
                     RadialGradient(
                         stops: [
                             .init(color: .clear, location: 0.4),
                             .init(color: .black.opacity(0.55), location: 1),
                         ],
-                        center: UnitPoint(x: 0.5, y: 0.62), startRadius: 0, endRadius: max(size.width * 1.2, size.height * 0.7)
+                        center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: max(size.width * 1.2, size.height * 0.7)
                     )
                 }
             }
@@ -2430,26 +2805,22 @@ private struct ReviewCueOverlay: View {
     let motion: ReviewStageMotion
     let cue: ReviewCueModel
     let isSummary: Bool
-    let unfavorite: Bool
     let insets: EdgeInsets
 
     var body: some View {
-        let dragging = motion.verticalDragging && motion.dy != 0 && !isSummary
-        let releasing = !dragging && cue.releaseAlpha > 0.001
-        if dragging || releasing {
-            let up = releasing ? cue.releaseUp : (motion.dy < 0)
-            let past = releasing ? true : motion.past
+        let draggingTrash = motion.verticalDragging && motion.dy < 0 && !isSummary
+        let releasingTrash = !draggingTrash && cue.releaseAlpha > 0.001 && cue.releaseKind == .trash
+        if draggingTrash || releasingTrash {
+            let past = releasingTrash ? true : motion.past
             let progress = ReviewMath.cueProgress(motion.dy)
-            let pop = releasing ? 1 : cue.popScale
+            let pop = releasingTrash ? 1 : cue.popScale
             VStack(spacing: 0) {
-                if up { Spacer(minLength: 0) }
-                ReviewCueView(up: up, past: past, progress: progress, unfavorite: up && unfavorite, popScale: pop)
-                if !up { Spacer(minLength: 0) }
+                ReviewCueView(past: past, progress: progress, popScale: pop)
+                Spacer(minLength: 0)
             }
-            .padding(.top, up ? 0 : insets.top + (past ? 24 : 16))
-            .padding(.bottom, up ? insets.bottom + (past ? 16 : 4) : 0)
+            .padding(.top, insets.top + 24)
             .frame(maxWidth: .infinity)
-            .opacity(Double(releasing ? cue.releaseAlpha : 1))
+            .opacity(Double(releasingTrash ? cue.releaseAlpha : 1))
             .allowsHitTesting(false)
         }
     }

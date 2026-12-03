@@ -1,6 +1,15 @@
 package com.winters.cleanphotos.feature.allphotos
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import com.winters.cleanphotos.domain.model.PhotoOperationFailureReason
+import com.winters.cleanphotos.domain.usecase.ObservePendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.CommitPendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.DiscardPendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.PrepareAlbumMoveUseCase
 import android.util.Log
 import com.winters.cleanphotos.core.coroutines.UptimeClock
 import com.winters.cleanphotos.core.design.MotionDurations
@@ -73,6 +82,10 @@ class AllPhotosViewModel @Inject constructor(
     private val videoCompressController: VideoCompressController,
     private val uptimeClock: UptimeClock,
     @DefaultDispatcher private val computeDispatcher: CoroutineDispatcher,
+    private val observePendingFilings: ObservePendingFilingsUseCase,
+    private val prepareAlbumMove: PrepareAlbumMoveUseCase,
+    private val commitPendingFilings: CommitPendingFilingsUseCase,
+    private val discardPendingFilings: DiscardPendingFilingsUseCase,
 ) : AndroidViewModel(application) {
 
     private val _selection = MutableStateFlow(PhotoSelectionState())
@@ -97,6 +110,10 @@ class AllPhotosViewModel @Inject constructor(
     private val _sortOrder = MutableStateFlow(PhotoSortOrder.NewestFirst)
     private val _scope = MutableStateFlow(LibraryScope.All)
     private val _unseenOnly = MutableStateFlow(false)
+    private val _unfiledOnly = MutableStateFlow(false)
+    private val _pendingFilingEffects = Channel<PendingFilingEffect>(Channel.BUFFERED)
+    val pendingFilingEffects = _pendingFilingEffects.receiveAsFlow()
+    private var pendingFilingApproval: CompletableDeferred<Boolean>? = null
     private val _viewMode = MutableStateFlow(AllPhotosViewMode.DateGrouped)
 
     private val initialPermission = PermissionChecker.hasPhotoPermission(application)
@@ -133,7 +150,10 @@ class AllPhotosViewModel @Inject constructor(
                     PhotoFrame(allPhotos, sortOrder, scope, unseenOnly, seenIds)
                 },
                 observeAllSeenStatsUseCase(),
-            ) { frame, stats ->
+                _unfiledOnly,
+                observePendingFilings(),
+            ) { frame, stats, unfiledOnly, pendingFilings ->
+                val pendingIds = pendingFilings.mapTo(HashSet()) { it.photoId }
                 val allPhotos = frame.allPhotos
                 val sortOrder = frame.sortOrder
                 val scope = frame.scope
@@ -148,7 +168,7 @@ class AllPhotosViewModel @Inject constructor(
                 val wanted = neighborLibraryScopes(scope, visibleScopes).filter { it != LibraryScope.Similar || it == scope }
                 val dateSorted = sortPhotosUseCase(allPhotos, sortOrder)
                 val built = wanted.associateWith { neighbor ->
-                    buildScope(neighbor, allPhotos, dateSorted, seenIds, unseenOnly, today)
+                    buildScope(neighbor, allPhotos, dateSorted, seenIds, unseenOnly, today, unfiledOnly, pendingIds)
                 }
                 val settled = built.getValue(scope)
                 Listed(
@@ -164,6 +184,8 @@ class AllPhotosViewModel @Inject constructor(
                         sortOrder = sortOrder,
                         scope = scope,
                         unseenOnly = unseenOnly,
+                        unfiledOnly = unfiledOnly,
+                        pendingFilings = pendingFilings,
                         sections = settled.page.sections,
                         allSeenStats = stats,
                         hangPhotos = dateSorted.take(HANG_PHOTO_COUNT),
@@ -188,6 +210,8 @@ class AllPhotosViewModel @Inject constructor(
                     val now = _uiState.value
                     _uiState.value = listed.state.copy(
                         isLoading = now.isLoading,
+                        committingPendingFilings = now.committingPendingFilings,
+                        pendingFilingMessage = now.pendingFilingMessage,
                         isInitialLoad = now.isInitialLoad,
                         hasPermission = now.hasPermission,
                         errorMessage = now.errorMessage,
@@ -232,6 +256,8 @@ class AllPhotosViewModel @Inject constructor(
         seenIds: Set<Long>,
         unseenOnly: Boolean,
         today: LocalDate,
+        unfiledOnly: Boolean,
+        pendingIds: Set<Long>,
     ): BuiltScope {
         val scoped = when (scope) {
             LibraryScope.Similar -> dateSorted
@@ -241,8 +267,8 @@ class AllPhotosViewModel @Inject constructor(
             )
             else -> filterPhotosUseCase(dateSorted, scope.toFilterMode(), seenIds, unseenOnly = false, today)
         }
-        val applyUnseen = unseenOnly && scope != LibraryScope.Similar
-        val visible = if (applyUnseen) scoped.filter { it.id !in seenIds } else scoped
+        val visible = if (scope == LibraryScope.Similar) scoped else
+            filterPhotosUseCase.applyToggles(scoped, seenIds, unseenOnly, pendingIds, unfiledOnly)
         val layout = if (scope == LibraryScope.Similar) ScopeLayout.Day else scope.layout
         val sections = buildPhotoSectionsUseCase(
             visible,
@@ -278,6 +304,93 @@ class AllPhotosViewModel @Inject constructor(
 
     fun onShowUnseenChanged(enabled: Boolean) {
         _unseenOnly.value = enabled
+    }
+
+    fun onShowUnfiledChanged(enabled: Boolean) {
+        _unfiledOnly.value = enabled
+    }
+
+    fun onCommitPendingFilings() {
+        val state = _uiState.value
+        if (state.committingPendingFilings || state.pendingFilings.isEmpty()) return
+        _uiState.value = state.copy(committingPendingFilings = true, pendingFilingMessage = null)
+        viewModelScope.launch {
+            try {
+                val photos = (photoRepository.observeAllPhotos().first() + photoRepository.observeFavoritedPhotos().first())
+                    .associateBy { it.id }
+                val toMove = state.pendingFilings.mapNotNull { entry ->
+                    photos[entry.photoId]?.takeUnless { it.relativePath.equals(entry.targetRelativePath, ignoreCase = true) }
+                }
+                if (authorizePendingFilings(toMove)) {
+                    val failed = commitPendingFilings(state.pendingFilings)
+                    if (failed > 0) {
+                        _uiState.value = _uiState.value.copy(
+                            pendingFilingMessage = UiText.Plural(R.plurals.sheet_filing_failed, failed),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "批量写入相册失败", e)
+                _uiState.value = _uiState.value.copy(pendingFilingMessage = UiText.Res(R.string.fail_generic))
+            } finally {
+                pendingFilingApproval = null
+                _uiState.value = _uiState.value.copy(committingPendingFilings = false)
+            }
+        }
+    }
+
+    /** 放弃全部待写入。队列一清空，待写入条和「只看未归档」随 observePendingFilings 一起更新。 */
+    fun onDiscardPendingFilings() {
+        val state = _uiState.value
+        if (state.committingPendingFilings || state.pendingFilings.isEmpty()) return
+        _uiState.value = state.copy(pendingFilingMessage = null)
+        viewModelScope.launch {
+            try {
+                discardPendingFilings()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "放弃待写入相册失败", e)
+                _uiState.value = _uiState.value.copy(pendingFilingMessage = UiText.Res(R.string.fail_generic))
+            }
+        }
+    }
+
+    private suspend fun authorizePendingFilings(photos: List<PhotoItem>): Boolean {
+        var remaining = photos
+        while (remaining.isNotEmpty()) {
+            val result = prepareAlbumMove(remaining)
+            when (result) {
+                PhotoOperationResult.Success -> return true
+                is PhotoOperationResult.NeedSystemApproval -> {
+                    if (!awaitPendingFilingApproval(PendingFilingEffect.LaunchSystemAction(result.request))) return false
+                    remaining = result.request.remaining
+                }
+                is PhotoOperationResult.Failure -> {
+                    check(result.reason == PhotoOperationFailureReason.WritePermissionRequired)
+                    // Android 8–10 拿到存储写权限后即可直接移动。
+                    return awaitPendingFilingApproval(PendingFilingEffect.RequestWritePermission)
+                }
+            }
+        }
+        return true
+    }
+
+    private suspend fun awaitPendingFilingApproval(effect: PendingFilingEffect): Boolean {
+        val approval = CompletableDeferred<Boolean>()
+        pendingFilingApproval = approval
+        _pendingFilingEffects.send(effect)
+        return approval.await()
+    }
+
+    fun onPendingFilingApprovalResult(approved: Boolean) {
+        pendingFilingApproval?.complete(approved)
+    }
+
+    fun dismissPendingFilingMessage() {
+        _uiState.value = _uiState.value.copy(pendingFilingMessage = null)
     }
 
     /** 「全部」的日期分组 / 沉浸。别的范围菜单里没有这项，状态先留着，回到全部再生效。 */

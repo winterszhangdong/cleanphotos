@@ -20,7 +20,12 @@ import com.winters.cleanphotos.domain.model.SystemMediaActionType
 import com.winters.cleanphotos.domain.repository.AlbumRepository
 import com.winters.cleanphotos.domain.repository.PhotoRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -35,9 +40,56 @@ class AlbumRepositoryImpl @Inject constructor(
     private val filingLogDataSource: AppFilingLogDataSource,
     private val photoRepository: PhotoRepository,
     private val dataStore: DataStore<Preferences>,
+    private val pendingFilingDataSource: AppPendingFilingDataSource,
 ) : AlbumRepository {
 
     override fun observeFilingLog(): Flow<List<FilingRecord>> = filingLogDataSource.observeEntries()
+
+    override fun observePendingFilings(): Flow<List<AppPendingFilingEntry>> = pendingFilingDataSource.observeEntries()
+
+    override suspend fun commitPendingFilings(entries: List<AppPendingFilingEntry>): Int =
+        pendingFilingDataSource.writeMutex.withLock {
+            val current = observePendingFilings().first().toHashSet()
+            val photos = (photoRepository.observeAllPhotos().first() + photoRepository.observeFavoritedPhotos().first())
+                .associateBy { it.id }
+            var failedCount = 0
+            var movedCount = 0
+            // 文件已经移走时必须完成队列和日志写入，即使首页离开。
+            withContext(Dispatchers.IO + NonCancellable) {
+                for ((path, group) in entries.filter { it in current }.groupBy { it.targetRelativePath }) {
+                    val now = System.currentTimeMillis()
+                    val records = group.mapNotNull { entry ->
+                        val photo = photos[entry.photoId] ?: return@mapNotNull null
+                        if (albumDataSource.move(photo, path)) FilingRecord(photo.id, path, photo.dateGroup, now) else null
+                    }
+                    failedCount += group.size - records.size
+                    if (records.isNotEmpty()) {
+                        dataStore.edit { p ->
+                            pendingFilingDataSource.removeIn(p, records.mapTo(HashSet()) { it.photoId })
+                            filingLogDataSource.upsertIn(p, records)
+                        }
+                        movedCount += records.size
+                    }
+                }
+                if (movedCount > 0) photoRepository.refreshPhotos()
+            }
+            failedCount
+        }
+
+    override suspend fun discardPendingFilings() {
+        pendingFilingDataSource.writeMutex.withLock {
+            dataStore.edit { p ->
+                val entries = pendingFilingDataSource.entriesIn(p)
+                if (entries.isEmpty()) return@edit
+                // 与撤回单张（ReviewRepositoryImpl.undoPendingFiling）同一规则：暂存时移出的收藏按原收藏时间写回。
+                favoriteDataSource.upsertIn(
+                    p,
+                    entries.filter { it.wasFavorited }.associate { it.photoId to requireNotNull(it.favoritedAt) },
+                )
+                pendingFilingDataSource.removeIn(p, entries.mapTo(HashSet()) { it.photoId })
+            }
+        }
+    }
 
     override suspend fun prepareMove(photos: List<PhotoItem>): PhotoOperationResult {
         if (!PermissionChecker.hasLegacyWritePermission(context)) {

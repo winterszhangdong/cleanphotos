@@ -48,7 +48,7 @@ struct FilingFlightEvent: Identifiable, Equatable {
 /// 放进相册 = 把 PHAsset 加进 PHAssetCollection，并从 FavoriteStore 移除。不搬文件，localIdentifier 不变。
 @MainActor
 final class ContactSheetModel: ObservableObject {
-    @Published var dayId: String
+    @Published private(set) var dayId: String?
     @Published private(set) var photos: [PhotoItem] = []
     @Published var circled: Set<String> = []
     @Published private(set) var tray: [FilingAlbumRef] = []
@@ -97,10 +97,13 @@ final class ContactSheetModel: ObservableObject {
         var albumTitle: String
     }
 
-    init(dayId: String, filingLog: FilingLog) {
+    init(dayId: String?, filingLog: FilingLog) {
         self.dayId = dayId
         self.filingLog = filingLog
     }
+
+    var isAllDays: Bool { dayId == nil }
+    var pendingDayCount: Int { Set(photos.map { DayKeyRule.key($0.creationDate) }).count }
 
     func bind(_ library: PhotoLibraryService) {
         self.library = library
@@ -109,20 +112,19 @@ final class ContactSheetModel: ObservableObject {
 
     func libraryDidChange() {
         guard let library else { return }
-        let section = library.favoriteSections.lazy.flatMap(\.days).first { $0.id == dayId }
+        let days = library.favoriteSections.lazy.flatMap(\.days).filter { ContactSheetPendingRules.includes(dayKey: $0.id, in: self.dayId) }
         // 收藏分组异步重算，飞入结束和撤回以当下已写入的收藏状态为准。
-        let fromSections = section?.allItems.filter { library.favorites.contains($0.id) } ?? []
+        let fromSections = Array(days.flatMap(\.allItems).filter { library.favorites.contains($0.id) })
         let have = Set(fromSections.map(\.id))
         var list = fromSections
-        for item in optimistic where !have.contains(item.id) && library.favorites.contains(item.id) && DayKeyRule.key(item.creationDate) == dayId {
+        for item in optimistic where !have.contains(item.id) && library.favorites.contains(item.id) && ContactSheetPendingRules.includes(dayKey: DayKeyRule.key(item.creationDate), in: dayId) {
             list.append(item)
         }
         for item in flightHold where !have.contains(item.id) {
             list.append(item)
         }
         photos = list.sorted { a, b in
-            if a.creationDate != b.creationDate { return a.creationDate < b.creationDate }
-            return a.id < b.id
+            ContactSheetPendingRules.precedes(date: a.creationDate, id: a.id, otherDate: b.creationDate, otherId: b.id)
         }
         let ids = Set(photos.map(\.id))
         circled = circled.intersection(ids)
@@ -155,7 +157,7 @@ final class ContactSheetModel: ObservableObject {
         circled = []
     }
 
-    func openDay(_ id: String) {
+    func openDay(_ id: String?) {
         guard id != dayId else { return }
         dayId = id
         circled = []
@@ -367,7 +369,11 @@ final class ContactSheetModel: ObservableObject {
         let items = selected.filter { filedSet.contains($0.id) }
         let entries = filedIds.compactMap { library.favorites.entries[$0] }
         library.unfavorite(ids: filedIds, showUndo: false)
-        filingLog.record(assetIds: filedIds, albumTitle: title, dayKey: dayId)
+        let filedAt = Date().timeIntervalSince1970
+        filingLog.record(items.map {
+            FilingLogRow(assetId: $0.id, albumTitle: title, dayKey: DayKeyRule.key($0.creationDate),
+                         albumId: resultAlbum, filedAt: filedAt)
+        })
 
         acted = true
         if filedCounts[resultAlbum] == nil { filedOrder.append(resultAlbum) }
@@ -521,7 +527,7 @@ final class ContactSheetModel: ObservableObject {
                 days.append(FavoriteDayRef(dayKey: day.id, count: day.totalCount, coverId: day.allItems.first?.id ?? ""))
             }
         }
-        summary = FilingSummary(lines: lines, unfavorited: unfavoritedCount, next: NextDayRule.next(after: dayId, daysNewestFirst: days))
+        summary = FilingSummary(lines: lines, unfavorited: unfavoritedCount, next: dayId.flatMap { NextDayRule.next(after: $0, daysNewestFirst: days) })
     }
 
     private func armUndo(_ next: UndoPayload, locale: Locale) {

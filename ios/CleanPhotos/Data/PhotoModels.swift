@@ -320,12 +320,16 @@ struct PhotoYearGroup: Identifiable, Hashable {
     let days: [PhotoDaySection]
 }
 
-enum ReviewScope: Hashable {
-    case allPhotos
-    case favorites
+struct ReviewFilingReceipt: Equatable {
+    let row: FilingLogRow
+    let albumId: String
+    let addedMembership: Bool
+    let favorite: FavoriteEntry?
+    let previousLog: FilingLogRow?
 }
 
 enum UndoKind: Equatable {
+    case filed(ReviewFilingReceipt)
     case favorited([String])
     case unfavorited([String])
     case movedToTrash([String])
@@ -340,6 +344,11 @@ struct UndoBanner: Equatable, Identifiable {
     let sampleId: String?
     /// 出现时间：胶囊被暂时藏起（拖动 / 小结页）再露出时，倒计时线从剩余时间接着走，而不是重新满格。
     let shownAt = Date()
+    let startedAt = ContinuousClock.now
+    var duration: TimeInterval = Self.lifetime
+    func canUndo(at now: ContinuousClock.Instant = .now) -> Bool {
+        ReviewRules.canUndo(elapsed: startedAt.duration(to: now), duration: duration)
+    }
     /// 清理页单张操作的副文案（「可释放 2.4 MB」/「9月21日 · 第 3 张」）；照片页批量没有副文案。
     var subtitle: String? = nil
     /// true = 清理页单张（主文案「已收藏」），false = 批量（「已收藏 N 张」）。

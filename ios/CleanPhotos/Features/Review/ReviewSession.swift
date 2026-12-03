@@ -15,6 +15,7 @@ struct ReviewLaunch: Identifiable, Hashable {
     let dayId: String?
     var customItems: [PhotoItem]? = nil
     var randomDay: RandomDayContext? = nil
+    var unfiledOnly = false
 }
 
 enum ReviewPage: Identifiable, Hashable {
@@ -44,6 +45,7 @@ struct DaySummary: Hashable {
 
     var favorited: Int { tally.favorited }
     var trashed: Int { tally.trashed }
+    var filed: Int { tally.filed }
     var kept: Int { tally.kept }
     var unfavorited: Int { tally.unfavorited }
     var bytesFreed: Int64 { tally.freedBytes }
@@ -59,6 +61,8 @@ final class ReviewSessionModel: ObservableObject {
     @Published private(set) var currentKey: String?
 
     let scope: ReviewScope
+    @Published private(set) var isWritingAlbum = false
+    @Published private var dropSelection = ReviewDropSelection()
     private let minSummaryPhotos: Int
     private var core: ReviewSessionCore
     private var photosById: [String: PhotoItem]
@@ -216,6 +220,95 @@ final class ReviewSessionModel: ObservableObject {
         (core.ledger.photosOfDay(Self.dayKey(photo.creationDate)).firstIndex { $0.id == photo.id } ?? 0) + 1
     }
 
+    var filingAlbums: [FilingAlbumRef] {
+        guard let library else { return [] }
+        let last = library.filingLog.lastFiledAtByTitle()
+        return TrayRules.sorted(library.userAlbums.map {
+            FilingAlbumRef(id: $0.id, title: $0.title, count: $0.count,
+                           lastFiledAt: last[AlbumNameRules.normalize($0.title)], recentIds: $0.recentIds)
+        })
+    }
+
+    var defaultDropTarget: ReviewDropTarget {
+        dropSelection.target(in: filingAlbums, scope: scope)
+    }
+
+    func selectDefaultDropTarget(_ target: ReviewDropTarget) {
+        dropSelection.select(target)
+    }
+
+    var dropTargets: [ReviewDropTarget] {
+        guard let library, let photo = currentPhoto else { return [.first(for: scope), .more] }
+        let day = Self.dayKey(photo.creationDate)
+        let sameDayIds: Set<String>
+        if let monthIndex {
+            sameDayIds = Set(monthIndex[String(day.prefix(7))]?[day] ?? []).intersection(library.archivedAssetIds)
+        } else {
+            sameDayIds = library.archivedAssetIds.filter { id in
+                library.allById[id].map { Self.dayKey($0.creationDate) == day } ?? false
+            }
+        }
+        let sameDayAlbums = Set(library.userAlbums.filter { !$0.memberIds.isDisjoint(with: sameDayIds) }.map(\.id))
+        return ReviewDropRules.targets(albums: filingAlbums, recentAlbumId: dropSelection.recentAlbumId, dayKey: day,
+                                       log: library.filingLog.rows, scope: scope, sameDayAlbumIds: sameDayAlbums)
+    }
+
+    enum FilingResult: Equatable {
+        case unavailable
+        case quotaReached(needed: Int)
+        case filed
+    }
+
+    @discardableResult
+    func createAlbum(title: String, fileCurrent: Bool, entitlement: EntitlementStore) async throws -> (album: FilingAlbumRef, result: FilingResult)? {
+        guard !isWritingAlbum, let library else { return nil }
+        let created = try await library.createUserAlbum(title: title)
+        let ref = FilingAlbumRef(id: created.id, title: created.title, count: created.count, lastFiledAt: nil, recentIds: created.recentIds)
+        dropSelection.select(.album(ref))
+        if fileCurrent {
+            let result = try await fileCurrentToAlbum(created.id, entitlement: entitlement)
+            return (ref, result)
+        }
+        return (ref, .filed)
+    }
+
+    @discardableResult
+    func fileCurrentToAlbum(_ albumId: String, entitlement: EntitlementStore) async throws -> FilingResult {
+        guard !isWritingAlbum, let library, let photo = currentPhoto else { return .unavailable }
+        let refund: QuotaRefund
+        switch entitlement.tryConsume(count: CleanupQuotaRules.reviewCost(.filed)) {
+        case .insufficient(let needed, _, _): return .quotaReached(needed: needed)
+        case .allowed(_, let receipt): refund = receipt
+        }
+        isWritingAlbum = true
+        defer { isWritingAlbum = false }
+        let receipt: ReviewFilingReceipt
+        do {
+            receipt = try await library.fileAssetToAlbum(assetId: photo.id, albumId: albumId)
+        } catch {
+            entitlement.refund(refund)
+            throw error
+        }
+        dropSelection.didFile(albumId)
+        library.presentUndo(.filed(receipt), sample: photo.id, quotaRefund: refund, duration: reviewUndoDuration)
+        library.decorateUndo(subtitle: nil)
+        record(photo, outcome: .filed, library: library)
+        return .filed
+    }
+
+    @discardableResult
+    func undoFiling(entitlement: EntitlementStore) async throws -> Bool {
+        guard !isWritingAlbum, let library, let banner = library.activeUndo, banner.canUndo(),
+              case .filed(let receipt) = banner.kind, let photo = photosById[receipt.row.assetId] else { return false }
+        isWritingAlbum = true
+        defer { isWritingAlbum = false }
+        try await library.undoFileAssetToAlbum(receipt)
+        if library.activeUndo?.id == banner.id { library.clearUndo() }
+        if let refund = banner.quotaRefund { entitlement.refund(refund) }
+        reinsert(photo)
+        return true
+    }
+
     @discardableResult
     func applyVertical(
         favorite: Bool,
@@ -224,26 +317,33 @@ final class ReviewSessionModel: ObservableObject {
         library: PhotoLibraryService,
         quotaRefund: QuotaRefund? = nil
     ) -> Int {
-        guard let photo = currentPhoto else { return 0 }
+        guard !isWritingAlbum, let photo = currentPhoto else { return 0 }
         let applied: Int
         let outcome: ReviewOutcome
         if favorite {
-            applied = library.favorite(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund)
+            applied = library.favorite(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund, undoDuration: reviewUndoDuration)
             outcome = .favorited
         } else if unfavorite {
-            applied = library.unfavorite(ids: [photo.id], showUndo: true)
+            applied = library.unfavorite(ids: [photo.id], showUndo: true, undoDuration: reviewUndoDuration)
             outcome = .unfavorited
         } else {
-            applied = library.moveToTrash(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund)
+            applied = library.moveToTrash(ids: [photo.id], showUndo: true, quotaRefund: quotaRefund, undoDuration: reviewUndoDuration)
             outcome = .trashed
         }
         guard applied > 0 else { return 0 }
+        if favorite || unfavorite {
+            dropSelection.select(.first(for: scope))
+        }
+        record(photo, outcome: outcome, library: library)
+        return applied
+    }
+
+    private func record(_ photo: PhotoItem, outcome: ReviewOutcome, library: PhotoLibraryService) {
         library.markSeen([photo.id])
         core.act(photo.id, outcome)
         if isHydratingFull { pendingOps.append(.act(photoId: photo.id, outcome: outcome)) }
         if let next = ReviewSessionCore.photoId(of: core.currentKey) { library.markSeen([next]) }
         publish()
-        return applied
     }
 
     func reinsert(_ photo: PhotoItem) {
@@ -272,6 +372,7 @@ final class ReviewSessionModel: ObservableObject {
     func goPrevious() { move(-1) }
 
     private func move(_ d: Int) {
+        guard !isWritingAlbum else { return }
         let j = index + d
         guard core.pages.indices.contains(j) else { return }
         let key = core.pages[j].key
@@ -321,7 +422,7 @@ final class ReviewSessionModel: ObservableObject {
                     for id in ids {
                         if let library, library.allById[id] == nil { continue }
                         validIds.append(id)
-                        if let library, library.favorites.contains(id) || library.trash.contains(id) {
+                        if let library, library.favorites.contains(id) || library.trash.contains(id) || library.archivedAssetIds.contains(id) {
                             processed.insert(id)
                         }
                     }
@@ -334,6 +435,7 @@ final class ReviewSessionModel: ObservableObject {
                     for id in ids {
                         if (library?.favorites.contains(id) ?? false)
                             || (library?.trash.contains(id) ?? false)
+                            || (library?.archivedAssetIds.contains(id) ?? false)
                             || ledger.outcomes[id] != nil {
                             processed.insert(id)
                         }

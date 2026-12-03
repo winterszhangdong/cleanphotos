@@ -8,7 +8,17 @@ import Foundation
 //   domain/usecase/BuildMonthProgressUseCase.kt     → MonthProgressBuilder.build
 //   feature/review/ReviewViewModel.kt (act / onPageSettled / onUndo) → ReviewSessionCore
 
+let reviewUndoDuration: TimeInterval = 2.5
+
+enum ReviewScope: Hashable {
+    case allPhotos, favorites
+}
+
 enum ReviewRules {
+    static func canUndo(elapsed: Duration, duration: TimeInterval = reviewUndoDuration) -> Bool {
+        elapsed < .seconds(duration)
+    }
+
     /// 小结插页最少张数（Android ReviewRules.DAY_SUMMARY_MIN_PHOTOS）。
     static let daySummaryMinPhotos = 6
     /// 「未知日期」天键：不生成小结。
@@ -22,9 +32,9 @@ struct LedgerPhoto: Hashable, Sendable {
     var size: Int64 = 0
 }
 
-enum ReviewOutcome: Hashable, Sendable { case favorited, unfavorited, trashed }
+enum ReviewOutcome: Hashable, Sendable { case favorited, unfavorited, trashed, filed }
 
-enum DayCellState: Hashable { case favorited, unfavorited, trashed, kept, current, pending }
+enum DayCellState: Hashable { case favorited, unfavorited, filed, trashed, kept, current, pending }
 
 enum MonthDayState: Hashable { case done, highlight, pending, empty }
 
@@ -131,6 +141,7 @@ struct ReviewLedger: Sendable {
             case .favorited: return .favorited
             case .unfavorited: return .unfavorited
             case .trashed: return .trashed
+            case .filed: return .filed
             case nil: return viewed.contains(p.id) ? .kept : .pending
             }
         }
@@ -433,7 +444,7 @@ struct ReviewSessionCore: Sendable {
 
 /// 小结统计（BuildDaySummaryUseCase 的会话部分）。
 struct DayTally: Hashable {
-    var favorited = 0, unfavorited = 0, trashed = 0, kept = 0
+    var favorited = 0, unfavorited = 0, trashed = 0, filed = 0, kept = 0
     var freedBytes: Int64 = 0
     var previewIds: [String] = []
     var previewOutcomes: [ReviewOutcome?] = []
@@ -446,6 +457,7 @@ struct DayTally: Hashable {
             case .favorited: t.favorited += 1
             case .unfavorited: t.unfavorited += 1
             case .trashed: t.trashed += 1; t.freedBytes += p.size
+            case .filed: t.filed += 1
             case nil: t.kept += 1
             }
         }

@@ -9,7 +9,9 @@ struct UndoCapsuleSurface: View {
     let subtitle: String?
     let amber: Bool
     let keepColor: Bool
+    var accentColor: Color? = nil
     let shownAt: Date
+    var duration: TimeInterval = UndoBanner.lifetime
     let locale: Locale
     let onUndo: () -> Void
 
@@ -20,6 +22,7 @@ struct UndoCapsuleSurface: View {
     @State private var countdown: CGFloat = 1
 
     private var colored: Bool { amber || keepColor }
+    private var resolvedAccent: Color? { accentColor ?? (amber ? DarkroomColors.amber : nil) }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -94,8 +97,8 @@ struct UndoCapsuleSurface: View {
         .clipShape(Circle())
         .overlay(
             Circle().strokeBorder(
-                amber ? DarkroomColors.amber : DarkroomColors.paper.opacity(0.16),
-                lineWidth: amber ? 1.5 : 1
+                resolvedAccent ?? DarkroomColors.paper.opacity(0.16),
+                lineWidth: resolvedAccent != nil ? 1.5 : 1
             )
         )
     }
@@ -103,9 +106,9 @@ struct UndoCapsuleSurface: View {
     private var timer: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(amber ? DarkroomColors.amber.opacity(0.25) : DarkroomColors.paper.opacity(0.12))
+                Capsule().fill(resolvedAccent.map { $0.opacity(0.25) } ?? DarkroomColors.paper.opacity(0.12))
                 Rectangle()
-                    .fill(amber ? DarkroomColors.amber : DarkroomColors.fade)
+                    .fill(resolvedAccent ?? DarkroomColors.fade)
                     .frame(width: geo.size.width)
                     .scaleEffect(x: countdown, y: 1, anchor: .leading)
             }
@@ -123,10 +126,10 @@ struct UndoCapsuleSurface: View {
             withTransaction(transaction) { countdown = 1 }
             return
         }
-        let remaining = max(0, UndoBanner.lifetime - Date().timeIntervalSince(shownAt))
+        let remaining = max(0, duration - Date().timeIntervalSince(shownAt))
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { countdown = CGFloat(remaining / UndoBanner.lifetime) }
+        withTransaction(transaction) { countdown = CGFloat(remaining / duration) }
         guard remaining > 0 else { return }
         DispatchQueue.main.async {
             withAnimation(.linear(duration: remaining)) { countdown = 0 }
@@ -165,6 +168,10 @@ struct UndoCapsule: View {
     var onUndo: () -> Void
 
     private var fav: Bool { banner.isAmber }
+    private var isFiled: Bool {
+        if case .filed = banner.kind { return true }
+        return false
+    }
 
     var body: some View {
         UndoCapsuleSurface(
@@ -173,8 +180,10 @@ struct UndoCapsule: View {
             title: title,
             subtitle: banner.subtitle,
             amber: fav,
-            keepColor: fav,
+            keepColor: fav || isFiled,
+            accentColor: isFiled ? DarkroomColors.kraftHigh : nil,
             shownAt: banner.shownAt,
+            duration: banner.duration,
             locale: locale,
             onUndo: onUndo
         )
@@ -187,18 +196,17 @@ struct UndoCapsule: View {
             case .favorited: return L10n.string("undo_favorited", locale: locale)
             case .unfavorited: return L10n.string("undo_unfavorited", locale: locale)
             case .movedToTrash: return L10n.string("undo_trashed", locale: locale)
+            case .filed(let receipt): return L10n.format("undo_filed_album", locale: locale, receipt.row.albumTitle)
             case .restored: return L10n.string("undo_restored", locale: locale)
             }
         }
-        let (key, n): (String, Int) = {
-            switch banner.kind {
-            case .favorited(let ids): return ("batch_undo_favorite", ids.count)
-            case .unfavorited(let ids): return ("batch_undo_unfavorite", ids.count)
-            case .movedToTrash(let ids): return ("batch_undo_trash", ids.count)
-            case .restored(let ids): return ("batch_undo_restore", ids.count)
-            }
-        }()
-        return L10n.plural(key, count: n, locale: locale)
+        switch banner.kind {
+        case .favorited(let ids): return L10n.plural("batch_undo_favorite", count: ids.count, locale: locale)
+        case .unfavorited(let ids): return L10n.plural("batch_undo_unfavorite", count: ids.count, locale: locale)
+        case .movedToTrash(let ids): return L10n.plural("batch_undo_trash", count: ids.count, locale: locale)
+        case .filed(let receipt): return L10n.format("undo_filed_album", locale: locale, receipt.row.albumTitle)
+        case .restored(let ids): return L10n.plural("batch_undo_restore", count: ids.count, locale: locale)
+        }
     }
 
     static let glass = Color(red: 26/255, green: 24/255, blue: 22/255).opacity(0.78)

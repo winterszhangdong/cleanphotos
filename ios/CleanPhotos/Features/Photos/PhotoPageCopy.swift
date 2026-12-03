@@ -38,8 +38,11 @@ enum PhotoPageCopy {
     static func viewByDate(chinese: Bool) -> String { chinese ? "日期分组" : "By date" }
     static func viewImmersive(chinese: Bool) -> String { chinese ? "沉浸" : "Immersive" }
     static func unseenOnly(chinese: Bool) -> String { chinese ? "只看没看过" : "Unseen only" }
+    static func unfiledOnly(chinese: Bool) -> String { chinese ? "只看未归档" : "Unfiled only" }
     static func scopeSeenTitle(chinese: Bool) -> String { chinese ? "这里都看过了" : "Everything here is seen" }
+    static func scopeFilteredTitle(chinese: Bool) -> String { chinese ? "这里都归档了" : "Everything here is filed" }
     static func showSeen(chinese: Bool) -> String { chinese ? "显示看过的" : "Show seen" }
+    static func showAllFiltered(chinese: Bool) -> String { chinese ? "显示全部" : "Show all" }
     static func sectionAllSeen(chinese: Bool) -> String { chinese ? "已看完" : "All seen" }
     static func sectionSlash(_ total: Int) -> String { " / \(total)" }
     static func dayMore(_ hidden: Int, chinese: Bool) -> String {

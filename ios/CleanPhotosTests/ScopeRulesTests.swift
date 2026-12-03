@@ -167,3 +167,21 @@ final class ScopeRulesTests: XCTestCase {
         XCTAssertTrue(DateStick.inFlowDateHidden(headerTop: 199, pinY: 200))
     }
 }
+
+extension ScopeRulesTests {
+    func testUnseenAndUnfiledFiltersCombineExceptInSimilar() {
+        for scope in LibraryScope.allCases {
+            for unseen in [false, true] {
+                for archived in [false, true] {
+                    XCTAssertEqual(
+                        ScopeRules.includes(scope: scope, unseenOnly: true, unfiledOnly: true,
+                                            isUnseen: unseen, isArchived: archived),
+                        scope == .similar || (unseen && !archived)
+                    )
+                }
+            }
+        }
+        XCTAssertTrue(ScopeRules.includes(scope: .all, unseenOnly: false, unfiledOnly: true, isUnseen: false, isArchived: false))
+        XCTAssertTrue(ScopeRules.includes(scope: .all, unseenOnly: true, unfiledOnly: false, isUnseen: true, isArchived: true))
+    }
+}

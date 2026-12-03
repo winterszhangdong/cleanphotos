@@ -195,3 +195,63 @@ final class FilingRulesTests: XCTestCase {
         XCTAssertNil(LastFiledRules.kind(filedAt: nil, now: now, calendar: cal))
     }
 }
+
+extension FilingRulesTests {
+    func testDropTargetsPrioritizeSessionThenPhotoDayThenRegularUse() {
+        let recent = album("recent", "Recent", count: 1)
+        let external = album("external", "External", count: 2)
+        let logged = album("logged", "Renamed", count: 3)
+        let frequent = album("frequent", "Frequent", count: 100)
+        let row = FilingLogRow(assetId: "photo", albumTitle: "Original", dayKey: "day", albumId: logged.id, filedAt: 10)
+        let albums = [frequent, logged, external, recent]
+        XCTAssertEqual(
+            ReviewDropRules.targets(albums: albums, recentAlbumId: recent.id, dayKey: "day",
+                                    log: [row], scope: .allPhotos, sameDayAlbumIds: [external.id]),
+            [.favorite, .album(recent), .album(logged), .album(external), .more]
+        )
+        XCTAssertEqual(
+            ReviewDropRules.targets(albums: albums, recentAlbumId: "removed", dayKey: "other",
+                                    log: [row], scope: .favorites),
+            [.unfavorite, .album(logged), .album(frequent), .album(external), .more]
+        )
+        XCTAssertEqual(ReviewDropRules.targets(albums: [], recentAlbumId: nil, dayKey: "day", log: [], scope: .favorites),
+                       [.unfavorite, .more])
+    }
+
+    func testSessionDefaultResetsForNewSessionAndUsesLatestAlbumRef() {
+        let first = album("a", "A", count: 1)
+        let updated = album("a", "A", count: 2)
+        var selection = ReviewDropSelection()
+        XCTAssertEqual(selection.target(in: [first], scope: .favorites), .unfavorite)
+        selection.didFile(first.id)
+        XCTAssertEqual(selection.target(in: [updated], scope: .favorites), .album(updated))
+        selection.select(.more)
+        XCTAssertEqual(selection.target(in: [updated], scope: .favorites), .album(updated))
+        selection.select(.unfavorite)
+        XCTAssertEqual(selection.recentAlbumId, first.id)
+        XCTAssertEqual(selection.target(in: [updated], scope: .favorites), .unfavorite)
+        XCTAssertEqual(ReviewDropSelection().target(in: [updated], scope: .allPhotos), .favorite)
+    }
+
+    func testLegacyFilingLogRowsStillMatchAlbumByTitle() throws {
+        let data = Data(#"{"assetId":"x","albumTitle":" ALBUM ","dayKey":"day","filedAt":10}"#.utf8)
+        let row = try JSONDecoder().decode(FilingLogRow.self, from: data)
+        XCTAssertNil(row.albumId)
+        let matching = album("a", "Album", count: 1)
+        let other = album("b", "Other", count: 99, filed: 20)
+        XCTAssertEqual(ReviewDropRules.targets(albums: [other, matching], recentAlbumId: nil, dayKey: "day",
+                                               log: [row], scope: .allPhotos),
+                       [.favorite, .album(matching), .album(other), .more])
+    }
+}
+
+extension FilingRulesTests {
+    func testUndoFilingRemovesOnlyTheCurrentWriteAndRestoresAnOlderRecord() {
+        let previous = FilingLogRow(assetId: "x", albumTitle: "First", dayKey: "day", filedAt: 10)
+        let current = FilingLogRow(assetId: "x", albumTitle: "Second", dayKey: "day", albumId: "second", filedAt: 20)
+        let other = FilingLogRow(assetId: "y", albumTitle: "Other", dayKey: "other", filedAt: 30)
+        XCTAssertEqual(FilingLogRules.undo([other, current], row: current, previous: previous), [other, previous])
+        XCTAssertEqual(FilingLogRules.undo([other, current], row: current, previous: nil), [other])
+        XCTAssertEqual(FilingLogRules.undo([other, current], row: previous, previous: nil), [other, current])
+    }
+}

@@ -1,5 +1,6 @@
 package com.winters.cleanphotos.fake
 
+import com.winters.cleanphotos.domain.model.PhotoAlbum
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoOperationResult
 import com.winters.cleanphotos.domain.model.SwipeSideEffects
@@ -11,6 +12,24 @@ import com.winters.cleanphotos.domain.repository.ReviewRepository
  * 每个操作可配置返回 Success/NeedSystemApproval/Failure。
  */
 class FakeReviewRepository : ReviewRepository {
+
+    val queued = mutableMapOf<Long, Pair<PhotoAlbum, Boolean>>()
+
+    override suspend fun queueFiling(
+        photo: PhotoItem,
+        album: PhotoAlbum,
+        removeFavorite: Boolean,
+        effects: SwipeSideEffects,
+    ): PhotoOperationResult {
+        queued[photo.id] = album to removeFavorite
+        effectsLog += effects
+        return PhotoOperationResult.Success
+    }
+
+    override suspend fun undoPendingFiling(photo: PhotoItem): PhotoOperationResult {
+        checkNotNull(queued.remove(photo.id))
+        return PhotoOperationResult.Success
+    }
 
     var favoriteResult: PhotoOperationResult = PhotoOperationResult.Success
     var removeFavoriteResult: PhotoOperationResult = PhotoOperationResult.Success

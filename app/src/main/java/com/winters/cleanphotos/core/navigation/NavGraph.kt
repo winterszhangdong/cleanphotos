@@ -149,11 +149,11 @@ fun NavGraph(
                     composable(NavRoutes.ALL_PHOTOS) { e ->
                         DockEntry(e, this) { capture ->
                             AllPhotosRoute(
-                                onNavigateToReview = { photoId, sortOrder, filterMode, unseenOnly ->
+                                onNavigateToReview = { photoId, sortOrder, filterMode, unseenOnly, unfiledOnly ->
                                     e.ifCurrent {
                                         capture()
                                         navController.navigate(
-                                            NavRoutes.reviewRoute(photoId, sortOrder, filterMode, "AllPhotos", unseenOnly),
+                                            NavRoutes.reviewRoute(photoId, sortOrder, filterMode, "AllPhotos", unseenOnly, unfiledOnly),
                                         )
                                     }
                                 },
@@ -249,6 +249,10 @@ fun NavGraph(
                             navArgument("sortOrder") { type = NavType.StringType },
                             navArgument("filterMode") { type = NavType.StringType },
                             navArgument("scope") { type = NavType.StringType },
+                            navArgument("unfiledOnly") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            },
                             navArgument("unseenOnly") {
                                 type = NavType.BoolType
                                 defaultValue = false
@@ -263,6 +267,7 @@ fun NavGraph(
                                 filterMode = requireNotNull(args.getString("filterMode")),
                                 scope = requireNotNull(args.getString("scope")),
                                 unseenOnly = args.getBoolean("unseenOnly"),
+                                unfiledOnly = args.getBoolean("unfiledOnly"),
                                 onNavigateBack = { e.ifCurrent { navController.popBackStack() } },
                             )
                         }

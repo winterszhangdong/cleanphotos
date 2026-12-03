@@ -81,7 +81,7 @@ internal class SimilarCompareMotion(
         rawDx = dx
     }
 
-    override fun onDragStart(axis: DragAxis) {
+    override fun onDragStart(axis: DragAxis, position: Offset) {
         this.axis = axis
         if (axis == DragAxis.Vertical) {
             cueJob?.cancel()

@@ -1,5 +1,15 @@
 package com.winters.cleanphotos.data
 
+import io.mockk.verify
+import io.mockk.every
+import com.winters.cleanphotos.fake.FakePhotoRepository
+import com.winters.cleanphotos.data.repository.AlbumRepositoryImpl
+import com.winters.cleanphotos.data.datasource.MediaStoreAlbumDataSource
+import com.winters.cleanphotos.data.datasource.AppFilingLogDataSource
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
+import com.winters.cleanphotos.domain.model.PhotoAlbum
+import androidx.datastore.preferences.core.edit
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -42,7 +52,7 @@ class StateDataSourceTest {
     private val favorites = AppFavoriteStateDataSource(dataStore)
     private val trash = AppTrashStateDataSource(dataStore)
     private val seen = AppSeenStateDataSource(dataStore)
-    private val repo = ReviewRepositoryImpl(mockk(relaxed = true), trash, favorites, seen, UserPreferencesDataSource(dataStore))
+    private val repo = ReviewRepositoryImpl(mockk(relaxed = true), trash, favorites, seen, UserPreferencesDataSource(dataStore), AppPendingFilingDataSource(dataStore))
 
     @After
     fun tearDown() {
@@ -113,5 +123,89 @@ class StateDataSourceTest {
         assertEquals(1, writes)
         assertEquals(setOf(1L, 2L, 3L), seen.observeSeenIds().first())
         assertEquals(2, prefs.observeSwipeActionCount().first())
+    }
+
+    @Test
+    fun `暂存归档原子移出收藏并标为看过_撤回恢复原收藏时间`() = runBlocking {
+        val photo = createTestPhoto(1)
+        val album = PhotoAlbum("Pictures/猫, 狗/", "猫, 狗", 0, emptyList())
+        favorites.upsertEntries(mapOf(1L to 765L))
+        val before = writes
+        repo.queueFiling(photo, album, removeFavorite = true, SwipeSideEffects(markSeenId = 2L))
+        val pending = AppPendingFilingDataSource(dataStore)
+        val entry = pending.observeEntries().first().single()
+        assertEquals(before + 1, writes)
+        assertEquals(album.relativePath, entry.targetRelativePath)
+        assertEquals(album.name, entry.targetAlbumName)
+        assertTrue(entry.wasFavorited)
+        assertEquals(765L, entry.favoritedAt)
+        assertTrue(favorites.observeEntries().first().isEmpty())
+        assertEquals(setOf(1L, 2L), seen.observeSeenIds().first())
+
+        repo.undoPendingFiling(photo)
+        assertTrue(pending.observeEntries().first().isEmpty())
+        assertEquals(765L, favorites.observeEntries().first().single().favoritedAt)
+    }
+
+    @Test
+    fun `暂存覆盖同一照片_失效清理仅删除不存在的条目`() = runBlocking {
+        val pending = AppPendingFilingDataSource(dataStore)
+        val first = AppPendingFilingEntry(1, "Pictures/A/", "A", 10)
+        val replacement = first.copy(targetRelativePath = "Pictures/B/", targetAlbumName = "B")
+        dataStore.edit {
+            pending.upsertIn(it, first)
+            pending.upsertIn(it, replacement)
+            pending.upsertIn(it, first.copy(photoId = 2))
+            pending.removeMissingIn(it, setOf(1))
+        }
+        assertEquals(listOf(replacement), pending.observeEntries().first())
+    }
+
+    @Test
+    fun `提交按相册分组_成功记日志并移出队列_失败保留`() = runBlocking {
+        val pending = AppPendingFilingDataSource(dataStore)
+        val log = AppFilingLogDataSource(dataStore)
+        val media = mockk<MediaStoreAlbumDataSource>()
+        val photos = FakePhotoRepository()
+        val one = createTestPhoto(1).copy(relativePath = null)
+        val two = createTestPhoto(2)
+        val three = createTestPhoto(3)
+        photos.setPhotos(listOf(one, two, three))
+        val a = AppPendingFilingEntry(1, "Pictures/A/", "A", 1)
+        val b = AppPendingFilingEntry(2, "Pictures/B/", "B", 2)
+        val c = a.copy(photoId = 3, queuedAt = 3)
+        dataStore.edit { p -> listOf(a, b, c).forEach { pending.upsertIn(p, it) } }
+        every { media.move(one, a.targetRelativePath) } returns true
+        every { media.move(two, b.targetRelativePath) } returns true
+        every { media.move(three, a.targetRelativePath) } returns false
+        val albumRepo = AlbumRepositoryImpl(mockk(), media, favorites, log, photos, dataStore, pending)
+        assertEquals(1, albumRepo.commitPendingFilings(listOf(a, b, c)))
+        verify(ordering = io.mockk.Ordering.ORDERED) {
+            media.move(one, a.targetRelativePath)
+            media.move(three, a.targetRelativePath)
+            media.move(two, b.targetRelativePath)
+        }
+        assertEquals(listOf(c), pending.observeEntries().first())
+        assertEquals(mapOf(1L to a.targetRelativePath, 2L to b.targetRelativePath),
+            log.observeEntries().first().associate { it.photoId to it.relativePath })
+    }
+
+    @Test
+    fun `放弃全部待写入_清空队列_暂存时移出的收藏按原时间放回_不移动文件`() = runBlocking {
+        val pending = AppPendingFilingDataSource(dataStore)
+        val log = AppFilingLogDataSource(dataStore)
+        val media = mockk<MediaStoreAlbumDataSource>()
+        val album = PhotoAlbum("Pictures/A/", "A", 0, emptyList())
+        favorites.upsertEntries(mapOf(1L to 765L, 3L to 900L))
+        repo.queueFiling(createTestPhoto(1), album, removeFavorite = true, SwipeSideEffects())
+        repo.queueFiling(createTestPhoto(2), album, removeFavorite = true, SwipeSideEffects())
+        assertEquals(listOf(3L), favorites.observeEntries().first().map { it.photoId })
+
+        val albumRepo = AlbumRepositoryImpl(mockk(), media, favorites, log, FakePhotoRepository(), dataStore, pending)
+        albumRepo.discardPendingFilings()
+        assertTrue(pending.observeEntries().first().isEmpty())
+        assertEquals(mapOf(1L to 765L, 3L to 900L), favorites.observeEntries().first().associate { it.photoId to it.favoritedAt })
+        assertTrue(log.observeEntries().first().isEmpty())
+        verify(exactly = 0) { media.move(any(), any()) }
     }
 }

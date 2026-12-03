@@ -25,14 +25,14 @@ struct ContactSheetScreen: View {
     var onClose: () -> Void
     var onEdgeBack: (() -> Void)?
 
-    init(dayId: String, filingLog: FilingLog, onClose: @escaping () -> Void, onEdgeBack: (() -> Void)? = nil) {
+    init(dayId: String?, filingLog: FilingLog, onClose: @escaping () -> Void, onEdgeBack: (() -> Void)? = nil) {
         self.onClose = onClose
         self.onEdgeBack = onEdgeBack
         _model = StateObject(wrappedValue: ContactSheetModel(dayId: dayId, filingLog: filingLog))
     }
 
     private var locale: Locale { language.effectiveLocale }
-    private var dayDate: Date? { NextDayRule.date(from: model.dayId) }
+    private var dayDate: Date? { model.dayId.flatMap { NextDayRule.date(from: $0) } }
     private var showSheet: Bool { panel != .closed }
     private var motionReduced: Bool { reduceMotion || UIAccessibility.isReduceMotionEnabled }
 
@@ -233,19 +233,29 @@ struct ContactSheetScreen: View {
                 .accessibilityLabel(L10n.string("cd_back", locale: locale))
                 .disabled(model.busy)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(dayNumber)
-                        .font(DarkroomType.countBig)
+                if model.isAllDays {
+                    Text(L10n.string("sheet_all_days_title", locale: locale))
+                        .font(Font.custom("NotoSansSC-SemiBold", size: 22))
                         .foregroundStyle(DarkroomColors.paper)
-                    Text(dayMeta)
-                        .font(DarkroomType.countUnit)
+                        .lineLimit(1)
+                    Text(allDaysSub)
+                        .font(DarkroomType.countSub)
+                        .foregroundStyle(DarkroomColors.dim)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(dayNumber)
+                            .font(DarkroomType.countBig)
+                            .foregroundStyle(DarkroomColors.paper)
+                        Text(dayMeta)
+                            .font(DarkroomType.countUnit)
+                            .foregroundStyle(DarkroomColors.dim)
+                    }
+                    Text(model.circled.isEmpty
+                         ? FilingCopy.pending(model.photos.count, locale: locale)
+                         : FilingCopy.circled(model.circled.count, locale: locale))
+                        .font(DarkroomType.countSub)
                         .foregroundStyle(DarkroomColors.dim)
                 }
-                Text(model.circled.isEmpty
-                     ? FilingCopy.pending(model.photos.count, locale: locale)
-                     : FilingCopy.circled(model.circled.count, locale: locale))
-                    .font(DarkroomType.countSub)
-                    .foregroundStyle(DarkroomColors.dim)
             }
             Spacer(minLength: 4)
             if !model.photos.isEmpty && model.summary == nil {
@@ -516,11 +526,11 @@ struct ContactSheetScreen: View {
 
     private func summaryPage(_ summary: FilingSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(dayMetaLine)
+            Text(model.isAllDays ? L10n.string("sheet_all_days_title", locale: locale) : dayMetaLine)
                 .font(DarkroomType.eyebrow)
                 .tracking(1.4)
                 .foregroundStyle(DarkroomColors.dim)
-            Text(FilingCopy.summaryTitle(locale))
+            Text(model.isAllDays ? FilingCopy.summaryTitleAll(locale) : FilingCopy.summaryTitle(locale))
                 .font(Font.custom("NotoSansSC-SemiBold", size: 28))
                 .foregroundStyle(DarkroomColors.paper)
                 .padding(.top, 8)
@@ -604,6 +614,15 @@ struct ContactSheetScreen: View {
         .padding(.top, 56)
         .padding(.bottom, model.undo == nil ? 16 : 88)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var allDaysSub: String {
+        if !model.circled.isEmpty {
+            return FilingCopy.circled(model.circled.count, locale: locale)
+        }
+        let days = FilingCopy.daysPending(model.pendingDayCount, locale: locale)
+        let photos = FilingCopy.pending(model.photos.count, locale: locale)
+        return model.pendingDayCount > 0 ? "\(days) · \(photos)" : photos
     }
 
     private var dayNumber: String {

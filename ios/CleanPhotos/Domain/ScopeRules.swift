@@ -40,6 +40,12 @@ enum PhotosBody: Equatable {
  * 聊天只看用户相册的 localizedTitle。文件大小不在首次读库时逐张算。
  */
 enum ScopeRules {
+    static func includes(
+        scope: LibraryScope, unseenOnly: Bool, unfiledOnly: Bool, isUnseen: Bool, isArchived: Bool
+    ) -> Bool {
+        scope == .similar || ((!unseenOnly || isUnseen) && (!unfiledOnly || !isArchived))
+    }
+
     static let largeFileMinBytes: Int64 = 10 * 1024 * 1024
     static let dayVisibleCap = 8
 
@@ -68,15 +74,17 @@ enum ScopeRules {
         isLoading: Bool,
         pageReady: Bool,
         unseenOnly: Bool,
+        unfiledOnly: Bool = false,
         visibleCount: Int,
         scopeCount: Int,
         totalCount: Int
     ) -> PhotosBody {
+        let filtered = unseenOnly || unfiledOnly
         if scope == .similar { return .similar }
         if (isLoading && visibleCount == 0 && scopeCount == 0) || !pageReady { return .loading }
-        if scope == .all && unseenOnly && visibleCount == 0 && totalCount > 0 { return .allSeen }
+        if scope == .all && filtered && visibleCount == 0 && totalCount > 0 { return .allSeen }
         if scope.isNarrow && scopeCount == 0 && totalCount > 0 { return .scopeEmpty }
-        if scope.isNarrow && unseenOnly && visibleCount == 0 && scopeCount > 0 { return .scopeSeen }
+        if scope.isNarrow && filtered && visibleCount == 0 && scopeCount > 0 { return .scopeSeen }
         if visibleCount == 0 { return .libraryEmpty }
         return .grid
     }

@@ -1,10 +1,12 @@
 package com.winters.cleanphotos.feature.allphotos
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,7 +40,7 @@ private class PhotosLeaveCapture {
 
 @Composable
 fun AllPhotosRoute(
-    onNavigateToReview: (photoId: Long, sortOrder: String, filterMode: String, unseenOnly: Boolean) -> Unit,
+    onNavigateToReview: (photoId: Long, sortOrder: String, filterMode: String, unseenOnly: Boolean, unfiledOnly: Boolean) -> Unit,
     onNavigateToRandomDay: (seedDayKey: String?, seedPlace: PlaceName?) -> Unit,
     onNavigateToTrash: () -> Unit,
     onNavigateToSimilar: (groupKey: String, photoId: Long) -> Unit,
@@ -67,6 +69,27 @@ fun AllPhotosRoute(
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, PermissionChecker.getRequiredPermission())
         }
         viewModel.onPermissionResult(granted)
+    }
+
+    val pendingFilingSenderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        viewModel.onPendingFilingApprovalResult(result.resultCode == Activity.RESULT_OK)
+    }
+    val pendingFilingWriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onPendingFilingApprovalResult(granted)
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.pendingFilingEffects.collect { effect ->
+            when (effect) {
+                is PendingFilingEffect.LaunchSystemAction ->
+                    pendingFilingSenderLauncher.launch(IntentSenderRequest.Builder(effect.request.intentSender).build())
+                PendingFilingEffect.RequestWritePermission ->
+                    pendingFilingWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
     }
 
     LaunchedEffect(uiState.scope) {
@@ -120,12 +143,17 @@ fun AllPhotosRoute(
                 uiState.reviewSortOrder.name,
                 uiState.scope.toFilterMode().name,
                 uiState.unseenOnly,
+                uiState.unfiledOnly,
             )
         },
         onTrashClick = onNavigateToTrash,
         onSortOrderChanged = viewModel::onSortOrderChanged,
         onScopeChanged = viewModel::onScopeChanged,
         onShowUnseenChanged = viewModel::onShowUnseenChanged,
+        onShowUnfiledChanged = viewModel::onShowUnfiledChanged,
+        onCommitPendingFilings = viewModel::onCommitPendingFilings,
+        onDiscardPendingFilings = viewModel::onDiscardPendingFilings,
+        onDismissPendingFilingMessage = viewModel::dismissPendingFilingMessage,
         onViewModeChanged = viewModel::onViewModeChanged,
         onToggleDayExpanded = viewModel::onToggleDayExpanded,
         similarState = similarState,

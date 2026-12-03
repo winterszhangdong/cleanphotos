@@ -10,6 +10,7 @@ import com.winters.cleanphotos.core.coroutines.UptimeClock
 import com.winters.cleanphotos.core.design.FilingMotion
 import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.text.UiText
+import com.winters.cleanphotos.core.navigation.NavRoutes
 import com.winters.cleanphotos.domain.model.AlbumRules
 import com.winters.cleanphotos.domain.model.BatchAction
 import com.winters.cleanphotos.domain.model.DayKey
@@ -45,7 +46,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * 印样表：圈选这一天的收藏，装进底片袋（系统相册文件夹）或取消收藏。
+ * 印样表：圈选单天或跨天的收藏，装进底片袋（系统相册文件夹）或取消收藏。
  * 装袋前先拿写权限（Android 11+ 按最多 2000 张依次确认，全部同意后才移动；8–10 要存储写权限）。
  */
 @HiltViewModel
@@ -66,10 +67,13 @@ class ContactSheetViewModel @Inject constructor(
 
     private val dayKey: String = requireNotNull(savedStateHandle["dayKey"]) { "印样表缺少 dayKey" }
 
+    private val isAllDays = dayKey == NavRoutes.CONTACT_SHEET_ALL_DAYS
+
     private val _uiState = MutableStateFlow(
         ContactSheetUiState(
             dayKey = dayKey,
-            date = DayKey.parse(dayKey),
+            date = if (isAllDays) null else DayKey.parse(dayKey),
+            isAllDays = isAllDays,
             systemFavoriteSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
         ),
     )
@@ -126,12 +130,14 @@ class ContactSheetViewModel @Inject constructor(
                 val days = favorites.groupBy { it.dateGroup }
                     .map { (key, photos) -> key to photos.sortedBy { it.dateTaken ?: 0L } }
                     .sortedByDescending { (key, _) -> DayKey.parse(key)?.toEpochDay() ?: Long.MIN_VALUE }
-                Snapshot(days, buildAlbums(favorites + others, log))
+                val photos = if (isAllDays) favorites.sortedBy { it.dateTaken ?: 0L }
+                    else days.firstOrNull { it.first == dayKey }?.second.orEmpty()
+                Snapshot(days, photos, buildAlbums(favorites + others, log))
             }
                 .flowOn(computeDispatcher)
                 .collect { snap ->
                     dayOrder = snap.days
-                    val photos = snap.days.firstOrNull { it.first == dayKey }?.second.orEmpty()
+                    val photos = snap.photos
                     val ids = photos.mapTo(HashSet()) { it.id }
                     val order = sessionOrder(snap.albums)
                     _uiState.update {
@@ -142,13 +148,18 @@ class ContactSheetViewModel @Inject constructor(
                             tray = TrayRules.arrange(snap.albums, order, promoted),
                             moreCount = TrayRules.moreCount(snap.albums.size),
                             loaded = true,
+                            pendingDayCount = snap.days.size,
                         ).withSummary()
                     }
                 }
         }
     }
 
-    private class Snapshot(val days: List<Pair<String, List<PhotoItem>>>, val albums: List<PhotoAlbum>)
+    private class Snapshot(
+        val days: List<Pair<String, List<PhotoItem>>>,
+        val photos: List<PhotoItem>,
+        val albums: List<PhotoAlbum>,
+    )
 
     fun onToggle(id: Long) = _uiState.update {
         if (it.busy) it else it.copy(circled = if (id in it.circled) it.circled - id else it.circled + id)
@@ -414,7 +425,7 @@ class ContactSheetViewModel @Inject constructor(
         }
     }
 
-    /** 这一天已经没有待整理、且本次进入做过动作：出小结。撤回让照片回来时小结收起。 */
+    /** 当前范围已经没有待整理、且本次进入做过动作：出小结。撤回让照片回来时小结收起。 */
     private fun ContactSheetUiState.withSummary(): ContactSheetUiState {
         if (!loaded || photos.isNotEmpty() || !acted) return copy(summary = null)
         val albums = filed.map { (path, n) ->
@@ -426,6 +437,7 @@ class ContactSheetViewModel @Inject constructor(
 
     /** 下一天：收藏页顺序（新 → 旧）里这一天之后最近的一天；没有更旧的就回到最新的一天。 */
     private fun nextDay(): NextDay? {
+        if (isAllDays) return null
         val others = dayOrder.filter { it.first != dayKey }
         if (others.isEmpty()) return null
         val here = DayKey.parse(dayKey)?.toEpochDay()

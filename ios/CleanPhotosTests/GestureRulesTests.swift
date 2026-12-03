@@ -258,3 +258,109 @@ final class GestureRulesTests: XCTestCase {
         )
     }
 }
+
+extension GestureRulesTests {
+    func testReviewFilingGestureDirectionActivationAndBagStep() {
+        XCTAssertEqual(ReviewFilingGesture.action(dy: -70), .trash)
+        XCTAssertEqual(ReviewFilingGesture.action(dy: 70), .file)
+        XCTAssertNil(ReviewFilingGesture.action(dy: 0))
+        XCTAssertFalse(ReviewFilingGesture.showsTargets(dy: -28))
+        XCTAssertFalse(ReviewFilingGesture.showsTargets(dy: 24))
+        XCTAssertTrue(ReviewFilingGesture.showsTargets(dy: 25))
+    }
+
+    // 下滑横拨切袋：宽 400pt，离边 20pt 处为终点；死区 16pt，基础步长 28pt。与安卓 ReviewGestureMathTest 同一组数。
+    private func dock(_ dx: CGFloat, _ startX: CGFloat, _ start: Int, count: Int = 5) -> Int {
+        ReviewFilingGesture.targetIndex(dx: dx, startX: startX, width: 400, startingAt: start, count: count)
+    }
+
+    func testFilingScrubCenterStartStepsAfterDeadzone() {
+        XCTAssertEqual(dock(0, 200, 0), 0)
+        XCTAssertEqual(dock(16, 200, 0), 0)
+        XCTAssertEqual(dock(16.1, 200, 0), 1)
+        XCTAssertEqual(dock(44, 200, 0), 1)
+        XCTAssertEqual(dock(44.1, 200, 0), 2)
+        XCTAssertEqual(dock(100, 200, 0), 3)
+        XCTAssertEqual(dock(100.1, 200, 0), 4)
+        XCTAssertEqual(dock(999, 200, 0), 4)
+    }
+
+    func testFilingScrubDeadzoneKeepsStraightSwipeOnStart() {
+        for dx: CGFloat in [-16, -8, -0.5, 0.5, 8, 16] {
+            XCTAssertEqual(dock(dx, 200, 2), 2)
+        }
+    }
+
+    func testFilingScrubLeftwardClampsAtZero() {
+        XCTAssertEqual(dock(-16.1, 200, 2), 1)
+        XCTAssertEqual(dock(-44.1, 200, 2), 0)
+        XCTAssertEqual(dock(-999, 200, 2), 0)
+        XCTAssertEqual(dock(-50, 200, 0), 0)
+        XCTAssertEqual(dock(50, 200, 4), 4)
+    }
+
+    func testFilingScrubNearRightEdgeReachesLastSlot() {
+        // 右侧只剩 10pt：死区缩到 2pt，4 格压缩到每格 2pt
+        XCTAssertEqual(dock(2, 370, 0), 0)
+        XCTAssertEqual(dock(3, 370, 0), 1)
+        XCTAssertEqual(dock(5, 370, 0), 2)
+        XCTAssertEqual(dock(10, 370, 0), 4)
+        XCTAssertEqual(dock(-16.1, 370, 1), 0)
+    }
+
+    func testFilingScrubNearLeftEdgeReachesFirstSlot() {
+        XCTAssertEqual(dock(-2, 30, 4), 4)
+        XCTAssertEqual(dock(-3, 30, 4), 3)
+        XCTAssertEqual(dock(-10, 30, 4), 0)
+    }
+
+    func testFilingScrubStartInsideMarginNeedsOnlyTinyMove() {
+        XCTAssertEqual(dock(1, 395, 0), 4)
+        XCTAssertEqual(dock(3, 400, 0), 4)
+        XCTAssertEqual(dock(-1, 5, 4), 0)
+        XCTAssertEqual(dock(-1, 0, 4), 0)
+        XCTAssertEqual(dock(0.1, 395, 0), 0)
+    }
+
+    /// 离边距线不足 1pt 的起点由上一条测试覆盖（轻微移动即到头）。
+    func testFilingScrubAnyStartReachesBothEndsAtMargin() {
+        let width: CGFloat = 400
+        for count in 2...5 {
+            for start in 0..<count {
+                var x: CGFloat = 0
+                while x <= width {
+                    let toRight = width - ReviewFilingGesture.edgeMargin - x
+                    if toRight >= 1 && start < count - 1 {
+                        XCTAssertEqual(
+                            ReviewFilingGesture.targetIndex(dx: toRight, startX: x, width: width, startingAt: start, count: count),
+                            count - 1, "x=\(x) start=\(start) count=\(count)"
+                        )
+                    }
+                    let toLeft = ReviewFilingGesture.edgeMargin - x
+                    if toLeft <= -1 && start > 0 {
+                        XCTAssertEqual(
+                            ReviewFilingGesture.targetIndex(dx: toLeft, startX: x, width: width, startingAt: start, count: count),
+                            0, "x=\(x) start=\(start) count=\(count)"
+                        )
+                    }
+                    x += 0.7
+                }
+            }
+        }
+    }
+
+    func testFilingScrubReverseReturnsToStartAndContinuesLeft() {
+        XCTAssertEqual(dock(60, 200, 2), 4)
+        XCTAssertEqual(dock(30, 200, 2), 3)
+        XCTAssertEqual(dock(10, 200, 2), 2)
+        XCTAssertEqual(dock(-10, 200, 2), 2)
+        XCTAssertEqual(dock(-20, 200, 2), 1)
+        XCTAssertEqual(dock(-60, 200, 2), 0)
+    }
+
+    func testFilingScrubSingleOrNoSlotIsZero() {
+        XCTAssertEqual(dock(200, 200, 0, count: 1), 0)
+        XCTAssertEqual(dock(-200, 200, 0, count: 1), 0)
+        XCTAssertEqual(dock(50, 200, 0, count: 0), 0)
+    }
+}

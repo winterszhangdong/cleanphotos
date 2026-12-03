@@ -1,6 +1,9 @@
 package com.winters.cleanphotos.domain.usecase
 
 import com.winters.cleanphotos.domain.model.AlbumRules
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
+import com.winters.cleanphotos.domain.model.SwipeSideEffects
+import com.winters.cleanphotos.domain.repository.ReviewRepository
 import com.winters.cleanphotos.domain.model.FiledAlbumCount
 import com.winters.cleanphotos.domain.model.FiledDay
 import com.winters.cleanphotos.domain.model.FilingOutcome
@@ -77,4 +80,25 @@ class UndoFilingUseCase @Inject constructor(private val repository: AlbumReposit
 
 class RequestSystemFavoriteUseCase @Inject constructor(private val repository: AlbumRepository) {
     suspend operator fun invoke(photos: List<PhotoItem>): PhotoOperationResult? = repository.systemFavoriteRequest(photos)
+}
+
+class ObservePendingFilingsUseCase @Inject constructor(private val repository: AlbumRepository) {
+    operator fun invoke(): Flow<List<AppPendingFilingEntry>> = repository.observePendingFilings()
+}
+
+class QueueFilingUseCase @Inject constructor(private val repository: ReviewRepository) {
+    suspend operator fun invoke(
+        photo: PhotoItem,
+        album: PhotoAlbum,
+        removeFavorite: Boolean,
+        effects: SwipeSideEffects,
+    ): PhotoOperationResult = repository.queueFiling(photo, album, removeFavorite, effects)
+}
+
+class CommitPendingFilingsUseCase @Inject constructor(private val repository: AlbumRepository) {
+    suspend operator fun invoke(entries: List<AppPendingFilingEntry>): Int = repository.commitPendingFilings(entries)
+}
+
+class DiscardPendingFilingsUseCase @Inject constructor(private val repository: AlbumRepository) {
+    suspend operator fun invoke() = repository.discardPendingFilings()
 }

@@ -645,9 +645,26 @@ private fun SheetHeader(state: ContactSheetUiState, onBack: () -> Unit, onCircle
             Icon(DarkroomIcons.Back, stringResource(R.string.cd_back), tint = DarkroomColors.Paper, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label.dayNumeral, style = DarkroomText.CountBig, modifier = Modifier.alignByBaseline())
-                Text(label.monthLabel, style = DarkroomText.CountUnit, modifier = Modifier.alignByBaseline())
+            if (state.isAllDays) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.sheet_all_days_title),
+                        style = DarkroomText.TrayTitle.copy(color = DarkroomColors.Paper),
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    if (state.pendingDayCount > 0) {
+                        Text(
+                            pluralStringResource(R.plurals.favorites_days_pending, state.pendingDayCount, state.pendingDayCount),
+                            style = DarkroomText.CountSub,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(label.dayNumeral, style = DarkroomText.CountBig, modifier = Modifier.alignByBaseline())
+                    Text(label.monthLabel, style = DarkroomText.CountUnit, modifier = Modifier.alignByBaseline())
+                }
             }
             Text(
                 if (state.circled.isEmpty()) pluralStringResource(R.plurals.sheet_pending, state.photos.size, state.photos.size)

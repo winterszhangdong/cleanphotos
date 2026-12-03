@@ -52,19 +52,19 @@ class ReviewGestureMathTest {
         assertEquals(0.95f, ReviewGestureMath.dragScale(85f, t), 0.001f)
     }
 
-    @Test fun `决定4_下滑饱和亮度连续变化_过阈值不跳档_上滑不变`() {
+    @Test fun `决定4_上滑饱和亮度连续变化_过阈值不跳档_下滑不变`() {
         var prevS = 1f; var prevB = 1f
         var y = 0f
         while (y <= 200f) {
-            val s = ReviewGestureMath.dragSaturation(y, t)
-            val b = ReviewGestureMath.dragBrightness(y, t)
+            val s = ReviewGestureMath.dragSaturation(-y, t)
+            val b = ReviewGestureMath.dragBrightness(-y, t)
             assertTrue(s <= prevS && prevS - s < 0.02f)
             assertTrue(b <= prevB && prevB - b < 0.02f)
             prevS = s; prevB = b; y += 1f
         }
-        assertEquals(0.35f, ReviewGestureMath.dragSaturation(170f, t), 0.001f)
-        assertEquals(0.55f, ReviewGestureMath.dragBrightness(170f, t), 0.001f)
-        assertEquals(1f, ReviewGestureMath.dragSaturation(-170f, t), 0.001f)
+        assertEquals(0.35f, ReviewGestureMath.dragSaturation(-170f, t), 0.001f)
+        assertEquals(0.55f, ReviewGestureMath.dragBrightness(-170f, t), 0.001f)
+        assertEquals(1f, ReviewGestureMath.dragSaturation(170f, t), 0.001f)
     }
 
     @Test fun `左右翻页进入页亮度 0_7 到 1`() {
@@ -131,5 +131,92 @@ class ReviewGestureMathTest {
         val unknown = ReviewGestureMath.fitSize(null, 3000, 1080f, 2400f)
         assertEquals(1080f, unknown.width, 0.01f)
         assertEquals(2400f, unknown.height, 0.01f)
+    }
+
+    // 下滑横拨切袋：宽 400dp，离边 20dp 处为终点；死区 16dp，基础步长 28dp。
+    private fun dock(dx: Float, startX: Float, start: Int, count: Int = 5) =
+        ReviewGestureMath.dockIndex(dx, startX, 400f, start, count)
+
+    @Test fun `横拨切袋_中间起手_过死区切一格_之后每 28dp 一格`() {
+        assertEquals(0, dock(0f, 200f, 0))
+        assertEquals(0, dock(16f, 200f, 0))
+        assertEquals(1, dock(16.1f, 200f, 0))
+        assertEquals(1, dock(44f, 200f, 0))
+        assertEquals(2, dock(44.1f, 200f, 0))
+        assertEquals(3, dock(100f, 200f, 0))
+        assertEquals(4, dock(100.1f, 200f, 0))
+        assertEquals(4, dock(999f, 200f, 0))
+    }
+
+    @Test fun `横拨切袋_死区内竖直下滑的漂移不换袋`() {
+        for (dx in listOf(-16f, -8f, -0.5f, 0.5f, 8f, 16f)) {
+            assertEquals(2, dock(dx, 200f, 2))
+        }
+    }
+
+    @Test fun `横拨切袋_向左同样切格并夹紧在第 0 格`() {
+        assertEquals(1, dock(-16.1f, 200f, 2))
+        assertEquals(0, dock(-44.1f, 200f, 2))
+        assertEquals(0, dock(-999f, 200f, 2))
+        assertEquals(0, dock(-50f, 200f, 0))
+        assertEquals(4, dock(50f, 200f, 4))
+    }
+
+    @Test fun `横拨切袋_靠右边起手_拖到离边 20dp 处到达最后一格`() {
+        // 右侧只剩 10dp：死区缩到 2dp，4 格压缩到每格 2dp
+        assertEquals(0, dock(2f, 370f, 0))
+        assertEquals(1, dock(3f, 370f, 0))
+        assertEquals(2, dock(5f, 370f, 0))
+        assertEquals(4, dock(10f, 370f, 0))
+        // 往左仍按基础步长
+        assertEquals(0, dock(-16.1f, 370f, 1))
+    }
+
+    @Test fun `横拨切袋_靠左边起手_拖到离边 20dp 处到达第 0 格`() {
+        assertEquals(4, dock(-2f, 30f, 4))
+        assertEquals(3, dock(-3f, 30f, 4))
+        assertEquals(0, dock(-10f, 30f, 4))
+    }
+
+    @Test fun `横拨切袋_起手已在边距内_轻微移动即到头_不出 NaN`() {
+        assertEquals(4, dock(1f, 395f, 0))
+        assertEquals(4, dock(3f, 400f, 0))
+        assertEquals(0, dock(-1f, 5f, 4))
+        assertEquals(0, dock(-1f, 0f, 4))
+        assertEquals(0, dock(0.1f, 395f, 0))
+    }
+
+    // 离边距线不足 1dp 的起点由上一条测试覆盖（轻微移动即到头）。
+    @Test fun `横拨切袋_任意起点拖到离边 20dp 都能到两端`() {
+        val width = 400f
+        for (count in 2..5) for (start in 0 until count) {
+            var x = 0f
+            while (x <= width) {
+                val toRight = width - ReviewGestureMath.DOCK_EDGE_MARGIN_DP - x
+                if (toRight >= 1f && start < count - 1) {
+                    assertEquals("x=$x start=$start count=$count", count - 1, ReviewGestureMath.dockIndex(toRight, x, width, start, count))
+                }
+                val toLeft = ReviewGestureMath.DOCK_EDGE_MARGIN_DP - x
+                if (toLeft <= -1f && start > 0) {
+                    assertEquals("x=$x start=$start count=$count", 0, ReviewGestureMath.dockIndex(toLeft, x, width, start, count))
+                }
+                x += 0.7f
+            }
+        }
+    }
+
+    @Test fun `横拨切袋_往右拨过几格再往回_平滑回到起始格并继续往左`() {
+        assertEquals(4, dock(60f, 200f, 2))
+        assertEquals(3, dock(30f, 200f, 2))
+        assertEquals(2, dock(10f, 200f, 2))
+        assertEquals(2, dock(-10f, 200f, 2))
+        assertEquals(1, dock(-20f, 200f, 2))
+        assertEquals(0, dock(-60f, 200f, 2))
+    }
+
+    @Test fun `横拨切袋_只有一格或没有格时总是 0`() {
+        assertEquals(0, dock(200f, 200f, 0, count = 1))
+        assertEquals(0, dock(-200f, 200f, 0, count = 1))
+        assertEquals(0, dock(50f, 200f, 0, count = 0))
     }
 }

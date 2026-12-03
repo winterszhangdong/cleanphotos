@@ -12,6 +12,12 @@ import com.winters.cleanphotos.data.preferences.UserPreferencesDataSource
 import androidx.datastore.preferences.core.MutablePreferences
 import com.winters.cleanphotos.domain.repository.ReviewRepository
 import androidx.datastore.preferences.core.edit
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
+import com.winters.cleanphotos.domain.model.AlbumRules
+import com.winters.cleanphotos.domain.model.PhotoAlbum
+import com.winters.cleanphotos.domain.model.PhotoOperationFailureReason
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -26,7 +32,8 @@ import javax.inject.Singleton
  * - movePhotoToTrash：快照 wasFavorited → 写入 AppTrashStore → 移除 AppFavoriteStore 条目 → markSeen
  * - restorePhotoFromTrash：读取垃圾桶快照恢复 AppFavoriteStore → 移除 AppTrashStore 条目 → markSeen
  * - restorePhotosFromTrash：批量恢复收藏快照 + 移除 AppTrashStore 条目
- * - deletePhotosPermanently：走系统授权，成功后清理三 Store
+ * - queueFiling：写入待写入相册队列，按入口处理收藏快照，同时标记已看过
+ * - deletePhotosPermanently：走系统授权，成功后清理照片状态
  */
 @Singleton
 class ReviewRepositoryImpl @Inject constructor(
@@ -35,7 +42,52 @@ class ReviewRepositoryImpl @Inject constructor(
     private val appFavoriteStateDataSource: AppFavoriteStateDataSource,
     private val appSeenStateDataSource: AppSeenStateDataSource,
     private val userPreferencesDataSource: UserPreferencesDataSource,
+    private val pendingFilingDataSource: AppPendingFilingDataSource,
 ) : ReviewRepository {
+
+    override suspend fun queueFiling(
+        photo: PhotoItem,
+        album: PhotoAlbum,
+        removeFavorite: Boolean,
+        effects: SwipeSideEffects,
+    ): PhotoOperationResult = pendingFilingDataSource.writeMutex.withLock {
+        require(AlbumRules.isAlbumPath(album.relativePath))
+        editStores { p ->
+            val prior = pendingFilingDataSource.entriesIn(p).firstOrNull { it.photoId == photo.id }
+            val favorite = if (removeFavorite) {
+                appFavoriteStateDataSource.entriesIn(p).firstOrNull { it.photoId == photo.id }
+            } else null
+            val favoritedAt = favorite?.favoritedAt ?: prior?.favoritedAt
+            pendingFilingDataSource.upsertIn(
+                p,
+                AppPendingFilingEntry(
+                    photoId = photo.id,
+                    targetRelativePath = album.relativePath,
+                    targetAlbumName = album.name,
+                    queuedAt = System.currentTimeMillis(),
+                    wasFavorited = favoritedAt != null,
+                    favoritedAt = favoritedAt,
+                ),
+            )
+            if (favorite != null) appFavoriteStateDataSource.removeIn(p, setOf(photo.id))
+            appSeenStateDataSource.markSeenIn(p, setOf(photo.id))
+            applyEffects(p, effects)
+        }
+        PhotoOperationResult.Success
+    }
+
+    override suspend fun undoPendingFiling(photo: PhotoItem): PhotoOperationResult = pendingFilingDataSource.writeMutex.withLock {
+        var removed = false
+        editStores { p ->
+            val entry = pendingFilingDataSource.entriesIn(p).firstOrNull { it.photoId == photo.id } ?: return@editStores
+            if (entry.wasFavorited) {
+                appFavoriteStateDataSource.upsertIn(p, mapOf(photo.id to requireNotNull(entry.favoritedAt)))
+            }
+            pendingFilingDataSource.removeIn(p, setOf(photo.id))
+            removed = true
+        }
+        if (removed) PhotoOperationResult.Success else PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
+    }
 
     /**
      * 收藏照片。写入 AppFavoriteStore + 标记已看过（一次写入），直接返回 Success。
@@ -156,7 +208,7 @@ class ReviewRepositoryImpl @Inject constructor(
         if (effects.countSwipe) userPreferencesDataSource.incrementSwipeActionCountIn(p)
     }
 
-    /** 收藏 / 看过 / 垃圾桶三个数据源共用同一个 DataStore：一次操作的所有改动合成一次 edit。 */
+    /** 照片状态数据源共用同一个 DataStore：一次操作的所有改动合成一次 edit。 */
     private suspend fun editStores(block: (MutablePreferences) -> Unit) {
         appTrashStateDataSource.dataStore.edit { block(it) }
     }
@@ -164,7 +216,7 @@ class ReviewRepositoryImpl @Inject constructor(
     /**
      * 永久删除照片。
      * 继续使用系统授权流程（MediaStore.createDeleteRequest）。
-     * 成功后清理三 Store。
+     * 成功后清理照片状态。
      */
     override suspend fun deletePhotosPermanently(photos: List<PhotoItem>): PhotoOperationResult {
         // createDeleteRequest / delete 是 binder 调用，整段放进 IO
@@ -188,5 +240,6 @@ class ReviewRepositoryImpl @Inject constructor(
         appFavoriteStateDataSource.removeIn(p, photoIds)
         appSeenStateDataSource.removeIn(p, photoIds)
         appTrashStateDataSource.removeIn(p, photoIds)
+        pendingFilingDataSource.removeIn(p, photoIds)
     }
 }

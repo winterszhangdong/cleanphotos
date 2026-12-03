@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.winters.cleanphotos.core.design.plainClickable
+import com.winters.cleanphotos.core.navigation.NavRoutes
 import com.winters.cleanphotos.core.design.blockTouchesBelow
 import com.winters.cleanphotos.core.design.rememberPhotoGridState
 import com.winters.cleanphotos.feature.allphotos.PHOTO_GRID_COLUMNS
@@ -93,6 +97,25 @@ fun FavoritesScreen(
                                     style = DarkroomText.CountSub,
                                     maxLines = 1,
                                     modifier = Modifier.padding(start = Dimens.CountSubGap),
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (uiState.sections.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(DarkroomColors.Paper)
+                                    .plainClickable { onOpenDay(NavRoutes.CONTACT_SHEET_ALL_DAYS) }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.favorites_organize_all),
+                                    style = DarkroomText.Button13.copy(color = DarkroomColors.Room),
+                                    maxLines = 1,
                                 )
                             }
                         }

@@ -79,6 +79,10 @@ enum QuotaConsumeOutcome: Equatable, Sendable {
 
 /// iOS「温和 B」免费额度与买断判定纯函数。
 enum CleanupQuotaRules {
+    static func reviewCost(_ outcome: ReviewOutcome) -> Int {
+        outcome == .unfavorited ? 0 : 1
+    }
+
     static let welcomeLimit = 200
     static let dailyLimit = 15
 

@@ -7,9 +7,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.winters.cleanphotos.core.coroutines.DefaultDispatcher
 import com.winters.cleanphotos.core.coroutines.UptimeClock
-import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.util.DayDisplay
+import com.winters.cleanphotos.domain.model.AlbumRules
 import com.winters.cleanphotos.domain.model.CompressVideoPlan
+import com.winters.cleanphotos.domain.model.FilingRecord
+import com.winters.cleanphotos.domain.model.PhotoAlbum
+import com.winters.cleanphotos.domain.model.ReviewDockRules
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
+import com.winters.cleanphotos.domain.usecase.BuildAlbumsUseCase
+import com.winters.cleanphotos.domain.usecase.ObserveFilingLogUseCase
+import com.winters.cleanphotos.domain.usecase.ObservePendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.QueueFilingUseCase
 import com.winters.cleanphotos.domain.model.PhotoAction
 import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoFilterMode
@@ -96,6 +104,10 @@ class ReviewViewModel @Inject constructor(
     private val uptimeClock: UptimeClock,
     @DefaultDispatcher computeDispatcher: CoroutineDispatcher,
     private val savedStateHandle: SavedStateHandle,
+    private val queueFiling: QueueFilingUseCase,
+    observePendingFilings: ObservePendingFilingsUseCase,
+    observeFilingLog: ObserveFilingLogUseCase,
+    buildAlbums: BuildAlbumsUseCase,
 ) : ViewModel() {
 
     /** 会话核心状态，所有修改都在主线程同步完成。 */
@@ -119,6 +131,9 @@ class ReviewViewModel @Inject constructor(
         val restoreEpoch: Long = 0,
         /** 「随机一天」单日会话上下文。 */
         val randomDay: RandomDayContext? = null,
+        val defaultDropTarget: ReviewDropTarget = ReviewDropTarget.Favorite,
+        val recentAlbums: List<PhotoAlbum> = emptyList(),
+        val newAlbums: List<PhotoAlbum> = emptyList(),
     )
 
     private val core = MutableStateFlow(Core())
@@ -145,13 +160,43 @@ class ReviewViewModel @Inject constructor(
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
 
+    private val libraryState = observeLibraryDayStateUseCase()
+        .onStart { emit(EMPTY_LIBRARY) }.catch { emit(EMPTY_LIBRARY) }
+        .flowOn(computeDispatcher)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, EMPTY_LIBRARY)
+
+    private data class DockLibrary(
+        val albums: List<PhotoAlbum>,
+        val log: List<FilingRecord>,
+        val dayPaths: Map<String, Set<String>>,
+    )
+
+    private val dockLibrary = combine(
+        libraryState.map { state -> state.libraryPhotos.filterNot { it.id in state.trashedIds } }.distinctUntilChanged(),
+        observeFilingLog(),
+        observePendingFilings().map { entries ->
+            entries.distinctBy { it.targetRelativePath }.map {
+                PhotoAlbum(it.targetRelativePath, it.targetAlbumName, 0, emptyList())
+            }
+        }.distinctUntilChanged(),
+    ) { photos, log, stagedAlbums ->
+        val albums = buildAlbums(photos, log)
+        val dayPaths = HashMap<String, MutableSet<String>>()
+        for (photo in photos) {
+            val path = photo.relativePath ?: continue
+            if (AlbumRules.isAlbumPath(path)) dayPaths.getOrPut(photo.dateGroup, ::HashSet).add(path)
+        }
+        DockLibrary((albums + stagedAlbums).distinctBy { it.relativePath }, log, dayPaths)
+    }.onStart { emit(DockLibrary(emptyList(), emptyList(), emptyMap())) }
+
     val uiState: StateFlow<ReviewUiState> = combine(
         combine(
             core,
-            observeLibraryDayStateUseCase().onStart { emit(EMPTY_LIBRARY) }.catch { emit(EMPTY_LIBRARY) },
+            libraryState,
+            dockLibrary,
             observeTutorialStateUseCase().onStart { emit(true) }.catch { emit(true) },
-        ) { c, library, tutorialSeen ->
-            reuseUnchanged(buildUiState(c, library, tutorialSeen))
+        ) { c, library, dock, tutorialSeen ->
+            reuseUnchanged(buildUiState(c, library, dock, tutorialSeen))
         }
             // 序列、进度、小结和上游的全库 combine 都不在主线程算：一次滑动会连锁触发好几轮，正好压在离场动画里。
             // UI 不等这里——上下滑 / 翻页由 act() 同步返回的 key 在同一帧切换
@@ -254,11 +299,13 @@ class ReviewViewModel @Inject constructor(
     }
 
     /** 携带入口页的排序、过滤和 scope。旋转屏幕时 ViewModel 存活，不重复初始化。 */
-    fun initialize(photoId: Long, sortOrder: String, filterMode: String, scope: String, unseenOnly: Boolean = false) {
+    fun initialize(photoId: Long, sortOrder: String, filterMode: String, scope: String, unseenOnly: Boolean = false,
+        unfiledOnly: Boolean = savedStateHandle.get<Boolean>("unfiledOnly") ?: false,
+    ) {
         if (initialized) return
         initialized = true
         val reviewScope = ReviewScope.valueOf(scope)
-        core.update { it.copy(scope = reviewScope) }
+        core.update { it.copy(scope = reviewScope, defaultDropTarget = ReviewDockRules.firstTarget(reviewScope)) }
         viewModelScope.launch {
             try {
                 // 进程重建：从上次正在看的照片开始；它已被处理 / 不在列表里时由 UseCase 就近选一张
@@ -270,6 +317,7 @@ class ReviewViewModel @Inject constructor(
                     PhotoFilterMode.valueOf(filterMode),
                     reviewScope,
                     unseenOnly,
+                    unfiledOnly,
                 )
                 val start = session.photos[session.currentIndex]
                 core.update {
@@ -319,17 +367,37 @@ class ReviewViewModel @Inject constructor(
         viewModelScope.launch { runCatchingNonCancel { markPhotoSeenUseCase(start.id) } }
     }
 
-    /** 上滑：AllPhotos 收藏 / Favorites 取消收藏。返回切到的页 key（null 表示会话结束）。 */
-    fun onSwipeUp(photoId: Long): String? {
-        val type = when (core.value.scope) {
-            ReviewScope.AllPhotos -> PhotoActionType.Favorite
-            ReviewScope.Favorites -> PhotoActionType.Unfavorite
-        }
-        return act(photoId, type)
+    /** 上滑移入垃圾桶，返回切到的页 key。 */
+    fun onSwipeUp(photoId: Long): String? = act(photoId, PhotoActionType.MoveToTrash)
+
+    /** 直下滑收入默认袋。横移选袋时由 UI 传入明确目标；「更多」由 UI 打开面板。 */
+    fun onSwipeDown(photoId: Long): String? = dropPhoto(photoId, core.value.defaultDropTarget)
+
+    fun dropPhoto(photoId: Long, target: ReviewDropTarget): String? = when (target) {
+        ReviewDropTarget.Favorite -> act(photoId, PhotoActionType.Favorite)
+        ReviewDropTarget.Unfavorite -> act(photoId, PhotoActionType.Unfavorite)
+        is ReviewDropTarget.Album -> act(photoId, PhotoActionType.FileToAlbum, target.album)
+        ReviewDropTarget.More -> error("更多不是归档目标")
     }
 
-    /** 下滑：移到垃圾桶。 */
-    fun onSwipeDown(photoId: Long): String? = act(photoId, PhotoActionType.MoveToTrash)
+    fun fileCurrentToAlbum(album: PhotoAlbum): String? =
+        photoIdOf(core.value.currentKey)?.let { dropPhoto(it, ReviewDropTarget.Album(album)) }
+
+    fun selectDefaultTarget(target: ReviewDropTarget) = core.update {
+        require(target == ReviewDockRules.firstTarget(it.scope) || target is ReviewDropTarget.Album)
+        it.copy(defaultDropTarget = target)
+    }
+
+    /** 实际文件夹等到首页写入时由 MediaStore 创建。 */
+    fun createAlbum(name: String, fileCurrent: Boolean = false): String? {
+        require(AlbumRules.isValidName(name))
+        val album = AlbumRules.existingFor(name, uiState.value.allAlbums + core.value.newAlbums)
+            ?: PhotoAlbum(AlbumRules.pathFor(name), name.trim(), 0, emptyList()).also { fresh ->
+                core.update { it.copy(newAlbums = it.newAlbums + fresh) }
+            }
+        selectDefaultTarget(ReviewDropTarget.Album(album))
+        return if (fileCurrent) fileCurrentToAlbum(album) else null
+    }
 
     /** 左右翻页落定（或点小结「下一天」）。 */
     fun onPageSettled(key: String) {
@@ -407,7 +475,7 @@ class ReviewViewModel @Inject constructor(
         return key
     }
 
-    /** 撤回条 4 秒到时。 */
+    /** 撤回条到时。 */
     fun onUndoExpired(seq: Long) {
         core.update { if (it.undo?.seq == seq) it.copy(undo = null) else it }
     }
@@ -441,7 +509,7 @@ class ReviewViewModel @Inject constructor(
 
     // —— 内部 ——
 
-    private fun act(photoId: Long, type: PhotoActionType): String? {
+    private fun act(photoId: Long, type: PhotoActionType, album: PhotoAlbum? = null): String? {
         val c = core.value
         val ledger = c.ledger ?: return null
         if (photoId in c.removed) return null
@@ -455,13 +523,22 @@ class ReviewViewModel @Inject constructor(
         if (summaryDay != null) newLedger = newLedger.markSummarized(summaryDay)
         val version = nextVersion++
         val undo = UndoInfo(
-            ++undoSeq, photo, type, undoTitle(type), undoSubtitle(ledger, photo, type),
-            version, uptimeClock.uptimeMillis() + MotionDurations.UNDO_COUNTDOWN,
+            ++undoSeq, photo, type, undoTitle(type, album), undoSubtitle(ledger, photo, type),
+            version, uptimeClock.uptimeMillis() + REVIEW_UNDO_DURATION_MS,
         )
+        val nextDefaultTarget = when (type) {
+            PhotoActionType.FileToAlbum -> ReviewDropTarget.Album(requireNotNull(album))
+            PhotoActionType.Favorite -> ReviewDropTarget.Favorite
+            PhotoActionType.Unfavorite -> ReviewDropTarget.Unfavorite
+            PhotoActionType.MoveToTrash -> c.defaultDropTarget
+        }
         core.value = c.copy(
             ledger = newLedger, removed = c.removed + photoId, currentKey = next?.key,
             activeSummaryDay = summaryDay, undo = undo,
             photoVersion = c.photoVersion + (photoId to version),
+            defaultDropTarget = nextDefaultTarget,
+            recentAlbums = if (album == null) c.recentAlbums else
+                (listOf(album) + c.recentAlbums.filterNot { it.relativePath == album.relativePath }).take(3),
         )
         val nextPhotoId = (next as? ReviewPage.Photo)?.photo?.id
         dismissTutorial()
@@ -472,6 +549,7 @@ class ReviewViewModel @Inject constructor(
                 when (type) {
                     PhotoActionType.Favorite -> favoritePhotoUseCase(photo, effects)
                     PhotoActionType.Unfavorite -> removeFavoritePhotoUseCase(photo, effects)
+                    PhotoActionType.FileToAlbum -> queueFiling(photo, requireNotNull(album), c.scope == ReviewScope.Favorites, effects)
                     PhotoActionType.MoveToTrash -> movePhotoToTrashUseCase(photo, effects)
                 }
             }
@@ -572,6 +650,7 @@ class ReviewViewModel @Inject constructor(
     private fun buildUiState(
         c: Core,
         library: LibraryDayState,
+        dock: DockLibrary,
         tutorialSeen: Boolean,
     ): ReviewUiState {
         val ledger = c.ledger
@@ -595,7 +674,16 @@ class ReviewViewModel @Inject constructor(
                 )
             }
         }
+        val allAlbums = (dock.albums + c.newAlbums).distinctBy { it.relativePath }
+        val dayKey = photoIdOf(c.currentKey)?.let { ledger?.photo(it)?.dateGroup }
+        val selectedAlbum = (c.defaultDropTarget as? ReviewDropTarget.Album)?.album
+        val pinned = listOfNotNull(selectedAlbum) + c.recentAlbums
         return ReviewUiState(
+            allAlbums = allAlbums,
+            defaultDropTarget = c.defaultDropTarget,
+            dockTargets = ReviewDockRules.targets(
+                allAlbums, pinned, dayKey, dock.log, c.scope, dock.dayPaths[dayKey].orEmpty(),
+            ),
             isLoading = c.loading,
             scope = c.scope,
             pages = pages,
@@ -649,7 +737,7 @@ class ReviewViewModel @Inject constructor(
                     UiText.Bytes(event.outputBytes),
                 ),
                 version = version,
-                deadlineUptimeMillis = uptimeClock.uptimeMillis() + MotionDurations.UNDO_COUNTDOWN,
+                deadlineUptimeMillis = uptimeClock.uptimeMillis() + REVIEW_UNDO_DURATION_MS,
                 keepPage = true,
             )
             core.value = c.copy(
@@ -663,9 +751,10 @@ class ReviewViewModel @Inject constructor(
         }
     }
 
-    private fun undoTitle(type: PhotoActionType) = when (type) {
+    private fun undoTitle(type: PhotoActionType, album: PhotoAlbum?) = when (type) {
         PhotoActionType.Favorite -> UiText.Res(R.string.undo_favorited)
         PhotoActionType.Unfavorite -> UiText.Res(R.string.undo_unfavorited)
+        PhotoActionType.FileToAlbum -> UiText.Plural(R.plurals.sheet_undo_filed, 1, listOf(1, requireNotNull(album).name))
         PhotoActionType.MoveToTrash -> UiText.Res(R.string.undo_trashed)
     }
 
@@ -685,12 +774,14 @@ class ReviewViewModel @Inject constructor(
             PhotoOperationFailureReason.PermissionDenied -> when (type) {
                 PhotoActionType.Favorite -> R.string.fail_permission_favorite
                 PhotoActionType.Unfavorite -> R.string.fail_permission_unfavorite
+                PhotoActionType.FileToAlbum -> R.string.fail_permission
                 PhotoActionType.MoveToTrash -> R.string.fail_permission_trash
             }
             PhotoOperationFailureReason.UserCancelled -> return null
             PhotoOperationFailureReason.MediaStoreFailed -> when (type) {
                 PhotoActionType.Favorite -> R.string.fail_favorite
                 PhotoActionType.Unfavorite -> R.string.fail_unfavorite
+                PhotoActionType.FileToAlbum -> R.string.fail_generic
                 PhotoActionType.MoveToTrash -> R.string.fail_trash
             }
             PhotoOperationFailureReason.WritePermissionRequired -> R.string.fail_permission
@@ -711,6 +802,7 @@ class ReviewViewModel @Inject constructor(
         private fun outcomeOf(type: PhotoActionType) = when (type) {
             PhotoActionType.Favorite -> ReviewOutcome.Favorited
             PhotoActionType.Unfavorite -> ReviewOutcome.Unfavorited
+            PhotoActionType.FileToAlbum -> ReviewOutcome.Filed
             PhotoActionType.MoveToTrash -> ReviewOutcome.Trashed
         }
     }

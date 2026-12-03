@@ -1,10 +1,13 @@
 package com.winters.cleanphotos.domain.repository
 
+import com.winters.cleanphotos.domain.model.PhotoAlbum
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PhotoOperationResult
 import com.winters.cleanphotos.domain.model.SwipeSideEffects
 
 interface ReviewRepository {
+    suspend fun queueFiling(photo: PhotoItem, album: PhotoAlbum, removeFavorite: Boolean, effects: SwipeSideEffects): PhotoOperationResult
+    suspend fun undoPendingFiling(photo: PhotoItem): PhotoOperationResult
     /** [effects]：清理页滑动附带的看过 / 计数写入，和操作在同一次写入里完成（失败则都不写）。 */
     suspend fun favoritePhoto(photo: PhotoItem, effects: SwipeSideEffects = SwipeSideEffects.None): PhotoOperationResult
     suspend fun removeFavorite(photo: PhotoItem, effects: SwipeSideEffects = SwipeSideEffects.None): PhotoOperationResult

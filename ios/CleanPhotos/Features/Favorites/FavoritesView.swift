@@ -3,6 +3,12 @@ import Photos
 
 private struct SheetDay: Identifiable {
     let id: String
+    let dayId: String?
+
+    init(dayId: String?) {
+        self.id = dayId ?? "__all__"
+        self.dayId = dayId
+    }
 }
 
 struct FavoritesView: View {
@@ -11,7 +17,7 @@ struct FavoritesView: View {
     @Binding var reviewLaunch: ReviewLaunch?
     /// 空状态「去清理」：回到照片页（Android onNavigateBack）。
     var onGoReview: () -> Void = {}
-    @StateObject private var filingLog = FilingLog()
+    @StateObject private var filingLog = FilingLog.shared
     @State private var sheetDay: SheetDay?
     @State private var expandedFiled: String?
     @State private var initialIDs: Set<String> = []
@@ -58,7 +64,7 @@ struct FavoritesView: View {
                         reviewLaunch = ReviewLaunch(scope: .favorites, startPhotoId: id, dayId: nil)
                     },
                     onOpenSheet: { dayId in
-                        sheetDay = SheetDay(id: dayId)
+                        sheetDay = SheetDay(dayId: dayId)
                     },
                     onToggleFiled: { dayKey in
                         expandedFiled = expandedFiled == dayKey ? nil : dayKey
@@ -96,12 +102,12 @@ struct FavoritesView: View {
             if (note.object as? String) == "close" {
                 sheetDay = nil
             } else if let id = library.favoriteSections.first?.days.first?.id {
-                sheetDay = SheetDay(id: id)
+                sheetDay = SheetDay(dayId: id)
             }
         }
         .fullScreenCover(item: $sheetDay) { day in
             ContactSheetScreen(
-                dayId: day.id,
+                dayId: day.dayId,
                 filingLog: filingLog,
                 onClose: { sheetDay = nil },
                 onEdgeBack: {
@@ -150,6 +156,28 @@ struct FavoritesView: View {
                 }
             }
             Spacer()
+            if pendingDays > 0 {
+                Button {
+                    sheetDay = SheetDay(dayId: nil)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(uiImage: DarkroomIcons.filmMiniTemplate())
+                            .renderingMode(.template)
+                            .foregroundStyle(DarkroomColors.room)
+                        Text(L10n.string("favorites_organize_all", locale: language.effectiveLocale))
+                            .font(Font.custom("NotoSansSC-SemiBold", size: 13))
+                            .foregroundStyle(DarkroomColors.room)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(DarkroomColors.paper, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("favorites-organize-all")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)

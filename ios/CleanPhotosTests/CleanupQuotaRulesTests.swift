@@ -225,3 +225,18 @@ final class CleanupQuotaRulesTests: XCTestCase {
         XCTAssertEqual(CleanupQuotaRules.dayKey(for: date, calendar: cal), "2026-03-05")
     }
 }
+
+extension CleanupQuotaRulesTests {
+    func testReviewFilingConsumesAndRefundsOneWhileUnfavoriteCostsNothing() {
+        let day = "2026-12-03"
+        let original = CleanupQuotaLedger()
+        let count = CleanupQuotaRules.reviewCost(.filed)
+        guard case .allowed(let charged, let refund) = CleanupQuotaRules.consume(
+            count: count, from: original, todayKey: day, isUnlocked: false
+        ) else { return XCTFail("Filing should be allowed") }
+        XCTAssertEqual(charged.welcomeRemaining, original.welcomeRemaining - 1)
+        XCTAssertEqual(charged.totalOrganized, 1)
+        XCTAssertEqual(CleanupQuotaRules.refund(refund, to: charged, todayKey: day).welcomeRemaining, original.welcomeRemaining)
+        XCTAssertEqual(CleanupQuotaRules.reviewCost(.unfavorited), 0)
+    }
+}

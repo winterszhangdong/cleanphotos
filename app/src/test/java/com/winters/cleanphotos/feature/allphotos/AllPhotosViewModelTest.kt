@@ -1,5 +1,14 @@
 package com.winters.cleanphotos.feature.allphotos
 
+import com.winters.cleanphotos.domain.model.SystemMediaActionType
+import com.winters.cleanphotos.domain.model.PhotoOperationResult
+import com.winters.cleanphotos.domain.model.SystemMediaActionRequest
+import com.winters.cleanphotos.fake.FakeAlbumRepository
+import com.winters.cleanphotos.domain.usecase.ObservePendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.CommitPendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.DiscardPendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.PrepareAlbumMoveUseCase
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.coroutines.UptimeClock
 import com.winters.cleanphotos.core.text.UiText
@@ -159,9 +168,14 @@ class AllPhotosViewModelTest {
             videoCompressController = fakeCompressController,
             uptimeClock = UptimeClock { now },
             computeDispatcher = testDispatcher,
+            observePendingFilings = ObservePendingFilingsUseCase(fakeAlbumRepository),
+            prepareAlbumMove = PrepareAlbumMoveUseCase(fakeAlbumRepository),
+            commitPendingFilings = CommitPendingFilingsUseCase(fakeAlbumRepository),
+            discardPendingFilings = DiscardPendingFilingsUseCase(fakeAlbumRepository),
         )
     }
 
+    private val fakeAlbumRepository = FakeAlbumRepository()
     private val fakeReviewRepository = FakeReviewRepository()
 
     // ====== 多选 ======
@@ -865,12 +879,14 @@ class AllPhotosViewModelTest {
             fakePhotoRepository,
             SortPhotosUseCase(),
             FilterPhotosUseCase(mockSeenDataSource),
+            ObservePendingFilingsUseCase(fakeAlbumRepository),
         ).invoke(
             startPhotoId = gridOrder.first(),
             sortOrder = state.reviewSortOrder,
             filterMode = state.scope.toFilterMode(),
             scope = ReviewScope.AllPhotos,
             unseenOnly = state.unseenOnly,
+            unfiledOnly = state.unfiledOnly,
         )
         assertEquals(gridOrder, session.photos.map { it.id })
     }
@@ -957,6 +973,113 @@ class AllPhotosViewModelTest {
         vm.onConfirmBatchCompress(pickedVideos, CompressVideoPlan.Preset.Compact)
         assertFalse(vm.selection.value.isSelecting)
         assertEquals(listOf(listOf(3L, 2L) to CompressVideoPlan.Preset.Compact), fakeCompressController.batches)
+    }
+
+    @Test
+    fun `未归档和未看叠加_相似忽略两项_清理会话沿用筛选`() = runTest(testDispatcher) {
+        val camera = TestPhotoData.createTestPhoto(1).copy(relativePath = "DCIM/Camera/")
+        fakePhotoRepository.setPhotos(listOf(
+            camera, camera.copy(id = 2), camera.copy(id = 3),
+            camera.copy(id = 4, relativePath = "Pictures/旅行/"),
+        ))
+        mockSeenDataSource.markSeen(2L)
+        fakeAlbumRepository.pendingFilings.value = listOf(AppPendingFilingEntry(3, "Pictures/旅行/", "旅行", 1))
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.onShowUnfiledChanged(true)
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.visibleCount)
+        vm.onShowUnseenChanged(true)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.visibleCount)
+        assertReviewMatchesGrid(vm)
+        vm.onScopeChanged(LibraryScope.Similar)
+        advanceUntilIdle()
+        assertEquals(4, vm.uiState.value.visibleCount)
+        assertTrue(vm.uiState.value.showFilterIndicator)
+    }
+
+    @Test
+    fun `批量写入等所有授权_拒绝保留队列_重试只清成功条目`() = runTest(testDispatcher) {
+        val one = TestPhotoData.createTestPhoto(1).copy(relativePath = "DCIM/Camera/")
+        val two = one.copy(id = 2)
+        fakePhotoRepository.setPhotos(listOf(one, two))
+        val first = AppPendingFilingEntry(1, "Pictures/A/", "A", 1)
+        val second = AppPendingFilingEntry(2, "Pictures/B/", "B", 2)
+        fakeAlbumRepository.pendingFilings.value = listOf(first, second)
+        fun approval(photo: PhotoItem, remaining: List<PhotoItem> = emptyList()) =
+            PhotoOperationResult.NeedSystemApproval(
+                SystemMediaActionRequest(listOf(photo), SystemMediaActionType.MoveToAlbum, "token", mockk(), remaining),
+            )
+        fakeAlbumRepository.prepareQueue = listOf(approval(one, listOf(two)), approval(two), PhotoOperationResult.Success)
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.pendingFilingEffects.test {
+            vm.onCommitPendingFilings()
+            assertTrue(awaitItem() is PendingFilingEffect.LaunchSystemAction)
+            vm.onPendingFilingApprovalResult(true)
+            assertTrue(awaitItem() is PendingFilingEffect.LaunchSystemAction)
+            assertTrue(fakeAlbumRepository.committed.isEmpty())
+            vm.onPendingFilingApprovalResult(false)
+            advanceUntilIdle()
+            assertEquals(listOf(first, second), vm.uiState.value.pendingFilings)
+            assertFalse(vm.uiState.value.committingPendingFilings)
+
+            fakeAlbumRepository.failIds = setOf(2L)
+            vm.onCommitPendingFilings()
+            advanceUntilIdle()
+            assertEquals(listOf(listOf(first, second)), fakeAlbumRepository.committed)
+            assertEquals(listOf(second), vm.uiState.value.pendingFilings)
+            assertTrue(vm.uiState.value.pendingFilingMessage != null)
+        }
+    }
+
+    @Test
+    fun `放弃待写入_清空队列_待写入的照片回到只看未归档里`() = runTest(testDispatcher) {
+        val camera = TestPhotoData.createTestPhoto(1).copy(relativePath = "DCIM/Camera/")
+        fakePhotoRepository.setPhotos(listOf(camera, camera.copy(id = 2)))
+        fakeAlbumRepository.pendingFilings.value = listOf(AppPendingFilingEntry(2, "Pictures/A/", "A", 1))
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.onShowUnfiledChanged(true)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.visibleCount)
+
+        vm.onDiscardPendingFilings()
+        advanceUntilIdle()
+        assertEquals(1, fakeAlbumRepository.discardCalls)
+        assertTrue(vm.uiState.value.pendingFilings.isEmpty())
+        assertEquals(2, vm.uiState.value.visibleCount)
+        assertTrue(fakeAlbumRepository.committed.isEmpty())
+    }
+
+    @Test
+    fun `写入进行中不能放弃_队列为空时放弃不调用仓库`() = runTest(testDispatcher) {
+        val one = TestPhotoData.createTestPhoto(1).copy(relativePath = "DCIM/Camera/")
+        fakePhotoRepository.setPhotos(listOf(one))
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.onDiscardPendingFilings()
+        advanceUntilIdle()
+        assertEquals(0, fakeAlbumRepository.discardCalls)
+
+        val entry = AppPendingFilingEntry(1, "Pictures/A/", "A", 1)
+        fakeAlbumRepository.pendingFilings.value = listOf(entry)
+        fakeAlbumRepository.prepareResult = PhotoOperationResult.NeedSystemApproval(
+            SystemMediaActionRequest(listOf(one), SystemMediaActionType.MoveToAlbum, "token", mockk(), emptyList()),
+        )
+        advanceUntilIdle()
+        vm.pendingFilingEffects.test {
+            vm.onCommitPendingFilings()
+            assertTrue(awaitItem() is PendingFilingEffect.LaunchSystemAction)
+            assertTrue(vm.uiState.value.committingPendingFilings)
+            vm.onDiscardPendingFilings()
+            advanceUntilIdle()
+            assertEquals(0, fakeAlbumRepository.discardCalls)
+            assertEquals(listOf(entry), vm.uiState.value.pendingFilings)
+            vm.onPendingFilingApprovalResult(false)
+            advanceUntilIdle()
+        }
     }
 }
 

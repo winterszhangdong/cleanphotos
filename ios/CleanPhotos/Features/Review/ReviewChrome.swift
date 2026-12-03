@@ -24,6 +24,7 @@ struct ReviewProgressBar: View {
                     switch s {
                     case .favorited: ctx.fill(Path(r), with: .color(DarkroomColors.amber))
                     case .unfavorited: ctx.fill(Path(r), with: .color(DarkroomColors.amber.opacity(0.4)))
+                    case .filed: ctx.fill(Path(r), with: .color(DarkroomColors.kraftHigh))
                     case .trashed: ctx.fill(Path(r), with: .color(DarkroomColors.fadeDeep))
                     case .kept: ctx.fill(Path(r), with: .color(Self.kept))
                     default: break
@@ -50,6 +51,8 @@ struct ReviewProgressBar: View {
                     ctx.fill(rr, with: .color(Self.kept))
                 case .favorited:
                     ctx.fill(rr, with: .color(DarkroomColors.amber))
+                case .filed:
+                    ctx.fill(rr, with: .color(DarkroomColors.kraftHigh))
                 case .trashed:
                     ctx.fill(rr, with: .color(DarkroomColors.fadeDeep))
                 case .unfavorited:

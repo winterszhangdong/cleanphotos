@@ -226,3 +226,22 @@ final class ContactSheetRulesTests: XCTestCase {
         ))
     }
 }
+
+extension ContactSheetRulesTests {
+    func testAllPendingIncludesEveryDayAndSortsOldestFirst() {
+        let photos = [
+            (id: "late", day: "2026-12-02", date: Date(timeIntervalSince1970: 300)),
+            (id: "b", day: "2026-12-01", date: Date(timeIntervalSince1970: 100)),
+            (id: "a", day: "2026-12-01", date: Date(timeIntervalSince1970: 100))
+        ]
+        func pending(_ day: String?) -> [String] {
+            photos.filter { ContactSheetPendingRules.includes(dayKey: $0.day, in: day) }
+                .sorted {
+                    ContactSheetPendingRules.precedes(date: $0.date, id: $0.id, otherDate: $1.date, otherId: $1.id)
+                }.map(\.id)
+        }
+        XCTAssertEqual(pending(nil), ["a", "b", "late"])
+        XCTAssertEqual(pending("2026-12-02"), ["late"])
+        XCTAssertEqual(pending("2026-12-03"), [])
+    }
+}

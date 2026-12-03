@@ -173,6 +173,16 @@ class DayReviewUseCasesTest {
         assertEquals(MonthDayState.Empty, s.month.days[0])
     }
 
+    @Test fun summary_counts_filed_separately_from_kept() {
+        val ledger = ledgerAllTouchedDay21().recordOutcome(4L, ReviewOutcome.Filed)
+        val summary = BuildDaySummaryUseCase(BuildMonthProgressUseCase())(
+            ledger, DayKey.of(sep21), session, emptySet(), emptySet(), today,
+        )
+        assertEquals(1, summary.filedCount)
+        assertEquals(2, summary.keptCount)
+        assertEquals(ReviewOutcome.Filed, summary.previews.first { it.photo.id == 4L }.outcome)
+    }
+
     @Test fun summary_previews_capped_at_8_and_last_day_has_no_next() {
         val ten = ReviewLedger((1L..10L).map { photo(it, sep21) })
         val s = BuildDaySummaryUseCase(BuildMonthProgressUseCase())(ten, DayKey.of(sep21), ten.orderedPhotos, emptySet(), emptySet(), today)

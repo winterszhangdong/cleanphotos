@@ -17,7 +17,8 @@ class UndoPhotoActionUseCaseTest {
         val useCase = UndoPhotoActionUseCase(
             FavoritePhotoUseCase(repo),
             RemoveFavoritePhotoUseCase(repo),
-            RestorePhotoFromTrashUseCase(repo)
+            RestorePhotoFromTrashUseCase(repo),
+            repo,
         )
         val action = PhotoAction(TestPhotoData.createTestPhoto(), PhotoActionType.Favorite, 0, System.currentTimeMillis())
         assertTrue(useCase(action) is PhotoOperationResult.Success)
@@ -30,7 +31,8 @@ class UndoPhotoActionUseCaseTest {
         val useCase = UndoPhotoActionUseCase(
             FavoritePhotoUseCase(repo),
             RemoveFavoritePhotoUseCase(repo),
-            RestorePhotoFromTrashUseCase(repo)
+            RestorePhotoFromTrashUseCase(repo),
+            repo,
         )
         val action = PhotoAction(TestPhotoData.createTestPhoto(), PhotoActionType.Unfavorite, 0, System.currentTimeMillis())
         assertTrue(useCase(action) is PhotoOperationResult.Success)
@@ -43,7 +45,8 @@ class UndoPhotoActionUseCaseTest {
         val useCase = UndoPhotoActionUseCase(
             FavoritePhotoUseCase(repo),
             RemoveFavoritePhotoUseCase(repo),
-            RestorePhotoFromTrashUseCase(repo)
+            RestorePhotoFromTrashUseCase(repo),
+            repo,
         )
         val action = PhotoAction(TestPhotoData.createTestPhoto(), PhotoActionType.MoveToTrash, 0, System.currentTimeMillis())
         assertTrue(useCase(action) is PhotoOperationResult.Success)

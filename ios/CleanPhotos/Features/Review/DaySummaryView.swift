@@ -148,6 +148,7 @@ struct DaySummaryView: View {
         let parts: [(Int, Color, Bool)] = [
             (s.favorited, DarkroomColors.amber, false),
             (s.unfavorited, DarkroomColors.amber, true),
+            (s.filed, DarkroomColors.kraftHigh, false),
             (s.trashed, DarkroomColors.fade, false),
             (s.kept, DarkroomColors.paper.opacity(0.7), false),
         ].filter { $0.0 > 0 }
@@ -174,8 +175,9 @@ struct DaySummaryView: View {
     /// Android Stats：收藏（有取消收藏且收藏为 0 时不显示）/ 取消收藏（> 0 才显示，琥珀 70%）/ 移走 + 「释放 X」/ 保留。
     private func stats(ms: Double) -> some View {
         var cols: [(Int, String, Color, String?)] = []
-        if summary.favorited > 0 || summary.unfavorited == 0 { cols.append((summary.favorited, "stat_favorited", DarkroomColors.amber, nil)) }
+        if summary.favorited > 0 || (summary.unfavorited == 0 && summary.filed == 0) { cols.append((summary.favorited, "stat_favorited", DarkroomColors.amber, nil)) }
         if summary.unfavorited > 0 { cols.append((summary.unfavorited, "stat_unfavorited", DarkroomColors.amber.opacity(0.7), nil)) }
+        if summary.filed > 0 { cols.append((summary.filed, "stat_filed", DarkroomColors.kraftHigh, nil)) }
         cols.append((summary.trashed, "stat_removed", DarkroomColors.fadeText, L10n.format("stat_freed", locale: locale, bytes(summary.bytesFreed))))
         cols.append((summary.kept, "stat_kept", DarkroomColors.paper, nil))
         return HStack(alignment: .top, spacing: 8) {
@@ -214,7 +216,7 @@ struct DaySummaryView: View {
             Rectangle().fill(DarkroomColors.rim).frame(height: 1)
             HStack(spacing: 4) {
                 ForEach(Array(zip(summary.tally.previewIds, summary.tally.previewOutcomes)), id: \.0) { id, outcome in
-                    SummaryThumb(id: id, favorited: outcome == .favorited, unfavorited: outcome == .unfavorited, trashed: outcome == .trashed, side: side)
+                    SummaryThumb(id: id, favorited: outcome == .favorited, unfavorited: outcome == .unfavorited, filed: outcome == .filed, trashed: outcome == .trashed, side: side)
                 }
                 Spacer(minLength: 0)
             }
@@ -396,6 +398,7 @@ private struct SummaryThumb: View {
     let id: String
     var favorited: Bool
     var unfavorited: Bool
+    var filed: Bool = false
     var trashed: Bool
     var side: CGFloat
     var corner: CGFloat = 4
@@ -420,6 +423,9 @@ private struct SummaryThumb: View {
             if favorited || unfavorited {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(DarkroomColors.amber.opacity(unfavorited ? 0.5 : 1), lineWidth: 1.5)
+            } else if filed {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(DarkroomColors.kraftHigh, lineWidth: 1.5)
             }
         }
         .onAppear {

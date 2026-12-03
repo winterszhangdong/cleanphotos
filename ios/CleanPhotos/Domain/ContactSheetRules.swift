@@ -318,3 +318,13 @@ enum ContactSheetTrayRules {
         return hasCircled || isFiling || isDragging || showSheet || showNew || isPeekingAlbum || hasFlight
     }
 }
+
+enum ContactSheetPendingRules {
+    static func includes(dayKey: String, in selectedDay: String?) -> Bool {
+        selectedDay == nil || dayKey == selectedDay
+    }
+
+    static func precedes(date: Date, id: String, otherDate: Date, otherId: String) -> Bool {
+        date == otherDate ? id < otherId : date < otherDate
+    }
+}

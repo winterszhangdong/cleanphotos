@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Size
 
 import com.winters.cleanphotos.core.design.GestureTokens
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.sign
 
 /**
@@ -26,6 +27,41 @@ internal enum class DragAxis { None, Horizontal, Vertical, Pan }
 internal enum class VerticalRelease { Up, Down, None }
 
 internal object ReviewGestureMath {
+    /** 下滑横拨切袋：起点两侧的死区，竖直下滑时拇指自然的弧线漂移不换袋。 */
+    const val DOCK_DEADZONE_DP = 16f
+    /** 下滑横拨切袋：手边有余量时每格的横移距离。 */
+    const val DOCK_STEP_DP = 28f
+    /** 下滑横拨切袋：拖到离屏幕左右边缘这么近时，一定已经到达该方向的最后一格。 */
+    const val DOCK_EDGE_MARGIN_DP = 20f
+    /** 靠边起手时死区按剩余可走距离的这个比例缩小。 */
+    private const val DOCK_DEADZONE_ROOM_FRACTION = 0.2f
+
+    /**
+     * 下滑锁轴后，按横移距离切袋（interaction.md「下滑放进底片袋」）。单位全部是 dp。
+     * [startXDp] 是锁轴那一刻手指的横坐标，[dxDp] 是之后的横移，[widthDp] 是清理页宽度。
+     * 过了死区就切到相邻一格，之后每 [DOCK_STEP_DP] 再切一格；起手离屏幕边缘近、按基础步长走不到头时，
+     * 步长按「剩余可走距离 / 剩余格数」压缩，保证拖到离边 [DOCK_EDGE_MARGIN_DP] 处一定到达最后一格。
+     * 往回拖时按 dx 的正负换方向重新算，回到死区内就回到起始格。
+     */
+    fun dockIndex(dxDp: Float, startXDp: Float, widthDp: Float, startIndex: Int, targetCount: Int): Int {
+        if (targetCount <= 1) return 0
+        val start = startIndex.coerceIn(0, targetCount - 1)
+        val remaining = when {
+            dxDp > 0f -> targetCount - 1 - start
+            dxDp < 0f -> start
+            else -> 0
+        }
+        if (remaining == 0) return start
+        val room = maxOf(1f, if (dxDp > 0f) widthDp - DOCK_EDGE_MARGIN_DP - startXDp else startXDp - DOCK_EDGE_MARGIN_DP)
+        val deadzone = minOf(DOCK_DEADZONE_DP, room * DOCK_DEADZONE_ROOM_FRACTION)
+        val step = minOf(DOCK_STEP_DP, (room - deadzone) / remaining)
+        val travel = abs(dxDp) - deadzone
+        if (travel <= 0f) return start
+        // 向上取整：过死区立刻切第一格；走满 room 时 travel / step ≥ remaining，浮点误差也不会差一格。
+        val moved = minOf(remaining, ceil(travel / step).toInt())
+        return if (dxDp > 0f) start + moved else start - moved
+    }
+
 
     /** 水平翻页阈值：屏宽 12%，48–96dp。 */
     fun horizontalThreshold(widthPx: Float, minPx: Float, maxPx: Float): Float =
@@ -64,7 +100,7 @@ internal object ReviewGestureMath {
     }
 
     /**
-     * 上下松手：距离过阈值，或朝该方向的速度过甩动阈值且位移至少 24dp。
+     * 上滑移入垃圾桶，下滑收入底片袋。松手距离过阈值，或朝该方向的速度过甩动阈值且位移至少 24dp。
      * 速度与位移方向相反（往回甩）不触发。
      */
     fun verticalRelease(dy: Float, vy: Float, t: ReviewThresholds): VerticalRelease {
@@ -94,13 +130,13 @@ internal object ReviewGestureMath {
     fun dragScale(dy: Float, t: ReviewThresholds): Float =
         1f - (1f - GestureTokens.DRAG_MIN_SCALE) * effectFraction(dy, t)
 
-    /** 决定 4：下滑饱和 1 → 0.35，连续变化，过阈值不跳档。 */
+    /** 决定 4：上滑饱和 1 → 0.35，连续变化，过阈值不跳档。 */
     fun dragSaturation(dy: Float, t: ReviewThresholds): Float =
-        if (dy <= 0f) 1f else 1f - (1f - GestureTokens.DRAG_MIN_SATURATION) * effectFraction(dy, t)
+        if (dy >= 0f) 1f else 1f - (1f - GestureTokens.DRAG_MIN_SATURATION) * effectFraction(dy, t)
 
-    /** 决定 4：下滑亮度 1 → 0.55。 */
+    /** 决定 4：上滑亮度 1 → 0.55。 */
     fun dragBrightness(dy: Float, t: ReviewThresholds): Float =
-        if (dy <= 0f) 1f else 1f - (1f - GestureTokens.DRAG_MIN_BRIGHTNESS) * effectFraction(dy, t)
+        if (dy >= 0f) 1f else 1f - (1f - GestureTokens.DRAG_MIN_BRIGHTNESS) * effectFraction(dy, t)
 
     /** 提示圆描边进度 = 距离 / 阈值。 */
     fun cueProgress(dy: Float, t: ReviewThresholds): Float = (abs(dy) / t.vertical).coerceIn(0f, 1f)

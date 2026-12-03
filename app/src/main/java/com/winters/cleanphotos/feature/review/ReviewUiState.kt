@@ -2,6 +2,8 @@ package com.winters.cleanphotos.feature.review
 
 import com.winters.cleanphotos.core.text.UiText
 import com.winters.cleanphotos.domain.model.DaySummary
+import com.winters.cleanphotos.domain.model.PhotoAlbum
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
 import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PlaybackTarget
@@ -9,6 +11,8 @@ import com.winters.cleanphotos.domain.model.RandomDayContext
 import com.winters.cleanphotos.domain.model.ReviewPage
 import com.winters.cleanphotos.domain.model.ReviewScope
 import com.winters.cleanphotos.domain.model.SessionDayProgress
+
+const val REVIEW_UNDO_DURATION_MS = 2500L
 
 /** 撤回胶囊。 [version] 是这次操作的单调序号，失败回滚只认它。[deadlineUptimeMillis] 是单调时钟上的到期时刻。 */
 data class UndoInfo(
@@ -57,4 +61,7 @@ data class ReviewUiState(
     val compress: ReviewCompressUi = ReviewCompressUi(),
     /** 「随机一天」单日清理上下文；普通清理会话为 null。 */
     val randomDay: RandomDayContext? = null,
+    val dockTargets: List<ReviewDropTarget> = emptyList(),
+    val defaultDropTarget: ReviewDropTarget = ReviewDropTarget.Favorite,
+    val allAlbums: List<PhotoAlbum> = emptyList(),
 )

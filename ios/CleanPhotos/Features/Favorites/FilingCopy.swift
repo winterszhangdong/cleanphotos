@@ -58,6 +58,7 @@ enum FilingCopy {
     static func putIn(_ locale: Locale) -> String { chinese(locale) ? "放进" : "Put in" }
 
     static func summaryTitle(_ locale: Locale) -> String { chinese(locale) ? "这一天冲洗完了" : "This day is filed" }
+    static func summaryTitleAll(_ locale: Locale) -> String { chinese(locale) ? "都冲洗完了" : "All sorted" }
     static func summaryTotal(_ n: Int, locale: Locale) -> String {
         chinese(locale) ? " · 共 \(n)" : " · \(n) total"
     }

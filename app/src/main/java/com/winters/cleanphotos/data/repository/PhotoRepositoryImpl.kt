@@ -10,6 +10,7 @@ import com.winters.cleanphotos.core.datastore.DataStoreKeys
 import com.winters.cleanphotos.core.permission.PermissionChecker
 import com.winters.cleanphotos.data.datasource.AppFavoriteStateDataSource
 import com.winters.cleanphotos.data.datasource.AppFilingLogDataSource
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
 import com.winters.cleanphotos.data.datasource.AppSeenStateDataSource
 import com.winters.cleanphotos.data.datasource.AppTrashStateDataSource
 import com.winters.cleanphotos.data.datasource.MediaPresence
@@ -49,6 +50,7 @@ class PhotoRepositoryImpl @Inject constructor(
     private val appFavoriteStateDataSource: AppFavoriteStateDataSource,
     private val appSeenStateDataSource: AppSeenStateDataSource,
     private val appFilingLogDataSource: AppFilingLogDataSource,
+    private val pendingFilingDataSource: AppPendingFilingDataSource,
     private val dataStore: DataStore<Preferences>
 ) : PhotoRepository {
 
@@ -234,6 +236,7 @@ class PhotoRepositoryImpl @Inject constructor(
             appSeenStateDataSource.removeMissingIn(p, existingIds)
             appTrashStateDataSource.removeMissingIn(p, existingIds)
             appFilingLogDataSource.removeMissingIn(p, existingIds)
+            pendingFilingDataSource.removeMissingIn(p, existingIds)
         }
     }
 

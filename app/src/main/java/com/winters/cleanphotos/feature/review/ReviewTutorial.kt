@@ -124,7 +124,7 @@ internal fun ReviewTutorialOverlay(topInset: Dp, bottomInset: Dp, onKnow: () -> 
             stringResource(hintRes),
             maxLines = 1,
             autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = DarkroomText.TutHint.fontSize),
-            style = DarkroomText.TutHint.copy(color = if (animations && phase == 0) DarkroomColors.Amber else DarkroomColors.Paper),
+            style = DarkroomText.TutHint.copy(color = if (animations && phase == 1) DarkroomColors.Amber else DarkroomColors.Paper),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topInset + HINT_TOP, start = 16.dp, end = 16.dp)
@@ -159,16 +159,16 @@ private fun TutorialStage(time: State<Float>) {
             var x = 24.dp.toPx()
             while (x < size.width - 24.dp.toPx()) { drawRect(c, Offset(x, cy), Size(dash, 1.dp.toPx())); x += step }
         }
-        // 光迹
+        // 光迹：上滑相纸白（移走）、下滑琥珀（收藏/底片袋）、左右相纸白
         Trail(time, Modifier.align(Alignment.TopCenter).offset(y = 36.dp).size(3.dp, 96.dp), TutorialTimeline.trailUpOpacity, TutorialTimeline.trailUpScale, vertical = true, origin = TransformOrigin(0.5f, 1f),
-            brush = Brush.verticalGradient(listOf(DarkroomColors.Amber.copy(alpha = 0.9f), DarkroomColors.Amber.copy(alpha = 0f))))
+            brush = Brush.verticalGradient(listOf(DarkroomColors.Paper.copy(alpha = 0.6f), DarkroomColors.Paper.copy(alpha = 0f))))
         Trail(time, Modifier.align(Alignment.TopCenter).offset(y = 132.dp).size(3.dp, 96.dp), TutorialTimeline.trailDownOpacity, TutorialTimeline.trailDownScale, vertical = true, origin = TransformOrigin(0.5f, 0f),
-            brush = Brush.verticalGradient(listOf(DarkroomColors.Paper.copy(alpha = 0f), DarkroomColors.Paper.copy(alpha = 0.6f))))
+            brush = Brush.verticalGradient(listOf(DarkroomColors.Amber.copy(alpha = 0f), DarkroomColors.Amber.copy(alpha = 0.9f))))
         Trail(time, Modifier.align(Alignment.CenterStart).offset(x = 44.dp).size(112.dp, 3.dp), TutorialTimeline.trailSideOpacity, TutorialTimeline.trailSideScale, vertical = false, origin = TransformOrigin(1f, 0.5f),
             brush = Brush.horizontalGradient(listOf(DarkroomColors.Paper.copy(alpha = 0.6f), DarkroomColors.Paper.copy(alpha = 0f))))
-        // 终点
-        TutEnd(time, TutorialTimeline.star, amber = true, Modifier.align(Alignment.TopCenter).offset(y = 4.dp))
-        TutEnd(time, TutorialTimeline.bin, amber = false, Modifier.align(Alignment.BottomCenter).offset(y = (-4).dp))
+        // 终点：上垃圾桶、下琥珀星
+        TutEnd(time, TutorialTimeline.star, amber = false, Modifier.align(Alignment.TopCenter).offset(y = 4.dp))
+        TutEnd(time, TutorialTimeline.bin, amber = true, Modifier.align(Alignment.BottomCenter).offset(y = (-4).dp))
         // 光点 28dp + 6dp 光晕 + 24dp 柔光
         Box(
             Modifier

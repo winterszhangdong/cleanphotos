@@ -109,7 +109,7 @@ struct ReviewTutorialOverlay: View {
         let key = reduceMotion ? "tut_static" : ["tut_up", "tut_down", "tut_lr"][phase]
         return Text(L10n.string(key, locale: locale))
             .font(Font.custom("NotoSansSC-Medium", size: 15))
-            .foregroundStyle(!reduceMotion && phase == 0 ? DarkroomColors.amber : DarkroomColors.paper)
+            .foregroundStyle(!reduceMotion && phase == 1 ? DarkroomColors.amber : DarkroomColors.paper)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .opacity(reduceMotion ? 1 : TutorialTimeline.keyframes(t * 3 - Double(phase), TutorialTimeline.hintFade, linear: true))
@@ -126,15 +126,15 @@ struct ReviewTutorialOverlay: View {
                 while x < 200 - 24 { p.addRect(CGRect(x: x, y: 132, width: 3, height: 1)); x += 7 }
             }
             .fill(DarkroomColors.paper.opacity(0.14))
-            // 光迹
+            // 光迹：上滑移走（中性相纸白）、下滑收藏/归档（琥珀）、左右切换
             RoundedRectangle(cornerRadius: 2)
-                .fill(LinearGradient(colors: [DarkroomColors.amber.opacity(0.9), DarkroomColors.amber.opacity(0)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [DarkroomColors.paper.opacity(0.6), DarkroomColors.paper.opacity(0)], startPoint: .top, endPoint: .bottom))
                 .frame(width: 3, height: 96)
                 .scaleEffect(x: 1, y: k(t, TutorialTimeline.trailUpScale, false), anchor: .bottom)
                 .opacity(k(t, TutorialTimeline.trailUpOpacity, false))
                 .position(x: 100, y: 36 + 48)
             RoundedRectangle(cornerRadius: 2)
-                .fill(LinearGradient(colors: [DarkroomColors.paper.opacity(0), DarkroomColors.paper.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [DarkroomColors.amber.opacity(0), DarkroomColors.amber.opacity(0.9)], startPoint: .top, endPoint: .bottom))
                 .frame(width: 3, height: 96)
                 .scaleEffect(x: 1, y: k(t, TutorialTimeline.trailDownScale, false), anchor: .top)
                 .opacity(k(t, TutorialTimeline.trailDownOpacity, false))
@@ -145,8 +145,8 @@ struct ReviewTutorialOverlay: View {
                 .scaleEffect(x: k(t, TutorialTimeline.trailSideScale, false), y: 1, anchor: .trailing)
                 .opacity(k(t, TutorialTimeline.trailSideOpacity, false))
                 .position(x: 44 + 56, y: 132)
-            end(k(t, TutorialTimeline.star, false), amber: true).position(x: 100, y: 4 + 16)
-            end(k(t, TutorialTimeline.bin, false), amber: false).position(x: 100, y: 264 - 4 - 16)
+            end(k(t, TutorialTimeline.star, false), amber: false).position(x: 100, y: 4 + 16)
+            end(k(t, TutorialTimeline.bin, false), amber: true).position(x: 100, y: 264 - 4 - 16)
             // 光点 28 + 6 光晕 + 24 柔光
             ZStack {
                 Circle().fill(RadialGradient(colors: [Self.dotGlow, .clear], center: .center, startRadius: 0, endRadius: 38)).frame(width: 76, height: 76)

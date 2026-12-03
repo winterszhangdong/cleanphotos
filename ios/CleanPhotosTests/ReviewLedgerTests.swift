@@ -263,3 +263,26 @@ final class ReviewLedgerTests: XCTestCase {
         XCTAssertEqual(replayed.ledger.viewed, direct.ledger.viewed)
     }
 }
+
+extension ReviewLedgerTests {
+    func testFilingCountsInBothDaySummariesAndCanBeReinserted() {
+        var core = ReviewSessionCore(photos: photos(1, 1), startId: "a0", minSummaryPhotos: 1)
+        XCTAssertEqual(core.act("a0", .filed), "s-2026-09-21")
+        let first = DayTally.of(core.ledger, day: "2026-09-21")
+        XCTAssertEqual(first.filed, 1)
+        XCTAssertEqual(first.kept, 0)
+        XCTAssertEqual(first.freedBytes, 0)
+        next(&core)
+        XCTAssertEqual(core.act("b0", .filed), "s-2026-09-20")
+        XCTAssertEqual(DayTally.of(core.ledger, day: "2026-09-20").filed, 1)
+        XCTAssertEqual(core.undo("b0"), "p-b0")
+        XCTAssertEqual(DayTally.of(core.ledger, day: "2026-09-20").filed, 0)
+        XCTAssertEqual(DayTally.of(core.ledger, day: "2026-09-21").filed, 1)
+    }
+
+    func testReviewUndoExpiresAtTwoAndAHalfSeconds() {
+        XCTAssertTrue(ReviewRules.canUndo(elapsed: .milliseconds(2499)))
+        XCTAssertFalse(ReviewRules.canUndo(elapsed: .milliseconds(2500)))
+        XCTAssertTrue(ReviewRules.canUndo(elapsed: .milliseconds(2500), duration: 4))
+    }
+}

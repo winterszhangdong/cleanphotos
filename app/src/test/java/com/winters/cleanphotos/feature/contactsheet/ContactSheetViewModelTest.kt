@@ -1,5 +1,6 @@
 package com.winters.cleanphotos.feature.contactsheet
 
+import com.winters.cleanphotos.core.navigation.NavRoutes
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.winters.cleanphotos.TestPhotoData.createTestPhoto
@@ -68,8 +69,8 @@ class ContactSheetViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = ContactSheetViewModel(
-        savedStateHandle = SavedStateHandle(mapOf("dayKey" to day)),
+    private fun vm(dayKey: String = day) = ContactSheetViewModel(
+        savedStateHandle = SavedStateHandle(mapOf("dayKey" to dayKey)),
         photoRepository = photos,
         buildAlbums = BuildAlbumsUseCase(),
         observeFilingLog = ObserveFilingLogUseCase(albums),
@@ -473,5 +474,26 @@ class ContactSheetViewModelTest {
         }
         assertEquals(listOf(listOf(1L, 2L), listOf(2L)), albums.favoriteCalls)
         assertEquals(listOf(listOf(1L, 2L) to travel), albums.filed)
+    }
+
+    @Test
+    fun `整理全部跨天正序_装完后显示小结`() = runTest(dispatcher) {
+        photos.setFavoritedPhotos(listOf(
+            photo(3).copy(dateTaken = 300L),
+            photo(1, "October 22, 2026").copy(dateTaken = 100L),
+            photo(2).copy(dateTaken = 200L),
+        ))
+        val vm = vm(NavRoutes.CONTACT_SHEET_ALL_DAYS)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isAllDays)
+        assertEquals(2, vm.uiState.value.pendingDayCount)
+        assertEquals(listOf(1L, 2L, 3L), vm.uiState.value.photos.map { it.id })
+        vm.onCircleAll()
+        vm.onFile(SheetTarget.Existing(vm.travelAlbum()))
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.pendingDayCount)
+        val summary = requireNotNull(vm.uiState.value.summary)
+        assertEquals(3, summary.albums.single().added)
+        assertNull(summary.next)
     }
 }

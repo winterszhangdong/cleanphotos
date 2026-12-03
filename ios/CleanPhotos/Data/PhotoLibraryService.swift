@@ -24,7 +24,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     @Published var undoBanner: UndoBanner?
     /// 清理页正在显示的撤回条。不发布：`undoBanner` 一变，MainTab 和被盖住的照片页会整棵重算，正好落在离场第一帧。
     private(set) var reviewUndo: UndoBanner?
-    /// 只给清理页：撤回条在清理页里变了（出现、改副文案、4 秒到期）时敲一下，不惊动网格。
+    /// 只给清理页：撤回条出现、改文案或到期时敲一下，不惊动网格。
     let undoPulse = UndoPulse()
     /// 清理页在前台时为 true：照片 / 收藏 / 垃圾桶页不显示撤回条（Android 的单张撤回属于 ReviewViewModel，离开清理页即消失）。
     /// 没有待显示的撤回条时，进出清理页不发 objectWillChange，避免触发底层整棵视图树首帧重算。
@@ -57,6 +57,12 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     let seen = SeenStore()
     let favorites = FavoriteStore()
     let trash = TrashStore()
+    let filingLog = FilingLog.shared
+    private(set) var userAlbums: [AlbumMembership] = []
+    private(set) var archivedAssetIds: Set<String> = []
+    private var albumRevision = 0
+    private var filingAssets: Set<String> = []
+    private(set) var unfiledOnly = false
     let imageManager = PHCachingImageManager()
     lazy var thumbnails = ThumbnailPipeline(imageManager: imageManager)
 
@@ -198,12 +204,16 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
                 guard let fetch else { return true }
                 return change.value.changeDetails(for: fetch.value) != nil
             }.value
-            guard relevant, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
             // 连续的通知（iCloud 同步、批量导入）合并成一次
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             if self.reviewActive { self.libraryDirty = true; return }
-            await self.reload(fresh: true)
+            if relevant {
+                await self.reload(fresh: true)
+            } else {
+                await self.refreshArchivedAssets()
+            }
         }
     }
 
@@ -287,7 +297,11 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             let hidden = snap.favorites.count + snap.trash.count
             totalCount = max(head.photosOrdered.count, total - hidden)
             unseenCount = max(head.unseenCount, totalCount - snap.seen.count)
-            visibleCount = (pageUnseen && pageScope != .similar) ? unseenCount : totalCount
+            if unfiledOnly && pageScope != .similar {
+                visibleCount = head.visible.count
+            } else {
+                visibleCount = (pageUnseen && pageScope != .similar) ? unseenCount : totalCount
+            }
             isPartial = true
             PerfLog.mark("firstChunk", "items=\(head.visible.count) sections=\(head.sections.count)")
             warmThumbnails()
@@ -296,15 +310,17 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         // 2) 全量：后台遍历 + 相册标题分类 + 校验磁盘缓存，完成后一次性替换。
         // 相册标题不是逐张 fileSize。iOS 没有 relativePath，截图 / 聊天只能看相册名（外加截图的 mediaSubtype）。
         let isFullAccess = authorization == .authorized
-        let full: (items: [PhotoItem], albums: AlbumMarks, cachedShots: Set<String>, uncachedIds: Set<String>) = await Task.detached(priority: .userInitiated) {
+        let revision = albumRevision
+        let full: (items: [PhotoItem], albums: AlbumMarks, userAlbums: [AlbumMembership], cachedShots: Set<String>, uncachedIds: Set<String>) = await Task.detached(priority: .userInitiated) {
             let items = Self.makeItems(result, range: 0..<total)
             let albums = Self.classifyAlbums()
             AssetSizeCache.shared.reconcile(assets: items.map(\.asset), pruneMissing: isFullAccess)
             let uncached = AssetSizeCache.shared.uncachedAssets(in: items)
             let cachedShots = AssetSizeCache.shared.screenshotNameIdsSnapshot(in: items.map(\.id))
-            return (items, albums, cachedShots, Set(uncached.map(\.id)))
+            return (items, albums, AlbumLibrary.userAlbums(), cachedShots, Set(uncached.map(\.id)))
         }.value
         PerfLog.mark("fullBuilt", "items=\(full.items.count) uncachedFacts=\(full.uncachedIds.count)")
+        if revision == albumRevision { setUserAlbums(full.userAlbums) }
         screenshotAlbumIds = full.albums.shots
         chatAlbumIds = full.albums.chats
         screenshotNameIds.formUnion(full.cachedShots)
@@ -376,6 +392,8 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         var sort: PhotoSortOrder
         var scope: LibraryScope
         var unseen: Bool
+        var unfiled: Bool
+        var archived: Set<String>
         var screenshotAlbum: Set<String>
         var chatAlbum: Set<String>
         var screenshotNames: Set<String>
@@ -406,6 +424,8 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             sort: sortOrder,
             scope: pageScope,
             unseen: pageUnseen,
+            unfiled: unfiledOnly,
+            archived: archivedAssetIds,
             screenshotAlbum: screenshotAlbumIds,
             chatAlbum: chatAlbumIds,
             screenshotNames: screenshotNameIds,
@@ -415,7 +435,9 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     }
 
     /// 照片页换范围或「只看没看过」。相似不吃这个开关，但开关本身留着。
-    func setPage(scope: LibraryScope, unseenOnly: Bool) {
+    func setPage(scope: LibraryScope, unseenOnly: Bool, unfiledOnly: Bool? = nil) {
+        let unfiledChanged = unfiledOnly.map { self.unfiledOnly != $0 } ?? false
+        if let unfiledOnly { self.unfiledOnly = unfiledOnly }
         let scopeChanged = pageScope != scope
         let unseenChanged = pageUnseen != unseenOnly
         pageScope = scope
@@ -426,7 +448,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             factWarmupTask = nil
             startFactScan(boosted: true)
         }
-        if unseenChanged || pages[scope] == nil {
+        if unseenChanged || unfiledChanged || pages[scope] == nil {
             rebuildDerived()
         } else if scopeChanged, let page = pages[scope] {
             sections = page.groups
@@ -505,7 +527,10 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         var built: [LibraryScope: ScopePage] = [:]
         for scope in LibraryScope.allCases {
             let scoped = scopedItems(dateOrder: dateOrder, newest: ordered, scope: scope, snap: snap, bytesMap: bytesMap)
-            let visible = (snap.unseen && scope != .similar) ? scoped.filter(\.isUnseen) : scoped
+            let visible = (snap.unseen || snap.unfiled) && scope != .similar ? scoped.filter {
+                ScopeRules.includes(scope: scope, unseenOnly: snap.unseen, unfiledOnly: snap.unfiled,
+                                    isUnseen: $0.isUnseen, isArchived: snap.archived.contains($0.id))
+            } : scoped
             let layout: GroupLayout = scope.isFlat ? .flat : (scope.groupsByMonth ? .month : .day)
             let cap: Int? = scope == .onThisDay ? ScopeRules.dayVisibleCap : nil
             let groups = buildGroups(visible: visible, pool: scoped, layout: layout, cap: cap, ascending: scope.isFlat ? false : oldest)
@@ -884,6 +909,73 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     /// 撤回收藏或移入垃圾桶时，通知额度仓库退还对应次数。
     var onQuotaRefund: ((QuotaRefund) -> Void)?
 
+    func refreshArchivedAssets() async {
+        let revision = albumRevision
+        let albums = await AlbumLibrary.fetchUserAlbums()
+        guard revision == albumRevision, !Task.isCancelled, albums != userAlbums else { return }
+        let previous = archivedAssetIds
+        setUserAlbums(albums)
+        if previous != archivedAssetIds && unfiledOnly { rebuildDerivedUnlessReviewing() }
+    }
+
+    private func setUserAlbums(_ albums: [AlbumMembership]) {
+        userAlbums = albums
+        archivedAssetIds = albums.reduce(into: []) { $0.formUnion($1.memberIds) }
+    }
+
+    func createUserAlbum(title: String) async throws -> AlbumMembership {
+        let clean = AlbumNameRules.sanitize(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AlbumNameRules.isValid(clean) else { throw AlbumWriteError.failed }
+        let wanted = AlbumNameRules.normalize(clean)
+        if let existing = userAlbums.first(where: { AlbumNameRules.normalize($0.title) == wanted }) {
+            return existing
+        }
+        let created = try await AlbumLibrary.createEmpty(title: clean)
+        albumRevision += 1
+        setUserAlbums(userAlbums.filter { $0.id != created.id } + [created])
+        return created
+    }
+
+    func fileAssetToAlbum(assetId: String, albumId: String) async throws -> ReviewFilingReceipt {
+        guard let photo = item(id: assetId), !trash.contains(assetId),
+              filingAssets.insert(assetId).inserted else { throw AlbumWriteError.failed }
+        defer { filingAssets.remove(assetId) }
+        let favorite = favorites.entries[assetId]
+        let previousLog = filingLog.rows.first { $0.assetId == assetId }
+        let result = try await AlbumLibrary.fileAssetToAlbum(assetId: assetId, albumId: albumId)
+        albumRevision += 1
+        setUserAlbums(userAlbums.filter { $0.id != albumId } + [result.album])
+        if favorite != nil { favorites.remove([assetId]) }
+        let row = FilingLogRow(assetId: assetId, albumTitle: result.album.title, dayKey: DayKeyRule.key(photo.creationDate),
+                               albumId: albumId, filedAt: Date().timeIntervalSince1970)
+        filingLog.record([row])
+        seen.markSeen([assetId])
+        rebuildDerivedUnlessReviewing()
+        return ReviewFilingReceipt(row: row, albumId: albumId, addedMembership: result.added,
+                                   favorite: favorite, previousLog: previousLog)
+    }
+
+    func undoFileAssetToAlbum(_ receipt: ReviewFilingReceipt) async throws {
+        let assetId = receipt.row.assetId
+        guard filingAssets.insert(assetId).inserted else { throw AlbumWriteError.failed }
+        defer { filingAssets.remove(assetId) }
+        if receipt.addedMembership {
+            try await AlbumLibrary.remove(assetIds: [assetId], albumId: receipt.albumId)
+            albumRevision += 1
+            if let index = userAlbums.firstIndex(where: { $0.id == receipt.albumId }) {
+                var albums = userAlbums
+                albums[index].memberIds.remove(assetId)
+                albums[index].count = albums[index].memberIds.count
+                albums[index].recentIds.removeAll { $0 == assetId }
+                albums[index].recentAssets.removeAll { $0.localIdentifier == assetId }
+                setUserAlbums(albums)
+            }
+        }
+        filingLog.undo(receipt.row, restoring: receipt.previousLog)
+        if let favorite = receipt.favorite { favorites.restore([favorite]) }
+        rebuildDerivedUnlessReviewing()
+    }
+
     func eligibleFavoriteCount(for ids: [String]) -> Int {
         ids.filter { allById[$0] != nil && !trash.contains($0) && !favorites.contains($0) }.count
     }
@@ -893,20 +985,20 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     }
 
     @discardableResult
-    func favorite(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil) -> Int {
+    func favorite(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil, undoDuration: TimeInterval = UndoBanner.lifetime) -> Int {
         let targets = ids.filter { allById[$0] != nil && !trash.contains($0) && !favorites.contains($0) }
         guard !targets.isEmpty else { return 0 }
         favorites.add(targets)
         seen.markSeen(ids)
         rebuildDerivedUnlessReviewing()
         if showUndo {
-            presentUndo(.favorited(targets), sample: targets.first, quotaRefund: quotaRefund)
+            presentUndo(.favorited(targets), sample: targets.first, quotaRefund: quotaRefund, duration: undoDuration)
         }
         return targets.count
     }
 
     @discardableResult
-    func unfavorite(ids: [String], showUndo: Bool = true) -> Int {
+    func unfavorite(ids: [String], showUndo: Bool = true, undoDuration: TimeInterval = UndoBanner.lifetime) -> Int {
         let targets = ids.filter { favorites.contains($0) }
         guard !targets.isEmpty else { return 0 }
         if showUndo { unfavoriteBackup = targets.compactMap { favorites.entries[$0] } }
@@ -914,13 +1006,13 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         seen.markSeen(ids)
         rebuildDerivedUnlessReviewing()
         if showUndo {
-            presentUndo(.unfavorited(targets), sample: targets.first)
+            presentUndo(.unfavorited(targets), sample: targets.first, duration: undoDuration)
         }
         return targets.count
     }
 
     @discardableResult
-    func moveToTrash(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil) -> Int {
+    func moveToTrash(ids: [String], showUndo: Bool = true, quotaRefund: QuotaRefund? = nil, undoDuration: TimeInterval = UndoBanner.lifetime) -> Int {
         let items = ids.compactMap { id -> PhotoItem? in
             guard let item = allById[id], !trash.contains(id) else { return nil }
             return item
@@ -961,7 +1053,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         rebuildDerivedUnlessReviewing()
         if showUndo {
             let idsOnly = payloads.map(\.id)
-            presentUndo(.movedToTrash(idsOnly), sample: idsOnly.first, quotaRefund: quotaRefund)
+            presentUndo(.movedToTrash(idsOnly), sample: idsOnly.first, quotaRefund: quotaRefund, duration: undoDuration)
         }
         return payloads.count
     }
@@ -1041,41 +1133,46 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         if undoBanner != banner { undoBanner = banner }
     }
 
-    func undoLast() {
-        guard let banner = activeUndo else { return }
-        undoTask?.cancel()
-        storeUndo(nil)
+    @discardableResult
+    func undoLast() -> Bool {
+        guard let banner = activeUndo, banner.canUndo() else { return false }
         switch banner.kind {
+        case .filed: return false
         case .favorited(let ids):
+            clearUndo()
             favorites.remove(ids)
             rebuildDerivedUnlessReviewing()
             if let refund = banner.quotaRefund, refund.totalCount > 0 {
                 onQuotaRefund?(refund)
             }
         case .unfavorited(let ids):
+            clearUndo()
             let back = unfavoriteBackup.filter { ids.contains($0.photoId) }
             favorites.restore(back)
             favorites.add(ids.filter { id in !back.contains { $0.photoId == id } })
             unfavoriteBackup = []
             rebuildDerivedUnlessReviewing()
         case .movedToTrash(let ids):
+            clearUndo()
             _ = restoreFromTrash(ids: ids, showUndo: false)
             if let refund = banner.quotaRefund, refund.totalCount > 0 {
                 onQuotaRefund?(refund)
             }
         case .restored(let ids):
+            clearUndo()
             // Re-trash without undo loop
             _ = moveToTrash(ids: ids, showUndo: false)
         }
+        return true
     }
 
-    func presentUndo(_ kind: UndoKind, sample: String?, burst: Bool = false, quotaRefund: QuotaRefund? = nil) {
+    func presentUndo(_ kind: UndoKind, sample: String?, burst: Bool = false, quotaRefund: QuotaRefund? = nil, duration: TimeInterval = UndoBanner.lifetime) {
         undoTask?.cancel()
-        storeUndo(UndoBanner(kind: kind, sampleId: sample, burst: burst, quotaRefund: quotaRefund))
+        storeUndo(UndoBanner(kind: kind, sampleId: sample, duration: duration, burst: burst, quotaRefund: quotaRefund))
         restartUndoTimer()
     }
 
-    /// 清理页把刚出现的撤回条改成单张文案 + 副文案，并重启 4 秒倒计时。
+    /// 清理页把刚出现的撤回条改成单张文案和副文案，沿用原来的撤回期限。
     func decorateUndo(subtitle: String?) {
         guard var b = activeUndo else { return }
         b.subtitle = subtitle
@@ -1086,7 +1183,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     /// 清理页单条视频压缩完成：展示中性「已压缩 · 空出 X」撤回条，点「撤回」只恢复垃圾桶原片。
     func presentCompressedUndo(sourceId: String, sampleId: String, title: String, subtitle: String) {
         undoTask?.cancel()
-        var banner = UndoBanner(kind: .movedToTrash([sourceId]), sampleId: sampleId)
+        var banner = UndoBanner(kind: .movedToTrash([sourceId]), sampleId: sampleId, duration: reviewUndoDuration)
         banner.single = true
         banner.customTitle = title
         banner.subtitle = subtitle
@@ -1096,8 +1193,9 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
     }
 
     private func restartUndoTimer() {
+        guard let duration = activeUndo?.duration else { return }
         undoTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(UndoBanner.lifetime * 1_000_000_000))
+            try? await Task.sleep(for: .seconds(duration))
             if !Task.isCancelled { storeUndo(nil) }
         }
     }
@@ -1125,12 +1223,12 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         storeUndo(nil)
     }
 
-    func reviewQueue(scope: ReviewScope, startingAt id: String? = nil, dayId: String? = nil) -> (items: [PhotoItem], startIndex: Int) {
+    func reviewQueue(scope: ReviewScope, startingAt id: String? = nil, dayId: String? = nil, unfiledOnly: Bool = false) -> (items: [PhotoItem], startIndex: Int) {
         let base: [PhotoItem]
         switch scope {
         case .allPhotos:
             // Same order / filter the Photos grid shows
-            base = visiblePhotos
+            base = filterReviewArchive(visiblePhotos, unfiledOnly: unfiledOnly)
         case .favorites:
             base = favoriteSections.flatMap { $0.days.flatMap(\.allItems) }
         }
@@ -1138,7 +1236,7 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
         if let dayId {
             let dayItems: [PhotoItem]
             switch scope {
-            case .allPhotos: dayItems = sections.lazy.flatMap(\.days).first { $0.id == dayId }?.allItems ?? []
+            case .allPhotos: dayItems = filterReviewArchive(sections.lazy.flatMap(\.days).first { $0.id == dayId }?.allItems ?? [], unfiledOnly: unfiledOnly)
             case .favorites: dayItems = favoriteSections.lazy.flatMap(\.days).first { $0.id == dayId }?.allItems ?? []
             }
             if !dayItems.isEmpty {
@@ -1150,6 +1248,11 @@ final class PhotoLibraryService: NSObject, ObservableObject, PHPhotoLibraryChang
             return (base, idx)
         }
         return (base, 0)
+    }
+
+    private func filterReviewArchive(_ items: [PhotoItem], unfiledOnly: Bool) -> [PhotoItem] {
+        guard (unfiledOnly || self.unfiledOnly), pageScope != .similar else { return items }
+        return items.filter { !archivedAssetIds.contains($0.id) }
     }
 
     /// 构建「随机一天」候选日列表（按日分组、时间正序、含视频/截图/聊天与实拍统计）。

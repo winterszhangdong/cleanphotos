@@ -259,3 +259,44 @@ enum GridDragSelectRules {
         return isAllSelected(selected: selected, allIds: allIds) ? [] : Set(allIds)
     }
 }
+
+enum ReviewFilingGesture {
+    static let activation: CGFloat = 24
+    /// 横拨切袋：起点两侧的死区，竖直下滑时拇指自然的弧线漂移不换袋。
+    static let deadzone: CGFloat = 16
+    /// 横拨切袋：手边有余量时每格的横移距离。
+    static let step: CGFloat = 28
+    /// 横拨切袋：拖到离屏幕左右边缘这么近时，一定已经到达该方向的最后一格。
+    static let edgeMargin: CGFloat = 20
+    /// 靠边起手时死区按剩余可走距离的这个比例缩小。
+    private static let deadzoneRoomFraction: CGFloat = 0.2
+
+    enum Action: Equatable { case trash, file }
+
+    static func action(dy: CGFloat) -> Action? {
+        if dy == 0 { return nil }
+        return dy < 0 ? .trash : .file
+    }
+
+    static func showsTargets(dy: CGFloat) -> Bool { dy > activation }
+
+    /// 下滑锁轴后按横移距离切袋，与安卓 `ReviewGestureMath.dockIndex` 同一套算法（interaction.md「下滑放进底片袋」）。
+    /// `startX` 是锁轴那一刻手指的横坐标，`dx` 是之后的横移，`width` 是清理页宽度。
+    /// 过了死区就切到相邻一格，之后每 `step` 再切一格；起手离屏幕边缘近、按基础步长走不到头时，
+    /// 步长按「剩余可走距离 / 剩余格数」压缩，保证拖到离边 `edgeMargin` 处一定到达最后一格。
+    /// 往回拖时按 dx 的正负换方向重新算，回到死区内就回到起始格。
+    static func targetIndex(dx: CGFloat, startX: CGFloat, width: CGFloat, startingAt index: Int, count: Int) -> Int {
+        guard count > 1 else { return 0 }
+        let start = min(max(0, index), count - 1)
+        let remaining = dx > 0 ? count - 1 - start : (dx < 0 ? start : 0)
+        guard remaining > 0 else { return start }
+        let room = max(1, dx > 0 ? width - edgeMargin - startX : startX - edgeMargin)
+        let dead = min(deadzone, room * deadzoneRoomFraction)
+        let effectiveStep = min(step, (room - dead) / CGFloat(remaining))
+        let travel = abs(dx) - dead
+        guard travel > 0 else { return start }
+        // 向上取整：过死区立刻切第一格；走满 room 时 travel / step ≥ remaining，浮点误差也不会差一格。
+        let moved = min(remaining, Int((travel / effectiveStep).rounded(.up)))
+        return dx > 0 ? start + moved : start - moved
+    }
+}

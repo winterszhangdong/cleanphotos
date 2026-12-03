@@ -37,7 +37,7 @@ class SimilarCompareMotionTest {
             val motion = motion(scope)
             var up: Boolean? = null
             motion.onVertical = { up = it; true }
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, 200f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertFalse(motion.fingerVertical)
@@ -58,7 +58,7 @@ class SimilarCompareMotionTest {
         try {
             val motion = motion(scope)
             motion.onVertical = { false }
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, 200f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertEquals(200f, motion.dy, 0.01f)
@@ -74,7 +74,7 @@ class SimilarCompareMotionTest {
             val motion = motion(scope)
             var called = false
             motion.onVertical = { called = true; true }
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, -30f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertFalse(called)
@@ -92,7 +92,7 @@ class SimilarCompareMotionTest {
         try {
             val motion = motion(scope)
             motion.animationsEnabled = false
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, 200f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertFalse(motion.holding)
@@ -114,14 +114,14 @@ class SimilarCompareMotionTest {
             motion.onCommitPage = { committed = it }
             var up: Boolean? = null
             motion.onVertical = { up = it; true }
-            motion.onDragStart(DragAxis.Horizontal)
+            motion.onDragStart(DragAxis.Horizontal, Offset.Zero)
             motion.onDrag(DragAxis.Horizontal, Offset(-100f, 0f))
             motion.onDragEnd(DragAxis.Horizontal, Velocity.Zero)
             assertEquals(-1, committed)
             assertEquals(2, motion.pageIndex)
             assertEquals(300f, motion.dx, 0.01f)
             motion.onDown()
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, 200f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertEquals(2, motion.pageIndex)
@@ -142,7 +142,7 @@ class SimilarCompareMotionTest {
             motion.width = 400f
             var committed = false
             motion.onCommitPage = { committed = true }
-            motion.onDragStart(DragAxis.Horizontal)
+            motion.onDragStart(DragAxis.Horizontal, Offset.Zero)
             motion.onDrag(DragAxis.Horizontal, Offset(-30f, 0f))
             motion.onDragEnd(DragAxis.Horizontal, Velocity.Zero)
             assertFalse(committed)
@@ -161,7 +161,7 @@ class SimilarCompareMotionTest {
             motion.width = 400f
             var trashed = false
             motion.onVertical = { trashed = true; true }
-            motion.onDragStart(DragAxis.Horizontal)
+            motion.onDragStart(DragAxis.Horizontal, Offset.Zero)
             motion.onDrag(DragAxis.Horizontal, Offset(-100f, 0f))
             motion.onDragEnd(DragAxis.Horizontal, Velocity.Zero)
             assertFalse(trashed)
@@ -184,7 +184,7 @@ class SimilarCompareMotionTest {
             motion.fit = Size(400f, 800f)
             motion.zoom = 2f
             motion.zoomOffset = Offset(40f, 20f)
-            motion.onDragStart(DragAxis.Horizontal)
+            motion.onDragStart(DragAxis.Horizontal, Offset.Zero)
             motion.onDrag(DragAxis.Horizontal, Offset(-100f, 0f))
             motion.onDragEnd(DragAxis.Horizontal, Velocity.Zero)
             assertEquals(2, motion.pageIndex)
@@ -214,7 +214,7 @@ class SimilarCompareMotionTest {
             motion.pageCount = 3
             motion.pageIndex = 1
             motion.width = 400f
-            motion.onDragStart(DragAxis.Vertical)
+            motion.onDragStart(DragAxis.Vertical, Offset.Zero)
             motion.onDrag(DragAxis.Vertical, Offset(0f, 90f))
             motion.onDragEnd(DragAxis.Vertical, Velocity.Zero)
             assertEquals(90f, motion.dy, 0.01f)

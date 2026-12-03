@@ -210,6 +210,7 @@ private data class Segment(val count: Int, val color: Color, val hollow: Boolean
 private fun StackBar(summary: DaySummary, progress: (Int) -> Float) {
     val segments = listOf(
         Segment(summary.favoritedCount, DarkroomColors.Amber),
+        Segment(summary.filedCount, DarkroomColors.KraftHigh),
         Segment(summary.unfavoritedCount, DarkroomColors.Amber, hollow = true),
         Segment(summary.trashedCount, DarkroomColors.Fade),
         Segment(summary.keptCount, DarkroomColors.Paper.copy(alpha = 0.7f)),
@@ -238,12 +239,16 @@ private fun StackBar(summary: DaySummary, progress: (Int) -> Float) {
 private fun Stats(summary: DaySummary, progress: (Int) -> Float) {
     data class Stat(val value: Int, val label: String, val color: Color, val extra: String? = null)
     val favoritedLabel = stringResource(R.string.stat_favorited)
+    val filedLabel = stringResource(R.string.summary_filed_stat)
     val unfavoritedLabel = stringResource(R.string.stat_unfavorited)
     val removedLabel = stringResource(R.string.stat_removed)
     val keptLabel = stringResource(R.string.stat_kept)
     val freed = stringResource(R.string.stat_freed, FileSizeFormatter.format(summary.freedBytes, currentLocale()))
     val stats = buildList {
-        if (summary.favoritedCount > 0 || summary.unfavoritedCount == 0) add(Stat(summary.favoritedCount, favoritedLabel, DarkroomColors.Amber))
+        if (summary.favoritedCount > 0 || (summary.unfavoritedCount == 0 && summary.filedCount == 0)) {
+            add(Stat(summary.favoritedCount, favoritedLabel, DarkroomColors.Amber))
+        }
+        if (summary.filedCount > 0) add(Stat(summary.filedCount, filedLabel, DarkroomColors.KraftHigh))
         if (summary.unfavoritedCount > 0) add(Stat(summary.unfavoritedCount, unfavoritedLabel, DarkroomColors.Amber.copy(alpha = 0.7f)))
         add(Stat(summary.trashedCount, removedLabel, DarkroomColors.FadeText, freed))
         add(Stat(summary.keptCount, keptLabel, DarkroomColors.Paper))

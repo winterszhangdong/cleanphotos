@@ -5,6 +5,7 @@ import Combine
 /// 字段：dayKey、asset id、相册标题、时间。不改 FavoriteStore。
 @MainActor
 final class FilingLog: ObservableObject {
+    static let shared = FilingLog()
     private static let key = "cleanphotos.filingLog"
 
     @Published private(set) var rows: [FilingLogRow] = []
@@ -20,9 +21,13 @@ final class FilingLog: ObservableObject {
         rows = decoded
     }
 
-    func record(assetIds: [String], albumTitle: String, dayKey: String, at: TimeInterval = Date().timeIntervalSince1970) {
-        let adding = assetIds.map { FilingLogRow(assetId: $0, albumTitle: albumTitle, dayKey: dayKey, filedAt: at) }
+    func record(_ adding: [FilingLogRow]) {
         persist(FilingLogRules.upsert(rows, adding: adding))
+    }
+
+    func undo(_ row: FilingLogRow, restoring previous: FilingLogRow?) {
+        let next = FilingLogRules.undo(rows, row: row, previous: previous)
+        if next != rows { persist(next) }
     }
 
     func remove(assetIds: [String]) {

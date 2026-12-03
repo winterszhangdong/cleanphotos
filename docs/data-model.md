@@ -344,8 +344,8 @@ enum class ReviewScope {
 说明：
 
 ```text
-AllPhotos：从全部照片页进入，上滑 = 收藏，下滑 = 移入垃圾桶
-Favorites：从收藏页进入，上滑 = 取消收藏，下滑 = 移入垃圾桶
+AllPhotos：从全部照片页进入，上滑 = 移入垃圾桶，下滑 = 收入底片袋（0 号位「收藏」，横移切相册）
+Favorites：从收藏页进入，上滑 = 移入垃圾桶，下滑 = 收入底片袋（0 号位「取消收藏」，横移切相册）
 ```
 
 ***
@@ -358,6 +358,7 @@ Favorites：从收藏页进入，上滑 = 取消收藏，下滑 = 移入垃圾�
 enum class PhotoActionType {
     Favorite,
     Unfavorite,
+    FileToAlbum,
     MoveToTrash
 }
 ```
@@ -365,10 +366,42 @@ enum class PhotoActionType {
 说明：
 
 ```text
-Favorite：收藏照片（AllPhotos scope 上滑）
-Unfavorite：取消收藏（Favorites scope 上滑）
-MoveToTrash：移动到垃圾桶
+Favorite：收藏照片（AllPhotos scope 下滑 0 号位）
+Unfavorite：取消收藏（Favorites scope 下滑 0 号位）
+FileToAlbum：归入相册（下滑横移或记忆默认相册；iOS PhotoKit 即时写入，Android 写入 AppPendingFilingEntry 暂存队列）
+MoveToTrash：移动到垃圾桶（上滑）
 ```
+
+## AppPendingFilingEntry（仅 Android）
+
+Android 清理页一笔流归档的暂存记录（DataStore `app_pending_filing`），避免单张反复弹系统写授权：
+
+```kotlin
+data class AppPendingFilingEntry(
+    val photoId: Long,
+    val targetRelativePath: String,
+    val targetAlbumName: String,
+    val queuedAt: Long,
+    val wasFavorited: Boolean = false,
+    val favoritedAt: Long? = null,
+)
+```
+
+规则：
+
+```text
+下滑落袋立即写入 DataStore（0 弹窗）并记为已看过；照片保留在全部照片页（收藏进入则从收藏页移出）。
+2.5 秒撤回时直接从暂存队列移除（若原为收藏则还原收藏快照）。
+用户在首页点「放弃」时（AlbumRepository.discardPendingFilings）在同一次 DataStore 写入里清空整个队列，wasFavorited 的条目按 favoritedAt 写回收藏；不移动文件、不写 AppFilingLog。写入进行中不能放弃。
+用户在首页点「写入」时按目标相册分组、合并走 MoveToAlbum（每批 ≤2000）一次系统写授权后批量移动，成功移出暂存队列并记入 AppFilingLog。
+```
+
+## 清理页底片袋智能排序与「未归档」判定
+
+- 清理页下滑托盘顺序：`0 号位（收藏 / 取消收藏）` → `刚用过（本次会话或最近装袋记录）` → `同一天已有（当前照片所在日期在 FilingLog 或图库中归入过的相册）` → `常用（张数/装袋频次）` → `更多`。最多展示 3 只相册袋 + 1 张「更多」卡片。
+- `unfiledOnly`（与 `unseenOnly` 同为不持久化的布尔过滤，在 `⋯` 菜单中切换）：
+  - iOS：不属于任何用户自定义 `PHAssetCollection` 的资产视为未归档。
+  - Android：位于系统默认归集目录（`DCIM/Camera/`、截图目录、`Download/`、聊天软件存图目录，或 `relativePath` 为空）且不在 `AppPendingFilingEntry` 队列中的照片视为未归档。
 
 ***
 
@@ -611,7 +644,7 @@ pages：翻页序列，还没移走的照片 + 小结插页，按会话顺序
 currentKey：当前页的 key（ReviewPage.keyOf）
 progress：当前页及左右相邻页各自作为「当前」时的当天进度，UI 本地先切页时不必等下一帧
 summaries：序列里小结插页的内容，按 dayKey
-undo：撤回胶囊。version 是这次操作的单调序号，失败回滚只认它；deadlineUptimeMillis 是单调时钟上的 4 秒到期时刻；keepPage 为压缩成功后的撤回，只恢复原片，不把页面拉回原片
+undo：撤回胶囊（清理页位于顶部进度条下方）。version 是这次操作的单调序号，失败回滚只认它；deadlineUptimeMillis 是单调时钟上的 2.5 秒到期时刻；keepPage 为压缩成功后的撤回，只恢复原片，不把页面拉回原片
 loadFailed：会话没能建立，提示后返回入口页
 isCompleted：照片全部处理完且没有小结，回到入口页
 restoreEpoch：失败把照片还回有效页时递增；没变就不是恢复，不能拿旧 key 把刚滑走的末张拉回来

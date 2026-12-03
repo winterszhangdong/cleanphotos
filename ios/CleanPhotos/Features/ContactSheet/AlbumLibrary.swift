@@ -39,21 +39,41 @@ enum AlbumLibrary {
     /// 图库里的自建相册：标题、张数、成员 localIdentifier。
     static func fetchUserAlbums() async -> [AlbumMembership] {
         await Task.detached(priority: .userInitiated) {
-            let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
-            let box = MembershipBox()
-            collections.enumerateObjects { collection, _, _ in
-                let members = Self.members(in: collection)
-                box.albums.append(AlbumMembership(
-                    id: collection.localIdentifier,
-                    title: collection.localizedTitle ?? "",
-                    count: members.ids.count,
-                    memberIds: members.ids,
-                    recentIds: members.recent.map(\.localIdentifier),
-                    recentAssets: members.recent
-                ))
-            }
-            return box.albums
+            Self.userAlbums()
         }.value
+    }
+
+    static func userAlbums() -> [AlbumMembership] {
+        let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        let box = MembershipBox()
+        collections.enumerateObjects { collection, _, _ in
+            box.albums.append(Self.membership(of: collection))
+        }
+        return box.albums
+    }
+
+    static func fileAssetToAlbum(assetId: String, albumId: String) async throws -> (album: AlbumMembership, added: Bool) {
+        guard let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumId], options: nil).firstObject,
+              collection.assetCollectionType == .album, collection.assetCollectionSubtype == .albumRegular else {
+            throw AlbumWriteError.failed
+        }
+        let before = membership(of: collection)
+        if before.memberIds.contains(assetId) { return (before, false) }
+        let result = try await add(assetIds: [assetId], albumId: albumId)
+        guard result.added.contains(assetId) else { throw AlbumWriteError.failed }
+        return (membership(of: collection), true)
+    }
+
+    private static func membership(of collection: PHAssetCollection) -> AlbumMembership {
+        let members = members(in: collection)
+        return AlbumMembership(
+            id: collection.localIdentifier,
+            title: collection.localizedTitle ?? "",
+            count: members.ids.count,
+            memberIds: members.ids,
+            recentIds: members.recent.map(\.localIdentifier),
+            recentAssets: members.recent
+        )
     }
 
     /// 完整访问权下回查这些 id 还在不在。查不到的集合是空，不是 nil（调用方再用 FilingPrune 判断要不要信）。
@@ -70,6 +90,7 @@ enum AlbumLibrary {
     /// 全量成员 id，另按 creationDate 降序留前 5 张资产。
     private static func members(in collection: PHAssetCollection) -> (ids: Set<String>, recent: [PHAsset]) {
         let opts = PHFetchOptions()
+        opts.includeHiddenAssets = true
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let result = PHAsset.fetchAssets(in: collection, options: opts)
         var ids = Set<String>()
@@ -119,6 +140,16 @@ enum AlbumLibrary {
         }
         guard let id = box.value?.localIdentifier else { throw AlbumWriteError.failed }
         return AlbumAddResult(albumId: id, added: Array(found), failed: missing)
+    }
+
+    static func createEmpty(title: String) async throws -> AlbumMembership {
+        let box = PlaceholderBox()
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+            box.value = request.placeholderForCreatedAssetCollection
+        }
+        guard let id = box.value?.localIdentifier else { throw AlbumWriteError.failed }
+        return AlbumMembership(id: id, title: title, count: 0, memberIds: [], recentIds: [], recentAssets: [])
     }
 
     /// 只把这些资产移出相册，不删除照片本身。相册不在或一张都没移出时抛错。

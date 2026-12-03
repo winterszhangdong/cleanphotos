@@ -1,5 +1,7 @@
 package com.winters.cleanphotos.domain.usecase
 
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
+import com.winters.cleanphotos.fake.FakeAlbumRepository
 import com.winters.cleanphotos.TestPhotoData
 import com.winters.cleanphotos.fake.FakeSeenStateRepository
 import com.winters.cleanphotos.domain.model.MediaType
@@ -17,6 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StartReviewSessionUseCaseTest {
+    private val albums = FakeAlbumRepository()
+    private val pending = ObservePendingFilingsUseCase(albums)
 
     /**
      * 创建测试用的 StartReviewSessionUseCase。
@@ -27,7 +31,8 @@ class StartReviewSessionUseCaseTest {
         return StartReviewSessionUseCase(
             fakeRepo,
             SortPhotosUseCase(),
-            FilterPhotosUseCase(mockSeenDataSource)
+            FilterPhotosUseCase(mockSeenDataSource),
+            pending,
         )
     }
 
@@ -100,7 +105,7 @@ class StartReviewSessionUseCaseTest {
         fakeRepo.setPhotos(TestPhotoData.createTestPhotos(5)) // NewestFirst：5,4,3,2,1
         // 进入会话时起点 3 被标为看过，进程重建后「只看未看」把它过滤掉了
         val seen = FakeSeenStateRepository(setOf(3L, 2L))
-        val useCase = StartReviewSessionUseCase(fakeRepo, SortPhotosUseCase(), FilterPhotosUseCase(seen))
+        val useCase = StartReviewSessionUseCase(fakeRepo, SortPhotosUseCase(), FilterPhotosUseCase(seen), pending)
 
         val session = useCase(3L, PhotoSortOrder.NewestFirst, PhotoFilterMode.AllPhotos, ReviewScope.AllPhotos, unseenOnly = true)
         assertEquals(listOf(5L, 4L, 1L), session.photos.map { it.id })
@@ -112,7 +117,7 @@ class StartReviewSessionUseCaseTest {
         val fakeRepo = FakePhotoRepository()
         fakeRepo.setPhotos(TestPhotoData.createTestPhotos(5))
         val seen = FakeSeenStateRepository(setOf(1L, 2L, 3L))
-        val useCase = StartReviewSessionUseCase(fakeRepo, SortPhotosUseCase(), FilterPhotosUseCase(seen))
+        val useCase = StartReviewSessionUseCase(fakeRepo, SortPhotosUseCase(), FilterPhotosUseCase(seen), pending)
 
         val session = useCase(2L, PhotoSortOrder.NewestFirst, PhotoFilterMode.AllPhotos, ReviewScope.AllPhotos, unseenOnly = true)
         assertEquals(4L, session.photos[session.currentIndex].id)
@@ -183,6 +188,19 @@ class StartReviewSessionUseCaseTest {
         assertEquals(listOf(1L, 3L), session.photos.map { it.id })
         assertEquals(0, session.currentIndex)
         assertEquals(2, session.totalCount)
+    }
+
+    @Test
+    fun `未归档会话跳过暂存和自定义目录_从被过滤起点向后定位`() = runTest {
+        val repo = FakePhotoRepository()
+        repo.setPhotos(TestPhotoData.createTestPhotos(4).map {
+            it.copy(relativePath = if (it.id == 3L) "Pictures/旅行/" else "DCIM/Camera/")
+        })
+        albums.pendingFilings.value = listOf(AppPendingFilingEntry(4L, "Pictures/旅行/", "旅行", 1))
+        val session = createUseCase(repo)(4L, PhotoSortOrder.NewestFirst, PhotoFilterMode.AllPhotos,
+            ReviewScope.AllPhotos, unfiledOnly = true)
+        assertEquals(listOf(2L, 1L), session.photos.map { it.id })
+        assertEquals(2L, session.photos[session.currentIndex].id)
     }
 }
 

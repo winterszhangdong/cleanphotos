@@ -12,7 +12,7 @@ import java.time.YearMonth
 import javax.inject.Inject
 
 /**
- * 小结插页内容：收藏 / 移走 / 保留 / 可释放、前 8 张缩略条、本月每天进度、下一天。
+ * 小结插页内容：收藏 / 归档 / 移走 / 保留 / 可释放、前 8 张缩略条、本月每天进度、下一天。
  * 「下一天」= 会话顺序里的下一组日期，未看数按持久化看过状态计算。
  */
 class BuildDaySummaryUseCase @Inject constructor(
@@ -45,6 +45,7 @@ class BuildDaySummaryUseCase @Inject constructor(
             dayKey = dayKey,
             date = date,
             favoritedCount = outcomes.count { it == ReviewOutcome.Favorited },
+            filedCount = outcomes.count { it == ReviewOutcome.Filed },
             unfavoritedCount = outcomes.count { it == ReviewOutcome.Unfavorited },
             trashedCount = trashed.size,
             keptCount = outcomes.count { it == null },

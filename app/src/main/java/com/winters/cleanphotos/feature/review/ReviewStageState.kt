@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +18,7 @@ import com.winters.cleanphotos.core.design.MotionDurations
 import com.winters.cleanphotos.core.design.MotionEasings
 import com.winters.cleanphotos.core.design.MotionSprings
 import com.winters.cleanphotos.core.util.ReviewTrace
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
 import com.winters.cleanphotos.domain.model.ReviewPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -24,12 +26,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** 离场去向：上滑（收藏 / 取消收藏）或下滑（移到垃圾桶）。 */
+/** 离场去向：上滑（移到垃圾桶）或下滑（收入底片袋：收藏 / 取消收藏 / 相册）。 */
 internal enum class ExitKind { Up, Down }
 
 /**
  * 一次离场（按用户决定主体位移 250ms 内完成）。
- * 起点是松手时的实际位移、缩放与色调；终点是底部导航里「收藏」/「垃圾桶」的位置（相对屏幕中心）。
+ * 起点是松手时的实际位移、缩放与色调；终点是上方退场位（移走）或底部命中的底片袋位置（相对屏幕中心）。
  * 进度 0..1 线性推进，形状由 [ExitPath] 计算；不持有任何输入锁。
  */
 internal class ExitFlight(
@@ -41,6 +43,8 @@ internal class ExitFlight(
     val startBrightness: Float,
     val target: Offset,
     val rise: Float,
+    val startX: Float = 0f,
+    val amberTrail: Boolean = false,
 ) {
     val progress = Animatable(0f)
     /** 主体已经到位（进度 1）：舞台不再画主体层，只剩余影收尾。 */
@@ -54,9 +58,6 @@ internal class UndoFlight(val key: String, val kind: ExitKind, val from: Offset,
 
 /** 离场 / 撤回的几何与色调（纯函数，便于单测与余影取延迟样本）。 */
 internal object ExitPath {
-    /** 收藏离场里「顺惯性上冲」所占的时间比例。 */
-    const val RISE_FRACTION = 0.28f
-
     /** 余影最晚一层的延迟（100ms / 250ms）：主体结束后时间轴再走这么多，余影才走完路径。 */
     const val TRAIL_TAIL = 100f / 250f
 
@@ -65,33 +66,24 @@ internal object ExitPath {
     fun pose(f: ExitFlight, t: Float): Pose {
         val p = t.coerceIn(0f, 1f)
         val acc = MotionEasings.Accelerate
+        val q = acc.transform(p)
         return when (f.kind) {
-            ExitKind.Up -> {
-                val y: Float
-                val x: Float
-                if (p < RISE_FRACTION) {
-                    val q = MotionEasings.Decelerate.transform(p / RISE_FRACTION)
-                    y = f.startY - f.rise * q
-                    x = 0f
-                } else {
-                    val q = acc.transform((p - RISE_FRACTION) / (1f - RISE_FRACTION))
-                    y = (f.startY - f.rise) + (f.target.y - (f.startY - f.rise)) * q
-                    x = f.target.x * q
-                }
-                val s = f.startScale + (EXIT_END_SCALE - f.startScale) * acc.transform(p)
-                Pose(x, y, s, f.startSaturation, f.startBrightness, fadeOut(p))
-            }
-            ExitKind.Down -> {
-                val q = acc.transform(p)
-                Pose(
-                    x = f.target.x * q,
-                    y = f.startY + (f.target.y - f.startY) * q,
-                    scale = f.startScale + (EXIT_END_SCALE - f.startScale) * q,
-                    saturation = f.startSaturation * (1f - q),
-                    brightness = f.startBrightness + (TRASH_END_BRIGHTNESS - f.startBrightness) * q,
-                    alpha = fadeOut(p),
-                )
-            }
+            ExitKind.Up -> Pose(
+                x = f.startX + (f.target.x - f.startX) * q,
+                y = f.startY + (f.target.y - f.startY) * q,
+                scale = f.startScale + (EXIT_END_SCALE - f.startScale) * q,
+                saturation = f.startSaturation * (1f - q),
+                brightness = f.startBrightness + (TRASH_END_BRIGHTNESS - f.startBrightness) * q,
+                alpha = fadeOut(p),
+            )
+            ExitKind.Down -> Pose(
+                x = f.startX + (f.target.x - f.startX) * q,
+                y = f.startY + (f.target.y - f.startY) * q,
+                scale = f.startScale + (DOCK_END_SCALE - f.startScale) * q,
+                saturation = f.startSaturation,
+                brightness = f.startBrightness,
+                alpha = fadeOut(p),
+            )
         }
     }
 
@@ -100,8 +92,8 @@ internal object ExitPath {
         val q = MotionEasings.Decelerate.transform(t.coerceIn(0f, 1f))
         val develop = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
         val (s0, b0) = when (u.kind) {
-            ExitKind.Down -> 0f to TRASH_END_BRIGHTNESS
-            ExitKind.Up -> 1f to DevelopProfiles.ReviewNext.brightness.start
+            ExitKind.Up -> 0f to TRASH_END_BRIGHTNESS
+            ExitKind.Down -> 1f to DevelopProfiles.ReviewNext.brightness.start
         }
         return Pose(
             x = u.from.x * (1f - q),
@@ -123,7 +115,8 @@ internal object ExitPath {
     private fun fadeOut(p: Float) = if (p < 0.8f) 1f else 1f - (p - 0.8f) / 0.2f
 
     const val EXIT_END_SCALE = 0.05f
-    /** 沉入时亮度到 0.14、饱和到 0。 */
+    const val DOCK_END_SCALE = 0.14f
+    /** 移入垃圾桶时亮度到 0.14、饱和到 0。 */
     const val TRASH_END_BRIGHTNESS = 0.14f
     /** 当前页退后 0.94、亮度 0.35。 */
     const val RECEDE_SCALE = 0.94f
@@ -150,6 +143,19 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         private set
     var dy by mutableFloatStateOf(0f)
         private set
+    /** 下滑锁轴后手指横向微移（px），用于让照片轻微跟手横移并驱动底片袋切格。 */
+    var verticalDx by mutableFloatStateOf(0f)
+        private set
+    /** 当前下滑锁轴后命中的底片袋下标；仅在切格时改变，不引起每帧重组。 */
+    var dockHoverIndex by mutableIntStateOf(0)
+        private set
+    /** 密度（用于把 verticalDx、起手横坐标和宽度换算成 dp 走 ReviewGestureMath.dockIndex）。 */
+    var densityValue: Float = 1f
+    var dockTargets: List<ReviewDropTarget> = emptyList()
+    var defaultDropTarget: ReviewDropTarget = ReviewDropTarget.Favorite
+    private var dockStartIndex: Int = 0
+    /** 下滑锁轴那一刻手指的横坐标（px）。verticalDx 从这一刻起算，两者相加才是手指当前位置。 */
+    private var dockStartX: Float = 0f
     private var rawDx = 0f
 
     /**
@@ -176,6 +182,8 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
      */
     val releaseCue = Animatable(0f)
     var releaseCueUp by mutableStateOf(true)
+        private set
+    var releaseCueAmber by mutableStateOf(false)
         private set
     val chromeAlpha = Animatable(1f)
 
@@ -219,9 +227,13 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     // 外部回调（由 Screen 每次组合时更新）
     var onSettled: (String) -> Unit = {}
     var onSwipe: (VerticalRelease, Long) -> String? = { _, _ -> null }
+    var onDropTarget: ((Long, ReviewDropTarget) -> String?)? = null
+    var onOpenMoreAlbums: () -> Unit = {}
+    var onDockIndexChanged: () -> Unit = {}
     var onThresholdChanged: (Boolean) -> Unit = {}
     var onDayChanged: () -> Unit = {}
     var exitTarget: (ExitKind) -> Offset = { Offset.Zero }
+    var dockSlotTarget: (Int, Int) -> Offset = { _, _ -> Offset.Zero }
     var verticalEnabled: () -> Boolean = { true }
     /** 最后一张被处理、没有下一页：不再回退到 ViewModel 的旧 currentKey。撤回或失败恢复序号变化时清掉。 */
     var sessionEndedLocally: Boolean = false
@@ -292,6 +304,21 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     val beneathPage: ReviewPage? get() = nextPage ?: previousPage
 
     val isVerticalDrag: Boolean get() = axis == DragAxis.Vertical && dy != 0f
+    val isDockVisible: Boolean get() = axis == DragAxis.Vertical && dy >= thresholds.minFlingDistance && dockTargets.isNotEmpty()
+    val hoveredDropTarget: ReviewDropTarget? get() = dockTargets.getOrNull(dockHoverIndex)
+
+    private fun resolveDefaultDockIndex(): Int {
+        val list = dockTargets
+        if (list.isEmpty()) return 0
+        val found = list.indexOfFirst { sameDropTarget(it, defaultDropTarget) }
+        return if (found >= 0) found else 0
+    }
+
+    private fun sameDropTarget(a: ReviewDropTarget, b: ReviewDropTarget): Boolean = when {
+        a === b -> true
+        a is ReviewDropTarget.Album && b is ReviewDropTarget.Album -> a.album.relativePath == b.album.relativePath
+        else -> a == b
+    }
 
     /** 单击当前照片（已排除双击）。由清理页用来显隐详情。 */
     var onPhotoTap: () -> Unit = {}
@@ -320,7 +347,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
             rawDx = dx
         }
 
-        override fun onDragStart(axis: DragAxis) {
+        override fun onDragStart(axis: DragAxis, position: Offset) {
             if (axis == DragAxis.Vertical && currentPage is ReviewPage.Photo && !verticalEnabled()) return
             this@ReviewStageState.axis = axis
             dragging = true
@@ -333,6 +360,10 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
                     // 翻页动画中途按下又改成上下拖：剩下的横向位移弹回 0，而不是一帧跳回中间
                     if (dx != 0f) settleDx() else dx = 0f
                     rawDx = 0f
+                    verticalDx = 0f
+                    dockStartX = position.x
+                    dockStartIndex = resolveDefaultDockIndex()
+                    dockHoverIndex = dockStartIndex
                     // 回弹中又按住上下拖：从当前位置接着跟手，不跳
                     bounceJob?.cancel()
                     bounceBase = summaryBounce
@@ -366,6 +397,17 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
                     }
                     if (currentPage !is ReviewPage.Photo || !verticalEnabled()) return
                     dy += delta.y
+                    if (dy > 0f && dockTargets.isNotEmpty()) {
+                        verticalDx += delta.x
+                        val d = densityValue
+                        val nextIdx = ReviewGestureMath.dockIndex(verticalDx / d, dockStartX / d, width / d, dockStartIndex, dockTargets.size)
+                        if (nextIdx != dockHoverIndex) {
+                            dockHoverIndex = nextIdx
+                            onDockIndexChanged()
+                        }
+                    } else if (dy <= 0f) {
+                        verticalDx = 0f
+                    }
                     val past = kotlin.math.abs(dy) > thresholds.vertical
                     if (past != pastThreshold) setPast(past)
                 }
@@ -513,14 +555,38 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
             settleBack(0f, vy)
             return
         }
+        if (release == VerticalRelease.Down) {
+            val target = dockTargets.getOrNull(dockHoverIndex) ?: defaultDropTarget
+            if (target == ReviewDropTarget.More) {
+                if (pastThreshold) setPast(false)
+                settleBack(0f, vy)
+                onOpenMoreAlbums()
+                return
+            }
+            trigger(photo, release, vy, target = target, slotIndex = dockHoverIndex)
+            return
+        }
         trigger(photo, release, vy)
     }
 
     /** 过阈值松手：离场层独立播放，当前页立刻换成下一页并可以接受下一次手势。 */
-    private fun trigger(photoPage: ReviewPage.Photo, release: VerticalRelease, vy: Float) {
+    private fun trigger(
+        photoPage: ReviewPage.Photo,
+        release: VerticalRelease,
+        vy: Float,
+        target: ReviewDropTarget? = null,
+        slotIndex: Int = 0,
+    ) {
         onDetailsDismiss()
         val kind = if (release == VerticalRelease.Up) ExitKind.Up else ExitKind.Down
         val y = dy
+        val startX = if (kind == ExitKind.Down) verticalDx * VERTICAL_DX_FOLLOW else 0f
+        val isAmber = kind == ExitKind.Down && (target == ReviewDropTarget.Favorite || target == null)
+        val endTarget = if (kind == ExitKind.Down && dockTargets.isNotEmpty()) {
+            dockSlotTarget(slotIndex, dockTargets.size)
+        } else {
+            exitTarget(kind)
+        }
         val flight = ExitFlight(
             page = photoPage,
             kind = kind,
@@ -528,21 +594,21 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
             startScale = ReviewGestureMath.dragScale(y, thresholds) * currentEntryScale(photoPage.key),
             startSaturation = ReviewGestureMath.dragSaturation(y, thresholds),
             startBrightness = ReviewGestureMath.dragBrightness(y, thresholds) * currentEntryBrightness(photoPage.key),
-            target = exitTarget(kind),
-            rise = if (kind == ExitKind.Up) (kotlin.math.abs(vy) * RISE_PER_VELOCITY).coerceIn(RISE_MIN * thresholds.minFlingDistance, RISE_MAX * thresholds.minFlingDistance) else 0f,
+            target = endTarget,
+            rise = 0f,
+            startX = startX,
+            amberTrail = isAmber,
         )
         flights.add(flight)
         scope.launch {
             flight.progress.animateTo(1f, tween(MotionDurations.EXIT_MAIN_MAX, easing = LinearEasing))
-            // 主体到位即撤掉主体层；收藏的两层余影比主体晚 50 / 100ms，同速继续走完各自的路径和淡出再移除
-            // （原先在主体结束时整体移除，余影停在 0.4 / 0.18 透明度一帧消失）
             flight.mainDone = true
             if (playbackPinnedKey == flight.page.key) {
                 playbackPinnedKey = null
                 playbackPinIsHorizontal = false
                 markPlaybackIdle()
             }
-            if (kind == ExitKind.Up) {
+            if (flight.amberTrail) {
                 val tail = ExitPath.TRAIL_TAIL
                 flight.progress.animateTo(1f + tail, tween((MotionDurations.EXIT_MAIN_MAX * tail).roundToInt(), easing = LinearEasing))
             }
@@ -558,15 +624,21 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
         playbackSettled = false
         releaseCueUp = kind == ExitKind.Up
+        releaseCueAmber = isAmber
         scope.launch {
             releaseCue.snapTo(1f)
             releaseCue.animateTo(0f, tween(MotionDurations.RELEASE_CUE_FADE, easing = LinearEasing))
         }
-        val newKey = onSwipe(release, photoPage.photo.id)
+        val newKey = if (kind == ExitKind.Down && target != null && onDropTarget != null) {
+            onDropTarget?.invoke(photoPage.photo.id, target)
+        } else {
+            onSwipe(release, photoPage.photo.id)
+        }
         dxSettleJob?.cancel()
         dxSettleJob = null
         dy = 0f
         dx = 0f
+        verticalDx = 0f
         rawDx = 0f
         axis = DragAxis.None
         pastThreshold = false
@@ -626,14 +698,28 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
     }
 
+    /** 面板选完相册直接归档当前张时，复用同一套下滑入袋离场动画。 */
+    fun fileCurrentFromPicker(target: ReviewDropTarget): Boolean {
+        val photo = currentPage as? ReviewPage.Photo ?: return false
+        if (dragging || !verticalEnabled()) return false
+        val idx = dockTargets.indexOfFirst { sameDropTarget(it, target) }.coerceAtLeast(0)
+        trigger(photo, VerticalRelease.Down, 0f, target = target, slotIndex = idx)
+        return true
+    }
+
     /**
-     * TalkBack 自定义操作「收藏 / 移入垃圾桶」：与上下滑过阈值松手走同一条路径（离场动画 + 同一个回调）。
+     * TalkBack 自定义操作「移入垃圾桶 / 收入默认袋」：与上下滑过阈值松手走同一条路径（离场动画 + 同一个回调）。
      * 返回是否执行。
      */
     fun accessibilitySwipe(up: Boolean): Boolean {
         val photo = currentPage as? ReviewPage.Photo ?: return false
         if (dragging || !verticalEnabled()) return false
-        trigger(photo, if (up) VerticalRelease.Up else VerticalRelease.Down, 0f)
+        if (up) {
+            trigger(photo, VerticalRelease.Up, 0f)
+        } else {
+            val idx = resolveDefaultDockIndex()
+            trigger(photo, VerticalRelease.Down, 0f, target = defaultDropTarget, slotIndex = idx)
+        }
         return true
     }
 
@@ -685,6 +771,12 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
             launch {
                 val a = Animatable(dy)
                 a.animateTo(0f, MotionSprings.Settle.spec(), initialVelocity = vy) { dy = value }
+            }
+            launch {
+                if (verticalDx != 0f) {
+                    val a = Animatable(verticalDx)
+                    a.animateTo(0f, MotionSprings.Settle.spec()) { verticalDx = value }
+                }
             }
         }.also { job ->
             job.invokeOnCompletion { cause ->
@@ -793,5 +885,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         const val RISE_PER_VELOCITY = 0.04f
         const val RISE_MIN = 1f
         const val RISE_MAX = 3f
+        /** 下滑横移切袋时照片跟手微移比例（柔和提示横移方向，不拉飞出屏）。 */
+        const val VERTICAL_DX_FOLLOW = 0.24f
     }
 }

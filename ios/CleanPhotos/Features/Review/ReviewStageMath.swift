@@ -90,8 +90,8 @@ struct SpringToken {
 enum ReviewMath {
     static func effectFraction(_ dy: CGFloat) -> CGFloat { min(1, abs(dy) / ReviewTokens.effectCap) }
     static func dragScale(_ dy: CGFloat) -> CGFloat { 1 - (1 - ReviewTokens.dragMinScale) * effectFraction(dy) }
-    static func dragSaturation(_ dy: CGFloat) -> CGFloat { dy <= 0 ? 1 : 1 - (1 - ReviewTokens.dragMinSaturation) * effectFraction(dy) }
-    static func dragBrightness(_ dy: CGFloat) -> CGFloat { dy <= 0 ? 1 : 1 - (1 - ReviewTokens.dragMinBrightness) * effectFraction(dy) }
+    static func dragSaturation(_ dy: CGFloat) -> CGFloat { dy >= 0 ? 1 : 1 - (1 - ReviewTokens.dragMinSaturation) * effectFraction(dy) }
+    static func dragBrightness(_ dy: CGFloat) -> CGFloat { dy >= 0 ? 1 : 1 - (1 - ReviewTokens.dragMinBrightness) * effectFraction(dy) }
     static func cueProgress(_ dy: CGFloat) -> CGFloat { min(1, abs(dy) / ReviewTokens.verticalThreshold) }
     static func enteringBrightness(_ dx: CGFloat, width: CGFloat) -> CGFloat {
         let f = min(1, abs(dx) / max(1, width))
@@ -106,13 +106,27 @@ enum ReviewMath {
         let a = abs(d)
         return s * length * (1 - 1 / (a * 0.55 / length + 1))
     }
-    enum VerticalRelease { case up, down, none }
+    enum VerticalRelease {
+        case up, down, none
+
+        var action: ReviewFilingGesture.Action? {
+            switch self {
+            case .up: return .trash
+            case .down: return .file
+            case .none: return nil
+            }
+        }
+    }
     static func verticalRelease(dy: CGFloat, vy: CGFloat) -> VerticalRelease {
         let byDistance = abs(dy) > ReviewTokens.verticalThreshold
         let byFling = abs(dy) >= ReviewTokens.minFlingDistance && abs(vy) > ReviewTokens.verticalFling && (vy * dy > 0)
         if !byDistance && !byFling { return .none }
         if byDistance && vy != 0 && (vy * dy < 0) && abs(vy) > ReviewTokens.verticalFling { return .none }
-        return dy < 0 ? .up : .down
+        switch ReviewFilingGesture.action(dy: dy) {
+        case .trash: return .up
+        case .file: return .down
+        case nil: return .none
+        }
     }
     /// -1 = 下一张（左滑），1 = 上一张（右滑），0 = 回位。
     static func horizontalRelease(dx: CGFloat, vx: CGFloat, width: CGFloat) -> Int {
@@ -159,18 +173,7 @@ struct ExitFlight: Identifiable {
         let fade: CGFloat = p < 0.8 ? 1 : CGFloat(1 - (p - 0.8) / 0.2)
         switch kind {
         case .up:
-            var x: CGFloat = 0, y: CGFloat
-            let rf = ReviewTokens.riseFraction
-            if p < rf {
-                y = startY - rise * CGFloat(CubicBezier.decelerate(p / rf))
-            } else {
-                let q = CGFloat(acc((p - rf) / (1 - rf)))
-                y = (startY - rise) + (target.y - (startY - rise)) * q
-                x = target.x * q
-            }
-            let s = startScale + (ReviewTokens.exitEndScale - startScale) * CGFloat(acc(p))
-            return Pose(x: x, y: y, scale: s, saturation: startSaturation, brightness: startBrightness, alpha: fade)
-        case .down:
+            // 上滑移入垃圾桶：直接向目标收拢，同时去色压暗。
             let q = CGFloat(acc(p))
             return Pose(
                 x: target.x * q,
@@ -178,6 +181,17 @@ struct ExitFlight: Identifiable {
                 scale: startScale + (ReviewTokens.exitEndScale - startScale) * q,
                 saturation: startSaturation * (1 - q),
                 brightness: startBrightness + (ReviewTokens.trashEndBrightness - startBrightness) * q,
+                alpha: fade
+            )
+        case .down:
+            // 下滑落入底部底片袋（收藏或相册）：保色加速落进目标槽位。
+            let q = CGFloat(acc(p))
+            return Pose(
+                x: target.x * q,
+                y: startY + (target.y - startY) * q,
+                scale: startScale + (ReviewTokens.exitEndScale - startScale) * q,
+                saturation: startSaturation,
+                brightness: startBrightness,
                 alpha: fade
             )
         }
@@ -204,14 +218,14 @@ struct EntryAnim {
         let t = now.timeIntervalSince(start)
         if let k = undoKind {
             let develop = CGFloat(min(1, max(0, (t / ReviewTokens.undoFlight - 0.5) / 0.5)))
-            let b0: CGFloat = k == .down ? ReviewTokens.trashEndBrightness : ReviewTokens.entryBrightnessFrom
+            let b0: CGFloat = k == .up ? ReviewTokens.trashEndBrightness : ReviewTokens.entryBrightnessFrom
             return b0 + (1 - b0) * develop
         }
         let q = CGFloat(CubicBezier.develop(t / ReviewTokens.entryTween))
         return ReviewTokens.entryBrightnessFrom + (1 - ReviewTokens.entryBrightnessFrom) * q
     }
     func saturation(_ now: Date) -> CGFloat {
-        guard undoKind == .down else { return 1 }
+        guard undoKind == .up else { return 1 }
         let t = now.timeIntervalSince(start)
         return CGFloat(min(1, max(0, (t / ReviewTokens.undoFlight - 0.5) / 0.5)))
     }
@@ -682,10 +696,18 @@ final class ReviewStageMotion {
     private(set) var verticalDragging = false
     private(set) var past = false
     private(set) var pastAnim: CGFloat = 0
+    private(set) var dockShown = false
+    private(set) var dockIndex: Int = 0
     private(set) var zoom: CGFloat = 1
     private(set) var zoomOffset: CGSize = .zero
 
     private(set) var activePhotoId: String?
+    private var dockBaseIndex: Int = 0
+    private var dockSlotCount: Int = 1
+    /// 锁轴那一刻手指的横坐标、当时已有的横移和清理页宽度：横拨只算锁轴之后的位移（与安卓一致）。
+    private var dockStartX: CGFloat = 0
+    private var dockLockDx: CGFloat = 0
+    private var dockWidth: CGFloat = 0
     var rawZoom: CGFloat = 1
     var onZoomedChanged: ((Bool) -> Void)?
     private var lastZoomedFlag = false
@@ -718,17 +740,41 @@ final class ReviewStageMotion {
     private var zoomSpring: ZoomSpring?
     private var link: ReviewDragLink?
 
-    func beginVertical(photoId: String?) {
+    func beginVertical(photoId: String?, defaultDockIndex: Int = 0, dockCount: Int = 2, startX: CGFloat, lockDx: CGFloat, width: CGFloat) {
         verticalSpring = nil
         activePhotoId = photoId
+        dockStartX = startX
+        dockLockDx = lockDx
+        dockWidth = width
+        dockSlotCount = max(1, dockCount)
+        dockBaseIndex = min(max(0, defaultDockIndex), dockSlotCount - 1)
+        if dockIndex != dockBaseIndex { dockIndex = dockBaseIndex }
+        if dockShown { dockShown = false }
         if !verticalDragging { verticalDragging = true }
         syncLink()
     }
 
-    func updateVertical(dy nextDy: CGFloat, isSummary: Bool, reduce: Bool, cue: ReviewCueModel) {
+    func updateVertical(dy nextDy: CGFloat, dx nextDx: CGFloat = 0, isSummary: Bool, reduce: Bool, cue: ReviewCueModel) {
         verticalSpring = nil
         if !verticalDragging { verticalDragging = true }
         if dy != nextDy { dy = nextDy }
+        if !isSummary && ReviewFilingGesture.showsTargets(dy: nextDy) {
+            if !dockShown { dockShown = true }
+            let nextIdx = ReviewFilingGesture.targetIndex(
+                dx: nextDx - dockLockDx,
+                startX: dockStartX,
+                width: dockWidth,
+                startingAt: dockBaseIndex,
+                count: dockSlotCount
+            )
+            if nextIdx != dockIndex {
+                dockIndex = nextIdx
+                ReviewHaptics.tick()
+            }
+        } else if nextDy <= 0 {
+            if dockShown { dockShown = false }
+            if dockIndex != dockBaseIndex { dockIndex = dockBaseIndex }
+        }
         let nowPast = ReviewStageMotionRules.isVerticalPast(
             dy: nextDy,
             threshold: ReviewTokens.verticalThreshold,
@@ -742,6 +788,7 @@ final class ReviewStageMotion {
 
     func settleVertical(velocity: CGFloat, reduce: Bool, cue: ReviewCueModel) {
         if verticalDragging { verticalDragging = false }
+        if dockShown { dockShown = false }
         if past {
             setPast(false, reduce: reduce, cue: cue)
         }
@@ -762,6 +809,7 @@ final class ReviewStageMotion {
         activePhotoId = nil
         if dy != 0 { dy = 0 }
         if verticalDragging { verticalDragging = false }
+        if dockShown { dockShown = false }
         if past { past = false }
         if pastAnim != 0 { pastAnim = 0 }
         syncLink()
@@ -938,8 +986,10 @@ final class ReviewStageMotion {
 @MainActor
 @Observable
 final class ReviewCueModel {
+    enum ReleaseKind { case trash, favorite, album }
+
     private(set) var popScale: CGFloat = 1
-    private(set) var releaseUp = true
+    private(set) var releaseKind: ReleaseKind = .trash
     private(set) var releaseAlpha: CGFloat = 0
 
     private var popStart: CFTimeInterval?
@@ -958,8 +1008,8 @@ final class ReviewCueModel {
         syncLink()
     }
 
-    func startReleaseFade(up: Bool, reduce: Bool) {
-        releaseUp = up
+    func startReleaseFade(_ kind: ReleaseKind, reduce: Bool) {
+        releaseKind = kind
         if reduce {
             releaseFadeStart = nil
             if releaseAlpha != 0 { releaseAlpha = 0 }

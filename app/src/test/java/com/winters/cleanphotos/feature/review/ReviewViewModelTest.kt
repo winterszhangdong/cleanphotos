@@ -1,5 +1,14 @@
 package com.winters.cleanphotos.feature.review
 
+import com.winters.cleanphotos.fake.FakeAlbumRepository
+import com.winters.cleanphotos.domain.usecase.ObservePendingFilingsUseCase
+import com.winters.cleanphotos.domain.usecase.ObserveFilingLogUseCase
+import com.winters.cleanphotos.domain.usecase.QueueFilingUseCase
+import com.winters.cleanphotos.domain.usecase.BuildAlbumsUseCase
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
+import com.winters.cleanphotos.domain.model.PhotoAlbum
+import com.winters.cleanphotos.domain.model.PhotoActionType
+import com.winters.cleanphotos.domain.model.DayCellState
 import com.winters.cleanphotos.R
 import com.winters.cleanphotos.core.text.UiText
 import android.content.IntentSender
@@ -8,7 +17,6 @@ import app.cash.turbine.test
 import com.winters.cleanphotos.TestPhotoData
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.MotionPhotoVideo
-import com.winters.cleanphotos.domain.model.PhotoActionType
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PlaybackTarget
 import com.winters.cleanphotos.domain.model.PhotoOperationFailureReason
@@ -178,12 +186,13 @@ class ReviewViewModelTest {
         val favorite = FavoritePhotoUseCase(reviewRepository)
         val removeFavorite = RemoveFavoritePhotoUseCase(reviewRepository)
         val restore = RestorePhotoFromTrashUseCase(reviewRepository)
+        val albums = FakeAlbumRepository()
         return ReviewViewModel(
-            startReviewSessionUseCase = StartReviewSessionUseCase(photoRepository, SortPhotosUseCase(), FilterPhotosUseCase(seen)),
+            startReviewSessionUseCase = StartReviewSessionUseCase(photoRepository, SortPhotosUseCase(), FilterPhotosUseCase(seen), ObservePendingFilingsUseCase(albums)),
             favoritePhotoUseCase = favorite,
             removeFavoritePhotoUseCase = removeFavorite,
             movePhotoToTrashUseCase = MovePhotoToTrashUseCase(reviewRepository),
-            undoPhotoActionUseCase = UndoPhotoActionUseCase(favorite, removeFavorite, restore),
+            undoPhotoActionUseCase = UndoPhotoActionUseCase(favorite, removeFavorite, restore, reviewRepository),
             observeTutorialStateUseCase = ObserveTutorialStateUseCase(preferences),
             setTutorialSeenUseCase = SetTutorialSeenUseCase(preferences),
             markPhotoSeenUseCase = MarkPhotoSeenUseCase(seen),
@@ -197,6 +206,10 @@ class ReviewViewModelTest {
             uptimeClock = UptimeClock { now },
             computeDispatcher = compute,
             savedStateHandle = savedState,
+            queueFiling = QueueFilingUseCase(reviewRepository),
+            observePendingFilings = ObservePendingFilingsUseCase(albums),
+            observeFilingLog = ObserveFilingLogUseCase(albums),
+            buildAlbums = BuildAlbumsUseCase(),
         )
     }
 
@@ -235,7 +248,7 @@ class ReviewViewModelTest {
     fun `上滑收藏_立即返回下一页并移出序列_关闭教学_出撤回条`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        val next = vm.onSwipeUp(3L)
+        val next = vm.onSwipeDown(3L)
         // 不等队列执行，状态已切换
         assertEquals("p2", next)
         advanceUntilIdle()
@@ -252,7 +265,7 @@ class ReviewViewModelTest {
     fun `按旧序列翻回刚滑走的照片_不认它当当前页`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        assertEquals("p2", vm.onSwipeDown(3L))
+        assertEquals("p2", vm.onSwipeUp(3L))
         // 新序列到达前，清理页按旧序列把刚移走的 p3 当成上一页翻过去
         vm.onPageSettled("p3")
         advanceUntilIdle()
@@ -266,12 +279,12 @@ class ReviewViewModelTest {
         val vm = start(count = 5, startId = 5L)
         advanceUntilIdle()
         // 不推进调度器：模拟 UI 在 ViewModel 处理之前就连续触发
-        assertEquals("p4", vm.onSwipeDown(5L))
-        assertEquals("p3", vm.onSwipeUp(4L))
-        assertEquals("p2", vm.onSwipeDown(3L))
-        assertEquals("p1", vm.onSwipeDown(2L))
+        assertEquals("p4", vm.onSwipeUp(5L))
+        assertEquals("p3", vm.onSwipeDown(4L))
+        assertEquals("p2", vm.onSwipeUp(3L))
+        assertEquals("p1", vm.onSwipeUp(2L))
         // 同一张重复触发不会产生第二个操作
-        assertNull(vm.onSwipeDown(2L))
+        assertNull(vm.onSwipeUp(2L))
         advanceUntilIdle()
         assertEquals(
             listOf("trash" to 5L, "fav" to 4L, "trash" to 3L, "trash" to 2L),
@@ -285,7 +298,7 @@ class ReviewViewModelTest {
     fun `最后一张处理完_会话结束`() = runTest(testDispatcher) {
         val vm = start(count = 1, startId = 1L)
         advanceUntilIdle()
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         advanceUntilIdle()
         assertTrue(vm.uiState.value.isCompleted)
         assertEquals(0L, vm.uiState.value.restoreEpoch)
@@ -296,7 +309,7 @@ class ReviewViewModelTest {
         reviewRepository.fake.favoriteResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.PermissionDenied)
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         val s = vm.uiState.value
         assertEquals(listOf(5L, 4L, 3L, 2L, 1L), photoKeys(s))
@@ -316,7 +329,7 @@ class ReviewViewModelTest {
         val vm = start()
         advanceUntilIdle()
         vm.effects.test {
-            vm.onSwipeDown(3L)
+            vm.onSwipeUp(3L)
             advanceUntilIdle()
             val effect = awaitItem()
             assertTrue(effect is ReviewEffect.LaunchSystemMediaAction)
@@ -333,7 +346,7 @@ class ReviewViewModelTest {
     fun `撤回移到垃圾桶_照片回到原位并切回_调用恢复`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         advanceUntilIdle()
         assertEquals("p3", vm.onUndo(vm.uiState.value.undo!!.seq))
         advanceUntilIdle()
@@ -348,10 +361,10 @@ class ReviewViewModelTest {
     fun `撤回条到时只清掉同一次操作`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         advanceUntilIdle()
         val first = vm.uiState.value.undo!!.seq
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         vm.onUndoExpired(first)
         advanceUntilIdle()
         assertNotNull("后一次操作的撤回条仍在", vm.uiState.value.undo)
@@ -375,7 +388,7 @@ class ReviewViewModelTest {
     fun `撤回收藏_照片回到原位_调用取消收藏`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         assertEquals("p3", vm.onUndo(vm.uiState.value.undo!!.seq))
         advanceUntilIdle()
@@ -401,7 +414,7 @@ class ReviewViewModelTest {
         reviewRepository.fake.moveTrashResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
         val vm = start(count = 3, startId = 2L)
         advanceUntilIdle()
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         advanceUntilIdle()
         assertEquals(listOf(3L, 2L, 1L), photoKeys(vm.uiState.value))
         assertEquals(UiText.Res(R.string.fail_trash), vm.uiState.value.errorMessage)
@@ -411,10 +424,10 @@ class ReviewViewModelTest {
     fun `处理完最后一张之前_会话未结束`() = runTest(testDispatcher) {
         val vm = start(count = 2, startId = 2L)
         advanceUntilIdle()
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isCompleted)
-        vm.onSwipeDown(1L)
+        vm.onSwipeUp(1L)
         advanceUntilIdle()
         assertTrue(vm.uiState.value.isCompleted)
     }
@@ -424,7 +437,7 @@ class ReviewViewModelTest {
         reviewRepository.fake.favoriteResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.PermissionDenied)
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         assertNotNull(vm.uiState.value.errorMessage)
         vm.dismissError()
@@ -436,7 +449,7 @@ class ReviewViewModelTest {
     fun `initialize 二次调用被跳过_旋转屏幕不重建会话`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         advanceUntilIdle()
         vm.initialize(5L, "NewestFirst", "AllPhotos", "AllPhotos")
         advanceUntilIdle()
@@ -461,13 +474,13 @@ class ReviewViewModelTest {
         reviewRepository.throwOnTrash = true
         val vm = start(count = 3, startId = 2L)
         advanceUntilIdle()
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         advanceUntilIdle()
         assertEquals(listOf(3L, 2L, 1L), photoKeys(vm.uiState.value))
         assertEquals(UiText.Res(R.string.fail_trash), vm.uiState.value.errorMessage)
 
         reviewRepository.throwOnTrash = false
-        vm.onSwipeUp(vm.uiState.value.currentKey!!.removePrefix("p").toLong())
+        vm.onSwipeDown(vm.uiState.value.currentKey!!.removePrefix("p").toLong())
         advanceUntilIdle()
         assertEquals("异常之后的操作照常落盘", "fav", reviewRepository.calls.last().first)
     }
@@ -487,13 +500,13 @@ class ReviewViewModelTest {
     fun `滑动的附带写入随操作一起交给仓库_失败时下一张单独记看过`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         assertEquals(listOf(SwipeSideEffects(markSeenId = 2L, countSwipe = true)), reviewRepository.fake.effectsLog)
         assertFalse("成功路径不再单独写看过（已合进仓库那次写入）", 2L in seen.seenIds.value)
 
         reviewRepository.fake.moveTrashResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         advanceUntilIdle()
         assertTrue("失败时下一张照样记为看过", 1L in seen.seenIds.value)
     }
@@ -562,7 +575,7 @@ class ReviewViewModelTest {
     fun `过了截止时间再撤回不会执行`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         advanceUntilIdle()
         val deadline = vm.uiState.value.undo!!.deadlineUptimeMillis
         now = deadline
@@ -582,8 +595,8 @@ class ReviewViewModelTest {
         advanceUntilIdle()
         val store = ViewModelStore()
         store.put("review", vm)
-        assertEquals("p4", vm.onSwipeDown(5L))
-        assertEquals("p3", vm.onSwipeUp(4L))
+        assertEquals("p4", vm.onSwipeUp(5L))
+        assertEquals("p3", vm.onSwipeDown(4L))
         advanceUntilIdle()
         assertEquals(listOf("trash" to 5L), reviewRepository.calls)
         store.clear()
@@ -602,7 +615,7 @@ class ReviewViewModelTest {
         advanceUntilIdle()
         val store = ViewModelStore()
         store.put("review", vm)
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         advanceUntilIdle()
         assertNull(vm.uiState.value.currentKey)
         assertFalse(vm.uiState.value.isCompleted)
@@ -626,8 +639,8 @@ class ReviewViewModelTest {
         advanceUntilIdle()
         val store = ViewModelStore()
         store.put("review", vm)
-        vm.onSwipeDown(5L)
-        vm.onSwipeUp(4L)
+        vm.onSwipeUp(5L)
+        vm.onSwipeDown(4L)
         advanceUntilIdle()
         store.clear()
         advanceUntilIdle()
@@ -642,10 +655,10 @@ class ReviewViewModelTest {
         reviewRepository.holdNextFavorite = gate
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         vm.onUndo(vm.uiState.value.undo!!.seq)
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         gate.complete(PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed))
         advanceUntilIdle()
         val s = vm.uiState.value
@@ -660,14 +673,14 @@ class ReviewViewModelTest {
     fun `旧撤回失败不会清掉随后做成的移走`() = runTest(testDispatcher) {
         val vm = start()
         advanceUntilIdle()
-        vm.onSwipeUp(3L)
+        vm.onSwipeDown(3L)
         advanceUntilIdle()
         val gate = CompletableDeferred<PhotoOperationResult>()
         reviewRepository.holdNextUnfavorite = gate
         advanceUntilIdle()
         vm.onUndo(vm.uiState.value.undo!!.seq)
         advanceUntilIdle()
-        vm.onSwipeDown(3L)
+        vm.onSwipeUp(3L)
         gate.complete(PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed))
         advanceUntilIdle()
         val s = vm.uiState.value
@@ -682,7 +695,7 @@ class ReviewViewModelTest {
         reviewRepository.fake.moveTrashResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
         val vm = start(count = 1, startId = 1L)
         advanceUntilIdle()
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         advanceUntilIdle()
         val s = vm.uiState.value
         assertEquals("p1", s.currentKey)
@@ -697,10 +710,10 @@ class ReviewViewModelTest {
     fun `末张写入失败后回到这张_不判完成`() = runTest(testDispatcher) {
         val vm = start(count = 2, startId = 2L)
         advanceUntilIdle()
-        vm.onSwipeDown(2L)
+        vm.onSwipeUp(2L)
         advanceUntilIdle()
         reviewRepository.fake.moveTrashResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         advanceUntilIdle()
         val s = vm.uiState.value
         assertEquals("p1", s.currentKey)
@@ -723,7 +736,7 @@ class ReviewViewModelTest {
         stage.syncFromViewModel(before.pages, before.currentKey, before.restoreEpoch)
 
         gate.hold = true
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         stage.sessionEndedLocally = true
         stage.currentKey = null
         advanceUntilIdle()
@@ -764,7 +777,7 @@ class ReviewViewModelTest {
 
         gate.hold = true
         reviewRepository.fake.moveTrashResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.MediaStoreFailed)
-        assertNull(vm.onSwipeDown(1L))
+        assertNull(vm.onSwipeUp(1L))
         stage.sessionEndedLocally = true
         stage.currentKey = null
         advanceUntilIdle()
@@ -816,9 +829,9 @@ class ReviewViewModelTest {
         assertEquals(listOf(10L, 11L), photoKeys(initial))
 
         // 两张全部处理完即使少于 6 张也能触发日结
-        val nextKey = vm.onSwipeUp(10L)
+        val nextKey = vm.onSwipeDown(10L)
         assertEquals("p11", nextKey)
-        val summaryKey = vm.onSwipeDown(11L)
+        val summaryKey = vm.onSwipeUp(11L)
         assertEquals(ReviewPage.summaryKeyOf("September 21, 2024"), summaryKey)
         advanceUntilIdle()
         assertTrue(vm.uiState.value.summaries.containsKey("September 21, 2024"))
@@ -844,7 +857,7 @@ class ReviewViewModelTest {
         )
         advanceUntilIdle()
         assertEquals(101L, vm.uiState.value.compress.activeSourceId)
-        assertNull(vm.onSwipeDown(101L))
+        assertNull(vm.onSwipeUp(101L))
 
         compressController.mutableState.value = VideoCompressQueueState(
             entries = listOf(CompressQueueEntry(v1, CompressVideoPlan.Preset.Compact, CompressOrigin.Review, CompressQueueStatus.Succeeded(v1New, 10_000_000L, 3_000_000L))),
@@ -865,6 +878,47 @@ class ReviewViewModelTest {
         advanceUntilIdle()
         assertEquals("p102", vm.uiState.value.currentKey)
         assertFalse(201L in compressController.adoptedInReviewIds)
+    }
+
+    @Test
+    fun `归档记住相册_进度记为归档_撤回恢复当前照片`() = runTest(testDispatcher) {
+        val vm = start()
+        advanceUntilIdle()
+        val album = PhotoAlbum("Pictures/旅行/", "旅行", 0, emptyList())
+        assertEquals(ReviewDropTarget.Favorite, vm.uiState.value.defaultDropTarget)
+        assertEquals("p2", vm.fileCurrentToAlbum(album))
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertEquals(ReviewDropTarget.Album(album), state.defaultDropTarget)
+        assertEquals(ReviewDropTarget.Album(album), state.dockTargets[1])
+        assertEquals(PhotoActionType.FileToAlbum, state.undo!!.type)
+        assertEquals(now + 2_500L, state.undo.deadlineUptimeMillis)
+        assertTrue(state.progress.getValue("p2").cells.contains(DayCellState.Filed))
+        assertEquals(album to false, reviewRepository.fake.queued[3L])
+        assertEquals("p3", vm.onUndo(state.undo.seq))
+        advanceUntilIdle()
+        assertTrue(reviewRepository.fake.queued.isEmpty())
+        assertEquals("p3", vm.uiState.value.currentKey)
+        assertEquals("p2", vm.onSwipeDown(3L))
+        advanceUntilIdle()
+        assertEquals(album to false, reviewRepository.fake.queued[3L])
+    }
+
+    @Test
+    fun `收藏会话默认取消收藏_新袋可以设默认而不移走照片`() = runTest(testDispatcher) {
+        photoRepository.setFavoritedPhotos(TestPhotoData.createTestPhotos(3))
+        val vm = createViewModel()
+        vm.initialize(3L, "NewestFirst", "AllPhotos", "Favorites")
+        advanceUntilIdle()
+        assertEquals(ReviewDropTarget.Unfavorite, vm.uiState.value.defaultDropTarget)
+        vm.createAlbum("新袋")
+        advanceUntilIdle()
+        val album = vm.uiState.value.allAlbums.single()
+        assertEquals(ReviewDropTarget.Album(album), vm.uiState.value.defaultDropTarget)
+        assertEquals("p3", vm.uiState.value.currentKey)
+        assertEquals("p2", vm.onSwipeDown(3L))
+        advanceUntilIdle()
+        assertEquals(album to true, reviewRepository.fake.queued[3L])
     }
 }
 

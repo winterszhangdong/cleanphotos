@@ -71,7 +71,7 @@ MediaStore / DataStore
 * 控制撤回逻辑。
 * 控制教学显示状态。
 * 控制垃圾桶页模式切换（Grid / Selection / Preview）。
-* 根据 ReviewScope 决定清理页手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）。
+* 根据 ReviewScope 决定清理页手势语义（上滑均为移入垃圾桶；下滑收入底片袋，AllPhotos 0 号位收藏，Favorites 0 号位取消收藏，后接智能排序相册）。
 * 暴露系统媒体授权的一次性事件，并处理授权结果。
 * 系统媒体授权仅用于永久删除（DeletePermanently），收藏、取消收藏、移动到 App 内垃圾桶和从 App 内垃圾桶恢复都不需要系统授权。
 * 不负责图片请求身份或缩放渲染细节；清理页交给 `ReviewStage`，垃圾桶预览交给 `ui/photopager`。
@@ -293,6 +293,7 @@ AppSimilarResolvedDataSource
 PhotoSharpnessDataSource
 MotionPhotoDataSource
 AppFilingLogDataSource
+AppPendingFilingDataSource
 MediaStoreAlbumDataSource
 ```
 
@@ -306,7 +307,8 @@ MediaStoreAlbumDataSource
 * `AppTrashStateDataSource`：使用 DataStore 管理 App 内垃圾桶的软删除记录（upsertEntry / observeEntries；删除走 removeIn，失效清理走 removeMissingIn）。
 * `AppFavoriteStateDataSource`：使用 DataStore 管理 App 内收藏记录（upsertEntry / upsertEntries / removeEntries / observeEntries；失效清理走 removeMissingIn）。
 * `AppSeenStateDataSource`：使用 DataStore 管理已看过状态（markSeen / observeSeenIds；删除走 removeIn，失效清理走 removeMissingIn）。
-* `AppFilingLogDataSource`：DataStore 字符串集合 `app_filing_log`，印样表装袋记录，供收藏页「已冲洗」和托盘排序。
+* `AppFilingLogDataSource`：DataStore 字符串集合 `app_filing_log`，印样表与清理页装袋记录，供收藏页「已冲洗」和底片袋智能排序。
+* `AppPendingFilingDataSource`：DataStore 字符串集合 `app_pending_filing`，管理 Android 清理页下滑归入相册的暂存队列（0 弹窗），离开后在照片页汇总条一键批量授权写回。
 * `MediaStoreAlbumDataSource`：印样表装袋的文件移动和系统授权请求（见下面「印样表装袋设计」）。
 * `MotionPhotoDataSource`：只在当前页（可预取下一张图）按需识别动态照片。`ContentResolver.openFileDescriptor(uri, "r")` 整段在 `Dispatchers.IO`，用 `FileChannel` 随机读头部和尾部。解析是 `MotionPhotoLocator` 对随机读接口的纯函数。识别不到返回 null。IO 异常抛出，不在这里吞。整库查询不调用它。
 
@@ -574,8 +576,8 @@ trash
 * `all_photos` 是首页。相似分组列表画在这一页里，没有自己的顶栏。
 * `similar/{groupKey}/{photoId}` 是相似对比页。groupKey 含逗号，跳转前 `Uri.encode`。ViewModel 取自 `all_photos` 的返回栈条目，标记和撤回与列表是同一份。返回不提交。
 * `favorites` 是收藏页。
-* `contact_sheet/{dayKey}` 是印样表。dayKey 含空格和逗号，跳转前 `Uri.encode`（`NavRoutes.contactSheetRoute`）。
-* `review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly}` 是清理页。查询参数默认 false，收藏页仍用四个路径参数调用，生成的地址带 `?unseenOnly=false`。scope 决定手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）。AllPhotos 会话再按 filterMode 和 unseenOnly 过滤。
+* `contact_sheet/{dayKey}` 是印样表（`dayKey` 传 `"__all__"` 时进入跨天「整理全部」模式，连续排布全部待整理收藏）。dayKey 含空格和逗号，跳转前 `Uri.encode`（`NavRoutes.contactSheetRoute`）。
+* `review/{photoId}/{sortOrder}/{filterMode}/{scope}?unseenOnly={unseenOnly}&unfiledOnly={unfiledOnly}` 是清理页。查询参数默认 false，收藏页仍用四个路径参数调用。scope 决定下滑 0 号位语义（AllPhotos 收藏，Favorites 取消收藏），上滑统一为移入垃圾桶。AllPhotos 会话再按 filterMode、unseenOnly 和 unfiledOnly 过滤。
 * `random_day?dayKey={dayKey}&placeZh={placeZh}&placeEn={placeEn}` 是「随机一天（暗房抽片）」单宿主双阶段路由（`RandomDayRoute` / `RandomDayViewModel`），内部在 `Cover`（`RandomDayCover` 35mm 底片灯箱）与 `Review`（复用 `ReviewScreen` + `ReviewViewModel.initializeRandomDay`）及 `Empty` 之间切换，避免双层预测性返回手势冲突。可选城市/县区反查由领域层 `OfflinePlaceIndex`（读取随包打包的 `app/src/main/assets/places_v1.bin`，无任何网络请求）与数据层 `OfflinePlaceDataSource` / `ExifLocationDataSource` / `PlaceLookupRepositoryImpl` 提供。
 * `trash` 是垃圾桶页。
 

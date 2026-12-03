@@ -100,8 +100,10 @@ import com.winters.cleanphotos.domain.model.CompressVideoPlan
 import com.winters.cleanphotos.domain.model.DetailsMode
 import com.winters.cleanphotos.domain.model.MediaType
 import com.winters.cleanphotos.domain.model.PhotoActionType
+import com.winters.cleanphotos.domain.model.PhotoAlbum
 import com.winters.cleanphotos.domain.model.PhotoItem
 import com.winters.cleanphotos.domain.model.PlaybackTarget
+import com.winters.cleanphotos.domain.model.ReviewDropTarget
 import com.winters.cleanphotos.domain.model.ReviewPage
 import com.winters.cleanphotos.domain.model.ReviewPhotoTap
 import com.winters.cleanphotos.domain.model.ReviewScope
@@ -123,6 +125,9 @@ fun ReviewScreen(
     uiState: ReviewUiState,
     onSwipeUp: (Long) -> String?,
     onSwipeDown: (Long) -> String?,
+    onDropPhoto: (Long, ReviewDropTarget) -> String? = { id, _ -> onSwipeDown(id) },
+    onSelectDefaultTarget: (ReviewDropTarget) -> Unit = {},
+    onCreateAlbum: (String, Boolean) -> String? = { _, _ -> null },
     onPageSettled: (String) -> Unit,
     onUndo: (Long) -> String?,
     onUndoExpired: (Long) -> Unit,
@@ -158,7 +163,9 @@ fun ReviewScreen(
     val stage = remember { ReviewStageState(scope) }
     val engine = rememberPlaybackEngine()
     var manualDetails by remember { mutableStateOf(false) }
-    val back = rememberPredictiveBack(enabled = confirmCompressPhoto == null, onBack = onNavigateBack)
+    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerFileCurrent by remember { mutableStateOf(false) }
+    val back = rememberPredictiveBack(enabled = confirmCompressPhoto == null && !pickerOpen, onBack = onNavigateBack)
 
     val statusTop = if (landscape) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -208,15 +215,29 @@ fun ReviewScreen(
             edgeLength = size.width * GestureTokens.EDGE_RESISTANCE_LENGTH_FRACTION,
         )
     }
+    stage.densityValue = density.density
+    stage.dockTargets = uiState.dockTargets
+    stage.defaultDropTarget = uiState.defaultDropTarget
     stage.onSettled = onPageSettled
     stage.onSwipe = { release, id ->
         val key = if (release == VerticalRelease.Up) onSwipeUp(id) else onSwipeDown(id)
         if (key == null) stage.sessionEndedLocally = true
         key
     }
+    stage.onDropTarget = { id, target ->
+        val key = onDropPhoto(id, target)
+        if (key == null) stage.sessionEndedLocally = true
+        key
+    }
+    stage.onOpenMoreAlbums = {
+        pickerFileCurrent = true
+        pickerOpen = true
+    }
+    stage.onDockIndexChanged = { Haptics.dayChange(view) }
     stage.onThresholdChanged = { past -> if (past) Haptics.thresholdActivate(view) else Haptics.thresholdDeactivate(view) }
     stage.onDayChanged = { Haptics.dayChange(view) }
-    stage.exitTarget = { kind -> navTarget(kind, size, density, navBottom) }
+    stage.exitTarget = { kind -> exitTargetOffset(kind, size, density, statusTop, navBottom) }
+    stage.dockSlotTarget = { slotIndex, count -> dockSlotOffset(slotIndex, count, size, density, navBottom) }
 
     // 会话没能建立（加载失败 / 起点照片已不存在）：让错误提示停留一会儿再回到入口页，不留一块没有返回按钮的黑屏
     LaunchedEffect(uiState.loadFailed) {
@@ -328,22 +349,28 @@ fun ReviewScreen(
     } else {
         null
     }
-    // 只在「是否竖向拖动 / 方向」翻转时重组整屏；直接读 stage.dy 会让拖动的每一帧都重组 ReviewScreen（P4 卡顿剖析）
+    // 只在「是否竖向拖动 / 方向 / 托盘显隐」翻转时重组整屏；直接读 stage.dy 会让拖动的每一帧都重组 ReviewScreen
     val vertical by remember { derivedStateOf { stage.isVerticalDrag } }
     val upDrag by remember { derivedStateOf { stage.dy < 0f } }
+    val dockVisible by remember { derivedStateOf { stage.isDockVisible } }
 
-    // TalkBack 自定义操作：上滑 / 下滑 / 左右翻页的等价入口（调用同一条路径）
-    val upLabel = stringResource(if (uiState.scope == ReviewScope.Favorites) R.string.action_unfavorite else R.string.action_favorite)
+    // TalkBack 自定义操作：上滑移走 / 下滑收入默认袋 / 左右翻页
     val trashLabel = stringResource(R.string.action_move_to_trash)
+    val downLabel = when (val t = uiState.defaultDropTarget) {
+        ReviewDropTarget.Favorite -> stringResource(R.string.action_favorite)
+        ReviewDropTarget.Unfavorite -> stringResource(R.string.action_unfavorite)
+        is ReviewDropTarget.Album -> stringResource(R.string.dock_release_album, t.album.name)
+        ReviewDropTarget.More -> stringResource(R.string.dock_more)
+    }
     val nextLabel = stringResource(R.string.a11y_next_page)
     val previousLabel = stringResource(R.string.a11y_previous_page)
     val hasNext = stage.nextPage != null
     val hasPrevious = stage.previousPage != null
-    val a11yActions = remember(currentPhoto != null, hasNext, hasPrevious, upLabel, trashLabel, nextLabel, previousLabel, compressHere) {
+    val a11yActions = remember(currentPhoto != null, hasNext, hasPrevious, downLabel, trashLabel, nextLabel, previousLabel, compressHere) {
         buildList {
             if (currentPhoto != null && !compressHere) {
-                add(CustomAccessibilityAction(upLabel) { stage.accessibilitySwipe(up = true) })
-                add(CustomAccessibilityAction(trashLabel) { stage.accessibilitySwipe(up = false) })
+                add(CustomAccessibilityAction(trashLabel) { stage.accessibilitySwipe(up = true) })
+                add(CustomAccessibilityAction(downLabel) { stage.accessibilitySwipe(up = false) })
             }
             if (hasNext) add(CustomAccessibilityAction(nextLabel) { stage.goNext(); true })
             if (hasPrevious) add(CustomAccessibilityAction(previousLabel) { stage.goPrevious(); true })
@@ -395,7 +422,7 @@ fun ReviewScreen(
                 videoOverlay = { PlaybackSurface(engine, Modifier.fillMaxSize()) },
                 videoTapLabel = videoTapLabel,
                 onVideoTap = { stage.onPhotoTap() },
-                hidePhotoMark = showDetails || tutorial || uiState.undo != null,
+                hidePhotoMark = showDetails || tutorial || dockVisible,
                 landscape = landscape,
             )
 
@@ -476,7 +503,7 @@ fun ReviewScreen(
                         .background(Brush.verticalGradient(listOf(DarkroomColors.ScrimTop, Color.Transparent))),
                 )
             }
-            if (currentPhoto != null && !tutorial && !landscape && (showDetails || (playbackProgressVisible && uiState.undo == null))) {
+            if (currentPhoto != null && !tutorial && !landscape && (showDetails || playbackProgressVisible)) {
                 Box(
                     Modifier.zIndex(5f).align(Alignment.BottomCenter).fillMaxWidth().height(200.dp).navChrome()
                         .graphicsLayer { alpha = stage.chromeAlpha.value }
@@ -618,47 +645,39 @@ fun ReviewScreen(
                 )
             }
 
-            // 松手后提示圆钮保持满强度，随离场 266ms 淡出（不再在松手那一帧消失）
+            // 上滑移入垃圾桶松手余韵（仅上滑移走显示，顶部居中）
             val releaseCue by remember { derivedStateOf { stage.releaseCue.value > 0f } }
-            if (!vertical && releaseCue) {
-                val up = stage.releaseCueUp
-                ReviewCue(
+            if (!vertical && releaseCue && stage.releaseCueUp) {
+                ReviewTrashCue(
                     state = stage,
-                    up = up,
-                    scope = uiState.scope,
                     released = true,
                     modifier = Modifier
                         .zIndex(7f)
-                        .align(if (up) Alignment.BottomCenter else Alignment.TopCenter)
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(top = if (up) 0.dp else statusTop + 24.dp, bottom = if (up) navBottom + 16.dp else 0.dp)
+                        .padding(top = statusTop + 24.dp)
                         .graphicsLayer { alpha = stage.releaseCue.value },
                 )
             }
 
-            // 过阈值提示：上滑在下方，下滑在上方
-            if (vertical) {
-                val up = upDrag
-                ReviewCue(
+            // 上滑移入垃圾桶过阈值提示（顶部居中，中性退影灰/相纸白，零红色）
+            if (vertical && upDrag) {
+                ReviewTrashCue(
                     state = stage,
-                    up = up,
-                    scope = uiState.scope,
                     modifier = Modifier
                         .zIndex(7f)
-                        .align(if (up) Alignment.BottomCenter else Alignment.TopCenter)
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(
-                            top = if (up) 0.dp else statusTop + if (stage.pastThreshold) 24.dp else 16.dp,
-                            bottom = if (up) navBottom + if (stage.pastThreshold) 16.dp else 4.dp else 0.dp,
-                        ),
+                        .padding(top = statusTop + 24.dp),
                 )
             }
 
-            val undoVisible = uiState.undo != null && !vertical && !tutorial && !onSummary
+            // 顶部撤回胶囊（2.5s，位于进度条下方，与底部底片袋零遮挡；上滑删除下一张或展开详情时让位）
+            val undoVisible = uiState.undo != null && !(vertical && upDrag) && !showDetails && !tutorial && !onSummary
             if (currentPhoto != null && !tutorial) {
-                val progressVisible = playbackProgressVisible && !undoVisible
+                val progressVisible = playbackProgressVisible
                 AnimatedVisibility(
-                    visible = (showDetails || progressVisible) && !undoVisible,
+                    visible = showDetails || progressVisible,
                     enter = fadeIn(tween(MotionDurations.SHORT)),
                     exit = fadeOut(tween(MotionDurations.MICRO)),
                     modifier = Modifier
@@ -693,6 +712,37 @@ fun ReviewScreen(
                 }
             }
 
+            // 底部极简目标胶囊（方案 B：展开详情/视频进度行或竖拖时淡出隐藏，不叠罗汉）
+            ReviewTargetPill(
+                target = uiState.defaultDropTarget,
+                visible = currentPhoto != null && !tutorial && !onSummary && !vertical && !showDetails && !playbackProgressVisible && !pickerOpen,
+                onClick = {
+                    pickerFileCurrent = false
+                    pickerOpen = true
+                },
+                modifier = Modifier
+                    .zIndex(7f)
+                    .align(Alignment.BottomCenter)
+                    .navChrome()
+                    .padding(bottom = navBottom + if (landscape) 8.dp else 16.dp),
+            )
+
+            // 下滑 >24dp 浮现的紧凑暗房底片袋条
+            ReviewFilingDockTray(
+                targets = uiState.dockTargets,
+                activeIndex = stage.dockHoverIndex,
+                pastThreshold = stage.pastThreshold,
+                visible = dockVisible && !tutorial && !onSummary,
+                modifier = Modifier
+                    .zIndex(8f)
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = if (landscape) 64.dp else 12.dp,
+                        end = if (landscape) 64.dp else 12.dp,
+                        bottom = navBottom + 12.dp,
+                    ),
+            )
+
             ReviewUndoBar(
                 undo = uiState.undo,
                 visible = undoVisible,
@@ -704,19 +754,19 @@ fun ReviewScreen(
                             stage.sessionEndedLocally = false
                             stage.undo(
                                 ReviewPage.Photo(info.photo),
-                                if (info.type == PhotoActionType.MoveToTrash) ExitKind.Down else ExitKind.Up,
+                                if (info.type == PhotoActionType.MoveToTrash) ExitKind.Up else ExitKind.Down,
                             )
                         }
                     }
                 },
                 onExpired = onUndoExpired,
                 modifier = Modifier
-                    .zIndex(8f)
-                    .align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
+                    .zIndex(9f)
+                    .align(if (landscape) Alignment.TopEnd else Alignment.TopCenter)
                     .padding(
+                        top = statusTop + if (landscape) 22.dp else 20.dp,
                         start = if (landscape) 0.dp else 16.dp,
                         end = if (landscape) 24.dp else 16.dp,
-                        bottom = navBottom + if (landscape) 20.dp else 32.dp,
                     )
                     .then(if (landscape) Modifier.width(320.dp) else Modifier.fillMaxWidth()),
             )
@@ -747,6 +797,31 @@ fun ReviewScreen(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
+
+            ReviewTargetPickerSheet(
+                visible = pickerOpen,
+                fileCurrentMode = pickerFileCurrent,
+                scope = uiState.scope,
+                defaultTarget = uiState.defaultDropTarget,
+                albums = uiState.allAlbums,
+                onSelectTarget = { target ->
+                    val shouldFile = pickerFileCurrent
+                    pickerOpen = false
+                    if (shouldFile && target is ReviewDropTarget.Album) {
+                        stage.fileCurrentFromPicker(target)
+                    } else {
+                        onSelectDefaultTarget(target)
+                    }
+                },
+                onCreateAlbum = { name ->
+                    val shouldFile = pickerFileCurrent
+                    pickerOpen = false
+                    val newKey = onCreateAlbum(name, shouldFile)
+                    if (shouldFile && newKey == null) stage.sessionEndedLocally = true
+                },
+                onDismiss = { pickerOpen = false },
+                modifier = Modifier.zIndex(18f),
+            )
 
             CompressConfirmSheet(
                 visible = confirmCompressPhoto != null,
@@ -791,14 +866,35 @@ private fun EdgeHint(stage: ReviewStageState, modifier: Modifier) {
     }
 }
 
-/** 导航胶囊里「收藏」（第 2 项）/「垃圾桶」（第 3 项）的中心，相对屏幕中心。 */
-private fun navTarget(kind: ExitKind, size: IntSize, density: androidx.compose.ui.unit.Density, navBottom: androidx.compose.ui.unit.Dp): Offset =
-    with(density) {
-        val index = if (kind == ExitKind.Up) 1 else 2
-        val x = (index - 1) * Dimens.NavItemWidth.toPx()
-        val y = size.height / 2f - (navBottom + Dimens.NavBottom + Dimens.NavHeight / 2).toPx()
-        Offset(x, y)
+/** 离场落点（相对屏幕中心）：上滑推向顶部退场位；下滑落向底部底片袋。 */
+private fun exitTargetOffset(
+    kind: ExitKind,
+    size: IntSize,
+    density: androidx.compose.ui.unit.Density,
+    statusTop: androidx.compose.ui.unit.Dp,
+    navBottom: androidx.compose.ui.unit.Dp,
+): Offset = with(density) {
+    when (kind) {
+        ExitKind.Up -> Offset(0f, -(size.height / 2f) + (statusTop + 48.dp).toPx())
+        ExitKind.Down -> Offset(0f, size.height / 2f - (navBottom + 56.dp).toPx())
     }
+}
+
+/** 底部底片袋第 [slotIndex] 格中心相对屏幕中心的偏移。 */
+private fun dockSlotOffset(
+    slotIndex: Int,
+    count: Int,
+    size: IntSize,
+    density: androidx.compose.ui.unit.Density,
+    navBottom: androidx.compose.ui.unit.Dp,
+): Offset = with(density) {
+    val safeCount = count.coerceAtLeast(1)
+    val usable = (size.width - 44.dp.toPx()).coerceAtLeast(1f)
+    val cellW = usable / safeCount
+    val x = -usable / 2f + cellW * (slotIndex.coerceIn(0, safeCount - 1) + 0.5f)
+    val y = size.height / 2f - (navBottom + 56.dp).toPx()
+    Offset(x, y)
+}
 
 /** 横屏隐藏状态栏（沉浸式），回到竖屏或离开清理页时恢复。 */
 @Composable

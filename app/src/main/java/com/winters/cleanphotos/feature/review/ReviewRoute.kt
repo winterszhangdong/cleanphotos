@@ -17,6 +17,7 @@ fun ReviewRoute(
     filterMode: String,
     scope: String,
     unseenOnly: Boolean,
+    unfiledOnly: Boolean = false,
     onNavigateBack: () -> Unit,
     viewModel: ReviewViewModel = hiltViewModel(),
 ) {
@@ -37,7 +38,7 @@ fun ReviewRoute(
         }
     }
     LaunchedEffect(photoId) {
-        viewModel.initialize(photoId, sortOrder, filterMode, scope, unseenOnly)
+        viewModel.initialize(photoId, sortOrder, filterMode, scope, unseenOnly, unfiledOnly)
     }
 
     ReviewScreen(
@@ -45,6 +46,9 @@ fun ReviewRoute(
         entryPhotoId = photoId,
         onSwipeUp = viewModel::onSwipeUp,
         onSwipeDown = viewModel::onSwipeDown,
+        onDropPhoto = viewModel::dropPhoto,
+        onSelectDefaultTarget = viewModel::selectDefaultTarget,
+        onCreateAlbum = viewModel::createAlbum,
         onPageSettled = viewModel::onPageSettled,
         onUndo = viewModel::onUndo,
         onUndoExpired = viewModel::onUndoExpired,

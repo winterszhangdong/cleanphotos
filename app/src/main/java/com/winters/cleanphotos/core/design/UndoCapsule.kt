@@ -65,6 +65,8 @@ data class UndoCapsuleContent(
     val subtitle: String?,
     val keepColor: Boolean = false,
     val deadlineUptimeMillis: Long,
+    val durationMillis: Int = MotionDurations.UNDO_COUNTDOWN,
+    val accentColor: Color? = null,
 )
 
 /**
@@ -78,13 +80,14 @@ fun UndoBar(
     onUndo: () -> Unit,
     onExpired: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    fromTop: Boolean = false,
 ) {
     val last = remember { arrayOfNulls<UndoCapsuleContent>(1) }
     if (content != null) last[0] = content
     // 截止跟操作走，不跟这次组合。切 tab / 范围会拆掉胶囊；从操作时刻换算剩余，不再在这里记起点。
     val seq = content?.seq
     val deadline = content?.deadlineUptimeMillis
-    val total = MotionDurations.UNDO_COUNTDOWN
+    val total = content?.durationMillis ?: MotionDurations.UNDO_COUNTDOWN
     val expired by rememberUpdatedState(onExpired)
     val undo by rememberUpdatedState(onUndo)
     if (seq != null && deadline != null) {
@@ -99,23 +102,23 @@ fun UndoBar(
     AnimatedVisibility(
         visible = content != null && visible && open,
         modifier = modifier,
-        enter = undoCapsuleEnter(),
-        exit = undoCapsuleExit(),
+        enter = undoCapsuleEnter(fromTop),
+        exit = undoCapsuleExit(fromTop),
     ) {
         // content 变 null 时外层 deadline 也是 null。退出 200ms 仍要画上次的胶囊，截止用这次操作自己的时刻。
         val info = content ?: last[0] ?: return@AnimatedVisibility
         val barDeadline = info.deadlineUptimeMillis
-        UndoCapsule(info, barDeadline) {
-            val wait = undoRemainingMillis(barDeadline - total, SystemClock.uptimeMillis(), total)
+        val barTotal = info.durationMillis
+        UndoCapsule(info, barDeadline, barTotal) {
+            val wait = undoRemainingMillis(barDeadline - barTotal, SystemClock.uptimeMillis(), barTotal)
             if (wait > 0L) undo() else expired(info.seq)
         }
     }
 }
 
 @Composable
-private fun UndoCapsule(info: UndoCapsuleContent, deadlineUptimeMillis: Long, onUndo: () -> Unit) {
+private fun UndoCapsule(info: UndoCapsuleContent, deadlineUptimeMillis: Long, total: Int, onUndo: () -> Unit) {
     val fav = info.favorite
-    val total = MotionDurations.UNDO_COUNTDOWN
     // 重新出现时细线从剩余比例接着走，不回到满格。动画关掉时细线保持满格，过期仍由外层 delay 按真实时间走
     val remainingMs = undoRemainingMillis(deadlineUptimeMillis - total, SystemClock.uptimeMillis(), total)
     val animations = LocalAnimationsEnabled.current
@@ -143,7 +146,7 @@ private fun UndoCapsule(info: UndoCapsuleContent, deadlineUptimeMillis: Long, on
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UndoThumb(info.thumbKey, info.thumbModel, fav, info.keepColor)
+            UndoThumb(info.thumbKey, info.thumbModel, fav, info.keepColor, info.accentColor)
             Column(Modifier.weight(1f)) {
                 Text(info.title, style = DarkroomText.UndoTitle, maxLines = 1)
                 if (info.subtitle != null) Text(info.subtitle, style = DarkroomText.UndoSub, maxLines = 1)
@@ -169,8 +172,9 @@ private fun UndoCapsule(info: UndoCapsuleContent, deadlineUptimeMillis: Long, on
                 .fillMaxWidth()
                 .height(2.dp),
         ) {
-            val track = if (fav) DarkroomColors.Amber.copy(alpha = 0.25f) else DarkroomColors.Paper.copy(alpha = 0.12f)
-            val bar = if (fav) DarkroomColors.Amber else DarkroomColors.Fade
+            val accent = info.accentColor ?: if (fav) DarkroomColors.Amber else null
+            val track = accent?.copy(alpha = 0.25f) ?: DarkroomColors.Paper.copy(alpha = 0.12f)
+            val bar = accent ?: DarkroomColors.Fade
             drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2f))
             drawRect(bar, size = Size(size.width * countdown.value, size.height))
         }
@@ -182,11 +186,13 @@ internal fun undoRemainingMillis(startedAt: Long, now: Long, total: Int): Long =
     (total - (now - startedAt)).coerceIn(0L, total.toLong())
 
 @Composable
-private fun UndoThumb(key: Long, model: Any?, fav: Boolean, keepColor: Boolean) {
+private fun UndoThumb(key: Long, model: Any?, fav: Boolean, keepColor: Boolean, accentColor: Color?) {
     val context = LocalContext.current
     val request = remember(key) {
         ImageRequest.Builder(context).data(model).size(THUMB_PX).memoryCacheKey("review-thumb-$key").crossfade(false).build()
     }
+    val ringColor = accentColor ?: if (fav) DarkroomColors.Amber else DarkroomColors.Paper.copy(alpha = 0.16f)
+    val ringWidth = if (fav || accentColor != null) 1.5.dp else 1.dp
     Box(
         Modifier
             .size(40.dp)
@@ -203,19 +209,19 @@ private fun UndoThumb(key: Long, model: Any?, fav: Boolean, keepColor: Boolean) 
         Box(
             Modifier
                 .size(40.dp)
-                .border(if (fav) 1.5.dp else 1.dp, if (fav) DarkroomColors.Amber else DarkroomColors.Paper.copy(alpha = 0.16f), CircleShape),
+                .border(ringWidth, ringColor, CircleShape),
         )
     }
 }
 
-/** 入场 280ms 减速上移，收起 200ms 加速离场。垃圾桶提醒胶囊共用，不另写一套时长。 */
-internal fun undoCapsuleEnter(): EnterTransition =
+/** 入场 280ms 减速滑入，收起 200ms 加速离场。 */
+internal fun undoCapsuleEnter(fromTop: Boolean = false): EnterTransition =
     fadeIn(tween(MotionDurations.MEDIUM, easing = MotionEasings.Standard)) +
-        slideInVertically(tween(MotionDurations.MEDIUM, easing = MotionEasings.Decelerate)) { it / 3 }
+        slideInVertically(tween(MotionDurations.MEDIUM, easing = MotionEasings.Decelerate)) { if (fromTop) -it / 3 else it / 3 }
 
-internal fun undoCapsuleExit(): ExitTransition =
+internal fun undoCapsuleExit(fromTop: Boolean = false): ExitTransition =
     fadeOut(tween(MotionDurations.UNDO_BAR_EXIT, easing = MotionEasings.Accelerate)) +
-        slideOutVertically(tween(MotionDurations.UNDO_BAR_EXIT, easing = MotionEasings.Accelerate)) { it / 3 }
+        slideOutVertically(tween(MotionDurations.UNDO_BAR_EXIT, easing = MotionEasings.Accelerate)) { if (fromTop) -it / 3 else it / 3 }
 
 /** 撤回胶囊玻璃：rgba(26,24,22,0.78) + blur(24)。 */
 private val UndoGlassSpec = GlassSpec(DarkroomColors.UndoGlass, Dimens.CapsuleBlur)

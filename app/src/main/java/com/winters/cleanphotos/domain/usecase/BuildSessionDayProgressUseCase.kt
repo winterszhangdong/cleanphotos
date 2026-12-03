@@ -24,6 +24,7 @@ class BuildSessionDayProgressUseCase @Inject constructor() {
                 else -> when (ledger.outcomes[photo.id]) {
                     ReviewOutcome.Favorited -> DayCellState.Favorited
                     ReviewOutcome.Unfavorited -> DayCellState.Unfavorited
+                    ReviewOutcome.Filed -> DayCellState.Filed
                     ReviewOutcome.Trashed -> DayCellState.Trashed
                     null -> if (photo.id in ledger.viewedIds) DayCellState.Kept else DayCellState.Pending
                 }

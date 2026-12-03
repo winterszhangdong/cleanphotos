@@ -1,5 +1,6 @@
 package com.winters.cleanphotos.data
 
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -57,6 +58,7 @@ class PhotoRepositoryRefreshTest {
         appFavoriteStateDataSource = favorites,
         appSeenStateDataSource = seen,
         appFilingLogDataSource = filing,
+        pendingFilingDataSource = AppPendingFilingDataSource(dataStore),
         dataStore = dataStore,
     )
 
@@ -270,6 +272,7 @@ class PhotoRepositoryRefreshTest {
             appFavoriteStateDataSource = favorites,
             appSeenStateDataSource = seen,
             appFilingLogDataSource = filing,
+            pendingFilingDataSource = AppPendingFilingDataSource(dataStore),
             dataStore = dataStore,
         )
         favorites.upsertEntries(mapOf(3L to 1L))

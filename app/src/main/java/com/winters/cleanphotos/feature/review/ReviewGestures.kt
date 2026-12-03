@@ -22,7 +22,8 @@ internal interface ReviewGestureHandler {
     fun onDown()
     /** 放大状态下单指拖动改为平移；上下处理手势禁用。 */
     val isZoomed: Boolean
-    fun onDragStart(axis: DragAxis)
+    /** [position] 是定方向那一刻手指在手势区域里的坐标（px）。 */
+    fun onDragStart(axis: DragAxis, position: Offset)
     fun onDrag(axis: DragAxis, delta: Offset)
     fun onDragEnd(axis: DragAxis, velocity: Velocity)
     /** 拖动中途落下第二根手指：放弃这次拖动，回位，不做任何决定。 */
@@ -95,7 +96,7 @@ internal suspend fun PointerInputScope.detectReviewGestures(handler: ReviewGestu
                         if (up.startAxis) {
                             pastSlop = true
                             axis = up.axis
-                            handler.onDragStart(axis)
+                            handler.onDragStart(axis, change.position)
                         }
                         handler.onDrag(axis, up.delta)
                     }
@@ -131,7 +132,7 @@ internal suspend fun PointerInputScope.detectReviewGestures(handler: ReviewGestu
                         val decided = if (handler.isZoomed) DragAxis.Pan else ReviewGestureMath.axisOf(total.x, total.y)
                         if (decided != DragAxis.None) {
                             axis = decided
-                            handler.onDragStart(axis)
+                            handler.onDragStart(axis, change.position)
                             handler.onDrag(axis, ReviewGestureMath.slopTrimmedStart(axis, total, slop))
                             change.consume()
                         }

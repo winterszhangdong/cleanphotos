@@ -12,13 +12,14 @@ import javax.inject.Inject
  * 启动清理会话。
  *
  * 根据 scope 决定候选队列来源：
- * - AllPhotos：observeAllPhotos() → 按范围筛（不叠「只看没看过」）→ 排序 → 需要时再叠「只看没看过」→ 定位
- * - Favorites：observeFavoritedPhotos() → 排序 → 定位（不筛，也不吃「只看没看过」）
+ * - AllPhotos：observeAllPhotos() → 按范围筛 → 排序 → 叠加「只看没看过」「只看未归档」→ 定位
+ * - Favorites：observeFavoritedPhotos() → 排序 → 定位（不应用照片页筛选）
  */
 class StartReviewSessionUseCase @Inject constructor(
     private val photoRepository: PhotoRepository,
     private val sortPhotosUseCase: SortPhotosUseCase,
-    private val filterPhotosUseCase: FilterPhotosUseCase
+    private val filterPhotosUseCase: FilterPhotosUseCase,
+    private val observePendingFilings: ObservePendingFilingsUseCase,
 ) {
     suspend operator fun invoke(
         startPhotoId: Long,
@@ -26,6 +27,7 @@ class StartReviewSessionUseCase @Inject constructor(
         filterMode: PhotoFilterMode,
         scope: ReviewScope,
         unseenOnly: Boolean = false,
+        unfiledOnly: Boolean = false,
     ): ReviewSession {
         // 进程被回收后系统直接重建清理页：照片页还没刷新过，内存照片表是空的，先加载一次
         photoRepository.ensurePhotosLoaded()
@@ -35,14 +37,19 @@ class StartReviewSessionUseCase @Inject constructor(
             ReviewScope.Favorites -> photoRepository.observeFavoritedPhotos().first()
         }
         // 先按范围筛再排。按大小排时库里 size 为 null 的照片不在范围内，不能拿去比较。
-        // 收藏范围跳过过滤，也不吃「只看没看过」。
+        // 收藏范围跳过照片页筛选。
         val ranged = when (scope) {
             ReviewScope.AllPhotos -> filterPhotosUseCase(candidates, filterMode, unseenOnly = false)
             ReviewScope.Favorites -> candidates
         }
         val sorted = sortPhotosUseCase(ranged, sortOrder)
         val photos = when (scope) {
-            ReviewScope.AllPhotos -> if (unseenOnly) filterPhotosUseCase(sorted, filterMode, unseenOnly = true) else sorted
+            ReviewScope.AllPhotos -> {
+                val pendingIds = if (unfiledOnly) observePendingFilings().first().mapTo(HashSet()) { it.photoId } else emptySet()
+                if (unseenOnly || unfiledOnly) {
+                    filterPhotosUseCase(sorted, PhotoFilterMode.AllPhotos, unseenOnly, unfiledOnly, pendingIds)
+                } else sorted
+            }
             ReviewScope.Favorites -> sorted
         }
 

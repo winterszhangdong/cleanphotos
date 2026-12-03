@@ -1,5 +1,6 @@
 package com.winters.cleanphotos.fake
 
+import com.winters.cleanphotos.domain.model.AppPendingFilingEntry
 import com.winters.cleanphotos.domain.model.FilingOutcome
 import com.winters.cleanphotos.domain.model.FilingRecord
 import com.winters.cleanphotos.domain.model.MovedPhoto
@@ -11,6 +12,25 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** 装袋仓库的假实现：移动结果由 [failIds] 决定，记录写进 [log]。 */
 class FakeAlbumRepository : AlbumRepository {
+    val pendingFilings = MutableStateFlow<List<AppPendingFilingEntry>>(emptyList())
+    val committed = mutableListOf<List<AppPendingFilingEntry>>()
+
+    override fun observePendingFilings(): Flow<List<AppPendingFilingEntry>> = pendingFilings
+
+    override suspend fun commitPendingFilings(entries: List<AppPendingFilingEntry>): Int {
+        committed += entries
+        val (failed, ok) = entries.partition { it.photoId in failIds }
+        pendingFilings.value -= ok.toSet()
+        return failed.size
+    }
+
+    var discardCalls = 0
+
+    override suspend fun discardPendingFilings() {
+        discardCalls++
+        pendingFilings.value = emptyList()
+    }
+
     val log = MutableStateFlow<List<FilingRecord>>(emptyList())
     var prepareResult: PhotoOperationResult = PhotoOperationResult.Success
     /** 按调用顺序返回；用完再调用会直接抛错。空则用 [prepareResult]。 */

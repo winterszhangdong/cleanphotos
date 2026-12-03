@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import com.winters.cleanphotos.domain.model.PhotoItem
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,6 +81,8 @@ class MediaStoreAlbumDataSource @Inject constructor(
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) moveByRelativePath(photo, targetPath)
             else moveByRename(photo, targetPath)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // SecurityException（授权被收回）、IllegalArgumentException / IllegalStateException（同名、目录不允许）
             Log.w(TAG, "移动照片 ${photo.id} 到 $targetPath 失败", e)
@@ -119,6 +122,8 @@ class MediaStoreAlbumDataSource @Inject constructor(
         }
         val updated = try {
             contentResolver.update(photo.uri, values, null, null) > 0
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "移动照片 ${photo.id} 后更新媒体库失败，文件挪回原处", e)
             false

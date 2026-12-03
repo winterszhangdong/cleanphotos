@@ -1,5 +1,6 @@
 package com.winters.cleanphotos.data
 
+import com.winters.cleanphotos.data.datasource.AppPendingFilingDataSource
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.winters.cleanphotos.TestPhotoData.createTestPhoto
 import com.winters.cleanphotos.data.datasource.AppFavoriteStateDataSource
@@ -29,7 +30,7 @@ class ReviewRepositoryBatchTest {
     private val favorites = AppFavoriteStateDataSource(dataStore)
     private val trash = AppTrashStateDataSource(dataStore)
     private val seen = AppSeenStateDataSource(dataStore)
-    private val repo = ReviewRepositoryImpl(mockk(relaxed = true), trash, favorites, seen, UserPreferencesDataSource(dataStore))
+    private val repo = ReviewRepositoryImpl(mockk(relaxed = true), trash, favorites, seen, UserPreferencesDataSource(dataStore), AppPendingFilingDataSource(dataStore))
 
     @After
     fun tearDown() {

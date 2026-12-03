@@ -12,6 +12,9 @@ import com.winters.cleanphotos.core.design.blockTouchesBelow
 import com.winters.cleanphotos.core.design.skeletonFill
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -169,6 +173,10 @@ fun AllPhotosScreen(
     onSortOrderChanged: (PhotoSortOrder) -> Unit,
     onScopeChanged: (LibraryScope) -> Unit,
     onShowUnseenChanged: (Boolean) -> Unit,
+    onShowUnfiledChanged: (Boolean) -> Unit = {},
+    onCommitPendingFilings: () -> Unit = {},
+    onDiscardPendingFilings: () -> Unit = {},
+    onDismissPendingFilingMessage: () -> Unit = {},
     onViewModeChanged: (AllPhotosViewMode) -> Unit,
     onToggleDayExpanded: (LibraryScope, String) -> Unit,
     similarState: SimilarUiState,
@@ -281,6 +289,7 @@ fun AllPhotosScreen(
     // 多选不撤掉引导卡。撤掉会让整面墙按卡片高度上跳，长按第一张时手指底下的格子会挪走。
     val inviteVisibleInAllDateGrouped = uiState.viewMode == AllPhotosViewMode.DateGrouped &&
         !uiState.unseenOnly &&
+        !uiState.unfiledOnly &&
         !uiState.isLoading &&
         activeInviteBanner != null
     val allDateHeaderOffset = if (inviteVisibleInAllDateGrouped) 1 else 0
@@ -613,7 +622,7 @@ fun AllPhotosScreen(
                                 ToolIconButton(
                                     onClick = { menuOpen = !menuOpen },
                                     active = menuOpen,
-                                    showPip = uiState.unseenOnly,
+                                    showPip = uiState.showFilterIndicator,
                                 ) { tint ->
                                     Icon(DarkroomIcons.More, contentDescription = stringResource(R.string.cd_more), tint = tint, modifier = Modifier.size(Dimens.ToolIcon))
                                 }
@@ -685,6 +694,42 @@ fun AllPhotosScreen(
                     onUndo = selectionActions.onUndo,
                     onExpired = selectionActions.onUndoExpired,
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+
+            // Android 清理页暂存的「待写入相册」汇总条（一键发起一次性系统授权批量移动）
+            val showPendingBar = uiState.pendingFilings.isNotEmpty() && !selecting && !menuOpen &&
+                !showLanguageSheet && selection.undo == null && similarState.undo == null
+            PendingFilingBar(
+                count = uiState.pendingFilings.size,
+                committing = uiState.committingPendingFilings,
+                visible = showPendingBar,
+                onCommit = onCommitPendingFilings,
+                onDiscard = onDiscardPendingFilings,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = Dimens.ScreenSide,
+                        end = Dimens.ScreenSide,
+                        bottom = Dimens.NavBottom + Dimens.NavHeight + 12.dp,
+                    ),
+            )
+            uiState.pendingFilingMessage?.let { msg ->
+                LaunchedEffect(msg) {
+                    delay(2500L)
+                    onDismissPendingFilingMessage()
+                }
+                Text(
+                    msg.asString(),
+                    style = DarkroomText.EdgeHint,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = Dimens.NavBottom + Dimens.NavHeight + 76.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkroomColors.UndoGlass)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
 
@@ -773,6 +818,16 @@ fun AllPhotosScreen(
                                         menuOpen = false
                                     },
                                     toggle = uiState.unseenOnly,
+                                ),
+                                MenuOption(
+                                    label = stringResource(R.string.menu_unfiled_only),
+                                    trailing = null,
+                                    selected = false,
+                                    onClick = {
+                                        onShowUnfiledChanged(!uiState.unfiledOnly)
+                                        menuOpen = false
+                                    },
+                                    toggle = uiState.unfiledOnly,
                                 ),
                             ),
                         ),
@@ -1013,7 +1068,7 @@ private fun PhotoList(
     val reorder = rememberPhotoReorder(
         gridState,
         reviewSort,
-        listOf(pageScope, uiState.unseenOnly, expandedKey, immersive, showInvite),
+        listOf(pageScope, uiState.unseenOnly, uiState.unfiledOnly, expandedKey, immersive, showInvite),
         sections,
     )
     var pendingScroll by remember { mutableStateOf<ScrollAfterExpand?>(null) }
@@ -1360,5 +1415,75 @@ private fun SortToast(state: SortToastState) {
                 .border(Dimens.Hairline, DarkroomColors.ToastRim, shape)
                 .padding(horizontal = Dimens.ToastPaddingH),
         )
+    }
+}
+
+@Composable
+private fun PendingFilingBar(
+    count: Int,
+    committing: Boolean,
+    visible: Boolean,
+    onCommit: () -> Unit,
+    onDiscard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)),
+        exit = fadeOut(tween(MotionDurations.MICRO, easing = MotionEasings.Accelerate)),
+        modifier = modifier,
+    ) {
+        val shape = RoundedCornerShape(24.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(shape)
+                .background(DarkroomColors.UndoGlass)
+                .border(Dimens.Hairline, DarkroomColors.MenuRim, shape)
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(12.dp, 14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(DarkroomColors.KraftHigh)
+                    .border(0.6.dp, DarkroomColors.Rim2, RoundedCornerShape(2.dp)),
+            )
+            Text(
+                text = stringResource(R.string.pending_filing_bar, count),
+                style = DarkroomText.UndoTitle,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 10.dp).weight(1f),
+            )
+            // 放弃只清队列、不动照片文件，用中性退影灰文字，不用删除红。热区占满整条高度。
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .then(if (!committing) Modifier.plainClickable(onClick = onDiscard) else Modifier)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.pending_filing_discard),
+                    style = DarkroomText.UndoAct.copy(color = if (committing) DarkroomColors.Faint else DarkroomColors.FadeText),
+                )
+            }
+            Box(
+                Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (committing) DarkroomColors.Tray2 else DarkroomColors.Paper)
+                    .then(if (!committing) Modifier.plainClickable(onClick = onCommit) else Modifier)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(if (committing) R.string.pending_filing_applying else R.string.pending_filing_apply),
+                    style = DarkroomText.UndoAct.copy(color = if (committing) DarkroomColors.Dim else DarkroomColors.Room),
+                )
+            }
+        }
     }
 }
