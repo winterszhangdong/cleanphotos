@@ -74,7 +74,7 @@ Compose → ViewModel → UseCase → Repository → DataSource（MediaStore / D
 - 代码里有原因不明显的写法时（为什么不能换成看起来更简单的做法），在那一行写一两句注释：不能怎么做，否则会出什么问题。不写日期和排查经过。能写成单元测试的约束优先写测试。
 - 改代码时顺带看一眼改动范围里的注释。和新代码不符的要改掉或删掉，过时的注释比没有注释更糟。
 - Kotlin 里 `catch (e: Exception)` 之前先单独 `catch (e: CancellationException) { throw e }`。
-- 开源仓库里不写本机信息：手机 UDID、模拟器编号、Team ID、个人路径。设备默认用当前连上的那一台，多台时用参数指定（`ANDROID_SERIAL=`、`IOS_DEVICE=`、`IOS_SIMULATOR=`）。
+- 开源仓库里不写本机信息：手机 UDID、模拟器编号、Team ID、个人路径。设备默认用当前连上的那一台。`make android-install-release` 连着多台时在终端里选，也可以 `ANDROID_SERIAL=` 指定。iOS 多台时用 `IOS_DEVICE=`、`IOS_SIMULATOR=` 指定。
 
 ## 命令
 

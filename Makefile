@@ -54,8 +54,8 @@ install-release: android-install-release ## 同 android-install-release
 android-install: ## 安装 debug APK 到连接的设备
 	./gradlew installDebug
 
-android-install-release: ## 安装 release APK 到连接的设备（判断动效是否流畅以它为准，debug 包会明显更卡）
-	./gradlew installRelease
+android-install-release: ## 安装 release APK。多台时在终端里选，也可 ANDROID_SERIAL=序列号（判断动效以它为准，debug 包会明显更卡）
+	python3 scripts/install_android_release.py $(if $(SERIAL),$(SERIAL),$(ANDROID_SERIAL))
 
 uninstall: ## 从设备卸载应用
 	adb uninstall com.winters.cleanphotos
