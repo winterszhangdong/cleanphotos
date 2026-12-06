@@ -53,4 +53,11 @@ enum DarkroomColors {
     static let labelInk = Color(red: 0x2A/255, green: 0x22/255, blue: 0x1A/255)
     static let labelPrompt = labelInk.opacity(0.75)
     static let printBorder = Color(red: 0xE6/255, green: 0xE0/255, blue: 0xD6/255)
+    /// 清理页下滑托盘底部渐变的下端；命中「收藏」格时格子的暖底（上 / 下）。
+    static let dockTrayLow = Color(red: 0x14/255, green: 0x12/255, blue: 0x10/255).opacity(0.97)
+    static let dockFavoriteHigh = Color(red: 0x2B/255, green: 0x23/255, blue: 0x18/255)
+    static let dockFavoriteLow = Color(red: 0x1E/255, green: 0x19/255, blue: 0x12/255)
+    /// 当天进度条：移走是退影灰实线（比 fadeDeep 亮一档，叠在暗房底上才看得见），归入相册是牛皮纸色。
+    static let segTrashed = fade
+    static let segFiled = kraftHigh
 }

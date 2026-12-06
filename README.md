@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 [![GitHub release](https://img.shields.io/github/v/release/winterszhangdong/cleanphotos)](https://github.com/winterszhangdong/cleanphotos/releases)
 ![Min SDK](https://img.shields.io/badge/minSdk-26-brightgreen)
 
-Swipe up to favorite, swipe down to trash, one photo at a time. CleanPhotos is an open-source Android app for cleaning up your photo library. It has no network access, no ads and no accounts.
+Swipe up to trash, swipe down to favorite or file into an album, one photo at a time. CleanPhotos is an open-source Android app for cleaning up your photo library. It has no network access, no ads and no accounts.
 
 > **The UI is available in Simplified Chinese and English and follows your system language (Chinese systems, including Traditional Chinese, show Chinese; all others show English). You can also switch it from the ⋯ menu on the Photos tab. Translations for other languages are welcome — add a `res/values-<lang>/strings.xml`.**
 
@@ -28,7 +28,7 @@ Swipe up to favorite, swipe down to trash, one photo at a time. CleanPhotos is a
 - Scopes on the Photos tab: All, Similar, Large files, Screenshots, Chats and On this day
 - **Similar photos**: near-identical shots taken within 10 seconds of each other are grouped, the sharpest one is suggested, and you compare them full screen before sending the rest to the trash
 - **Random day** (35mm film-strip cover, offline city/county lookup, chronological single-day review, and one-time invite card)
-- Full-screen review: swipe left/right to browse (across days), swipe up to favorite, swipe down to move to the in-app trash
+- Full-screen review: swipe left/right to browse (across days), swipe up to move to the in-app trash, swipe down to favorite (or slide sideways while holding to pick an album)
 - Undo after every action
 - A day summary page between days once a day of 6+ photos has been fully reviewed
 - Videos and motion photos play in review and trash preview; a video can be compressed to 1080p (the original goes to the in-app trash)
@@ -60,7 +60,7 @@ Requirements:
 make android-debug           # assemble debug APK (./gradlew assembleDebug)
 make android-release         # assemble release APK
 make android-install         # install debug APK on a connected device
-make android-install-release # install release APK on a connected device
+make android-install-release # install release APK; choose in the terminal when several devices are connected
 make test                    # unit tests (./gradlew testDebugUnitTest)
 make lint                    # Android Lint (./gradlew lint)
 make android-test            # instrumentation tests (device or emulator required)

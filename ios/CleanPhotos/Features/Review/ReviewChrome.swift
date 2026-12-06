@@ -2,8 +2,9 @@ import SwiftUI
 import Photos
 
 /// 当天进度条（ui-design 4.2 / ReviewChrome.kt）：2pt 高、3pt 间隔，一格一张。
-/// 收藏琥珀实心；取消收藏空心琥珀格；移走退影灰·深；看过保留相纸白 78%；
+/// 收藏琥珀实心；取消收藏琥珀短虚线；归入相册牛皮纸色；移走退影灰实线；看过保留相纸白 78%；
 /// 当前 #FFF6E8 80% + 6pt 发光、1.6s 呼吸；未处理虚线（3pt / 2pt，相纸白 34%）。超过 40 张改连续比例条。
+/// 2pt 高的格子画不出「空心」，取消收藏用琥珀虚线和未处理的相纸白虚线区分。
 struct ReviewProgressBar: View {
     let cells: [ReviewSessionModel.CellState]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -11,6 +12,10 @@ struct ReviewProgressBar: View {
     private static let current = Color(red: 1, green: 246/255, blue: 232/255)
     private static let kept = DarkroomColors.paper.opacity(0.78)
     private static let pending = DarkroomColors.paper.opacity(0.34)
+    private static let pendingDash: CGFloat = 3
+    private static let pendingGap: CGFloat = 2
+    private static let unfavoriteDash: CGFloat = 2
+    private static let unfavoriteGap: CGFloat = 2
 
     var body: some View {
         Canvas { ctx, size in
@@ -23,9 +28,11 @@ struct ReviewProgressBar: View {
                     let r = CGRect(x: CGFloat(i) * per, y: 0, width: per + 0.5, height: h)
                     switch s {
                     case .favorited: ctx.fill(Path(r), with: .color(DarkroomColors.amber))
-                    case .unfavorited: ctx.fill(Path(r), with: .color(DarkroomColors.amber.opacity(0.4)))
-                    case .filed: ctx.fill(Path(r), with: .color(DarkroomColors.kraftHigh))
-                    case .trashed: ctx.fill(Path(r), with: .color(DarkroomColors.fadeDeep))
+                    case .unfavorited:
+                        ctx.fill(Path(r), with: .color(DarkroomColors.room))
+                        drawDashed(&ctx, r, color: DarkroomColors.amber, dash: Self.unfavoriteDash, gap: Self.unfavoriteGap)
+                    case .filed: ctx.fill(Path(r), with: .color(DarkroomColors.segFiled))
+                    case .trashed: ctx.fill(Path(r), with: .color(DarkroomColors.segTrashed))
                     case .kept: ctx.fill(Path(r), with: .color(Self.kept))
                     default: break
                     }
@@ -52,12 +59,11 @@ struct ReviewProgressBar: View {
                 case .favorited:
                     ctx.fill(rr, with: .color(DarkroomColors.amber))
                 case .filed:
-                    ctx.fill(rr, with: .color(DarkroomColors.kraftHigh))
+                    ctx.fill(rr, with: .color(DarkroomColors.segFiled))
                 case .trashed:
-                    ctx.fill(rr, with: .color(DarkroomColors.fadeDeep))
+                    ctx.fill(rr, with: .color(DarkroomColors.segTrashed))
                 case .unfavorited:
-                    ctx.stroke(Path(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerRadius: h / 2),
-                               with: .color(DarkroomColors.amber), lineWidth: 1)
+                    drawDashed(&ctx, r, color: DarkroomColors.amber, dash: Self.unfavoriteDash, gap: Self.unfavoriteGap)
                 }
             }
         }
@@ -82,11 +88,15 @@ struct ReviewProgressBar: View {
     }
 
     private func drawDashed(_ ctx: inout GraphicsContext, _ r: CGRect) {
+        drawDashed(&ctx, r, color: Self.pending, dash: Self.pendingDash, gap: Self.pendingGap)
+    }
+
+    private func drawDashed(_ ctx: inout GraphicsContext, _ r: CGRect, color: Color, dash: CGFloat, gap: CGFloat) {
         var x: CGFloat = 0
         while x < r.width {
-            let seg = CGRect(x: r.minX + x, y: r.minY, width: min(3, r.width - x), height: r.height)
-            ctx.fill(Path(seg), with: .color(Self.pending))
-            x += 5
+            let seg = CGRect(x: r.minX + x, y: r.minY, width: min(dash, r.width - x), height: r.height)
+            ctx.fill(Path(seg), with: .color(color))
+            x += dash + gap
         }
     }
 }

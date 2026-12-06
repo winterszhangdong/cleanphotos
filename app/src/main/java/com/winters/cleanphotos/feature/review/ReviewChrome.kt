@@ -189,12 +189,14 @@ private fun DrawScope.drawCell(s: DayCellState, at: Offset, size: Size, radius: 
             val filled = Size(size.width * fill, size.height)
             when (s) {
                 DayCellState.Favorited -> drawRoundRect(DarkroomColors.Amber, at, filled, radius)
-                DayCellState.Trashed -> drawRoundRect(DarkroomColors.FadeDeep, at, filled, radius)
-                DayCellState.Kept, DayCellState.Filed -> drawRoundRect(DarkroomColors.SegKept, at, filled, radius)
-                DayCellState.Unfavorited -> drawRoundRect(
-                    DarkroomColors.Amber, at + Offset(0.5f, 0.5f), Size(filled.width - 1f, filled.height - 1f), radius,
-                    style = Stroke(width = 1f),
-                )
+                DayCellState.Trashed -> drawRoundRect(DarkroomColors.SegTrashed, at, filled, radius)
+                DayCellState.Filed -> drawRoundRect(DarkroomColors.SegFiled, at, filled, radius)
+                DayCellState.Kept -> drawRoundRect(DarkroomColors.SegKept, at, filled, radius)
+                // 2dp 高的格子画不出「空心」：取消收藏用琥珀短虚线，和未处理的相纸白虚线区分
+                DayCellState.Unfavorited -> {
+                    if (fill < 1f) drawRect(DarkroomColors.Room, at, filled)
+                    drawDashed(at, filled, DarkroomColors.Amber, SEG_UNFAVORITE_DASH.toPx(), SEG_UNFAVORITE_GAP.toPx())
+                }
                 else -> Unit
             }
         }
@@ -202,13 +204,14 @@ private fun DrawScope.drawCell(s: DayCellState, at: Offset, size: Size, radius: 
 }
 
 /** 未处理：3px 实 / 2px 空的虚线（.segs i 的 repeating-linear-gradient）。 */
-private fun DrawScope.drawDashed(at: Offset, size: Size) {
-    val dash = SEG_DASH.toPx()
-    val step = dash + SEG_DASH_GAP.toPx()
+private fun DrawScope.drawDashed(at: Offset, size: Size) =
+    drawDashed(at, size, DarkroomColors.SegPending, SEG_DASH.toPx(), SEG_DASH_GAP.toPx())
+
+private fun DrawScope.drawDashed(at: Offset, size: Size, color: Color, dash: Float, gap: Float) {
     var x = 0f
     while (x < size.width) {
-        drawRect(DarkroomColors.SegPending, Offset(at.x + x, at.y), Size(minOf(dash, size.width - x), size.height))
-        x += step
+        drawRect(color, Offset(at.x + x, at.y), Size(minOf(dash, size.width - x), size.height))
+        x += dash + gap
     }
 }
 
@@ -216,13 +219,21 @@ private fun DrawScope.drawContinuous(cells: List<DayCellState>, radius: CornerRa
     drawDashed(Offset.Zero, size)
     val per = size.width / cells.size.coerceAtLeast(1)
     cells.forEachIndexed { i, s ->
+        val at = Offset(i * per, 0f)
+        val cell = Size(per + 0.5f, size.height)
+        if (s == DayCellState.Unfavorited) {
+            drawRect(DarkroomColors.Room, at, cell)
+            drawDashed(at, cell, DarkroomColors.Amber, SEG_UNFAVORITE_DASH.toPx(), SEG_UNFAVORITE_GAP.toPx())
+            return@forEachIndexed
+        }
         val color = when (s) {
-            DayCellState.Favorited, DayCellState.Unfavorited -> DarkroomColors.Amber
-            DayCellState.Trashed -> DarkroomColors.FadeDeep
-            DayCellState.Kept, DayCellState.Filed -> DarkroomColors.SegKept
+            DayCellState.Favorited -> DarkroomColors.Amber
+            DayCellState.Trashed -> DarkroomColors.SegTrashed
+            DayCellState.Filed -> DarkroomColors.SegFiled
+            DayCellState.Kept -> DarkroomColors.SegKept
             else -> null
         }
-        if (color != null) drawRect(color, Offset(i * per, 0f), Size(per + 0.5f, size.height), alpha = if (s == DayCellState.Unfavorited) 0.4f else 1f)
+        if (color != null) drawRect(color, at, cell)
     }
     val c = cells.indexOf(DayCellState.Current)
     if (c >= 0) drawRoundRect(DarkroomColors.Paper, Offset(c * per - 1f, 0f), Size(per.coerceAtLeast(3f), size.height), radius)
@@ -474,6 +485,9 @@ private val SEG_HEIGHT = 2.dp
 private val SEG_GAP = 3.dp
 private val SEG_DASH = 3.dp
 private val SEG_DASH_GAP = 2.dp
+/** 取消收藏：琥珀 2dp 段 / 2dp 隙。 */
+private val SEG_UNFAVORITE_DASH = 2.dp
+private val SEG_UNFAVORITE_GAP = 2.dp
 /** .up .ring 图标色 #2A1A04。 */
 private val AMBER_INK = Color(0xFF2A1A04)
 /** .down.pre 的 rgba(238,238,226)。 */

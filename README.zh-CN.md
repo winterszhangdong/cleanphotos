@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-上滑收藏，下滑移走，一次只看一张。开源的安卓相册清理 App。不联网、无广告、无账号。
+上滑移走，下滑收藏或入相册，一次只看一张。开源的安卓相册清理 App。不联网、无广告、无账号。
 
 [![理照 CleanPhotos](site/static/media/poster.jpg)](https://cleanphotos.winters.click/)
 
@@ -21,7 +21,7 @@
 - 照片页的范围：全部、相似、大文件、截图、聊天、那年今天
 - **相似照片**：10 秒内拍下的相近照片自动成组，推荐最清晰的一张，全屏对比后把其余的移进垃圾桶
 - **随机一天**（35mm 胶片封皮、离线城市/县区反查、单日正序清理与一次性引导卡）
-- 全屏清理：左右滑动浏览（可跨天），上滑收藏，下滑移入 App 内垃圾桶
+- 全屏清理：左右滑动浏览（可跨天），上滑移入 App 内垃圾桶，下滑收藏（按住横拨可直接放进相册）
 - 每次操作后都可以撤回
 - 一天至少 6 张、全部看完后，两天之间插一页当天小结
 - 清理页和垃圾桶预览播放视频与动态照片；视频可以压成 1080p（原片进 App 内垃圾桶）
@@ -53,7 +53,7 @@
 make android-debug           # 构建 debug APK（./gradlew assembleDebug）
 make android-release         # 构建 release APK
 make android-install         # 安装 debug APK 到连接的设备
-make android-install-release # 安装 release APK 到连接的设备
+make android-install-release # 安装 release APK；连着多台时在终端里选
 make test                    # 单元测试（./gradlew testDebugUnitTest）
 make lint                    # Android Lint（./gradlew lint）
 make android-test            # instrumentation 测试（需要连接设备或模拟器）

@@ -86,7 +86,7 @@
     <string name="cd_photo_size">%1$s，%2$s</string>
     <string name="dock_release_album">松手装进「%1$s」</string>
     <string name="dock_more">更多</string>
-    <string name="dock_picker_title">默认放入</string>
+    <string name="dock_picker_title">默认收入</string>
     <string name="dock_picker_file_title">放进相册</string>
     <string name="dock_new_album">+ 新相册</string>
     <string name="dock_current_tag">当前</string>
@@ -110,9 +110,9 @@
     <string name="next_day">下一天 · %1$s</string>
     <string name="next_all_seen">都看过了</string>
     <string name="tut_up">上滑移走</string>
-    <string name="tut_down">下滑收藏或装进相册</string>
+    <string name="tut_down">下滑收藏或入相册</string>
     <string name="tut_lr">左右切换</string>
-    <string name="tut_static">上滑移走 · 下滑收藏或装进相册 · 左右切换</string>
+    <string name="tut_static">上滑移走 · 下滑收藏或入相册 · 左右切换</string>
     <string name="tut_ok">知道了</string>
     <string name="error_undo">撤回失败</string>
     <string name="undo_favorited">已收藏</string>

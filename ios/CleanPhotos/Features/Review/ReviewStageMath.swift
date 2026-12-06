@@ -33,8 +33,11 @@ enum ReviewTokens {
     static let entryBrightnessFrom: CGFloat = 0.6
     static let entryTween: Double = 0.264
     static let undoFlight: Double = 0.450
-    /// 两层琥珀余影：延迟比例 / 透明度（50 / 100ms of 250ms）。
+    /// 两层琥珀余影（旧版上滑收藏对照路径 -cpLegacy 用）：延迟比例 / 透明度（50 / 100ms of 250ms）。
     static let afterimages: [(Double, Double)] = [(0.2, 0.4), (0.4, 0.18)]
+    /// 收进「收藏」时的两层琥珀余影：延迟比例 / 透明度（30 / 60ms of 250ms）。
+    /// 延迟拉长或透明度再高，余影就和主体拉开成「旁边又一张照片」，看不出是同一条路径上的拖影。
+    static let dockTrails: [(Double, Double)] = [(0.12, 0.3), (0.24, 0.12)]
 }
 
 /// CSS / Compose 同款 cubic-bezier。
@@ -167,34 +170,19 @@ struct ExitFlight: Identifiable {
     /// 不截断到 1（余影比主体晚，走到 1 + 延迟）。
     func rawProgress(_ now: Date) -> Double { max(0, now.timeIntervalSince(start) / ReviewTokens.exitDuration) }
 
+    /// 只有上滑移入垃圾桶走这条：直接向目标收拢，同时去色压暗。下滑收进底片袋走 `ReviewDockFlightPath`。
     func pose(_ p: Double) -> Pose {
         let p = min(max(p, 0), 1)
-        let acc = CubicBezier.accelerate
         let fade: CGFloat = p < 0.8 ? 1 : CGFloat(1 - (p - 0.8) / 0.2)
-        switch kind {
-        case .up:
-            // 上滑移入垃圾桶：直接向目标收拢，同时去色压暗。
-            let q = CGFloat(acc(p))
-            return Pose(
-                x: target.x * q,
-                y: startY + (target.y - startY) * q,
-                scale: startScale + (ReviewTokens.exitEndScale - startScale) * q,
-                saturation: startSaturation * (1 - q),
-                brightness: startBrightness + (ReviewTokens.trashEndBrightness - startBrightness) * q,
-                alpha: fade
-            )
-        case .down:
-            // 下滑落入底部底片袋（收藏或相册）：保色加速落进目标槽位。
-            let q = CGFloat(acc(p))
-            return Pose(
-                x: target.x * q,
-                y: startY + (target.y - startY) * q,
-                scale: startScale + (ReviewTokens.exitEndScale - startScale) * q,
-                saturation: startSaturation,
-                brightness: startBrightness,
-                alpha: fade
-            )
-        }
+        let q = CGFloat(CubicBezier.accelerate(p))
+        return Pose(
+            x: target.x * q,
+            y: startY + (target.y - startY) * q,
+            scale: startScale + (ReviewTokens.exitEndScale - startScale) * q,
+            saturation: startSaturation * (1 - q),
+            brightness: startBrightness + (ReviewTokens.trashEndBrightness - startBrightness) * q,
+            alpha: fade
+        )
     }
 }
 
@@ -202,15 +190,17 @@ struct ExitFlight: Identifiable {
 struct EntryAnim {
     let pageId: String
     let start: Date
-    /// 撤回飞回的起点（相对屏幕中心）；nil = 普通「下一张升起」。
+    /// 撤回飞回的起点（整页中心相对屏幕中心）；nil = 普通「下一张升起」。
     var undoFrom: CGPoint? = nil
     var undoKind: ExitKind? = nil
+    /// 撤回飞回的起始缩放：移入垃圾桶从顶部那个小点（0.05）回来；收进底片袋从袋口那张小相纸的大小回来。
+    var undoScale: CGFloat = ReviewTokens.exitEndScale
 
     func scale(_ now: Date) -> CGFloat {
         let t = now.timeIntervalSince(start)
         if undoFrom != nil {
             let q = CGFloat(CubicBezier.decelerate(t / ReviewTokens.undoFlight))
-            return ReviewTokens.exitEndScale + (1 - ReviewTokens.exitEndScale) * q
+            return undoScale + (1 - undoScale) * q
         }
         return ReviewTokens.entryScaleFrom + (1 - ReviewTokens.entryScaleFrom) * CGFloat(SpringToken.settle.value(at: t))
     }
@@ -233,6 +223,12 @@ struct EntryAnim {
         guard let from = undoFrom else { return .zero }
         let q = CGFloat(CubicBezier.decelerate(now.timeIntervalSince(start) / ReviewTokens.undoFlight))
         return CGPoint(x: from.x * (1 - q), y: from.y * (1 - q))
+    }
+    /// 从底片袋撤回时照片先只露出相纸本身，后半段（和重新显影同步）才把环境光铺回整页；nil = 不裁。
+    func reveal(_ now: Date) -> CGFloat? {
+        guard undoFrom != nil, undoKind == .down else { return nil }
+        let t = now.timeIntervalSince(start)
+        return CGFloat(min(1, max(0, (t / ReviewTokens.undoFlight - 0.5) / 0.5)))
     }
     func alpha(_ now: Date) -> CGFloat {
         guard undoFrom != nil else { return 1 }
@@ -698,6 +694,9 @@ final class ReviewStageMotion {
     private(set) var pastAnim: CGFloat = 0
     private(set) var dockShown = false
     private(set) var dockIndex: Int = 0
+    /// 松手收进底片袋后，托盘停在命中格（过阈值那一档）等照片飞进去；nil = 不停。
+    /// 照片要落进看得见的袋口，飞入期间托盘不能跟着竖拖状态一起收掉，底部胶囊也不能先回来。
+    private(set) var dockHold: Int?
     private(set) var zoom: CGFloat = 1
     private(set) var zoomOffset: CGSize = .zero
 
@@ -750,8 +749,17 @@ final class ReviewStageMotion {
         dockBaseIndex = min(max(0, defaultDockIndex), dockSlotCount - 1)
         if dockIndex != dockBaseIndex { dockIndex = dockBaseIndex }
         if dockShown { dockShown = false }
+        if dockHold != nil { dockHold = nil }
         if !verticalDragging { verticalDragging = true }
         syncLink()
+    }
+
+    func holdDock(index: Int) {
+        if dockHold != index { dockHold = index }
+    }
+
+    func releaseDockHold() {
+        if dockHold != nil { dockHold = nil }
     }
 
     func updateVertical(dy nextDy: CGFloat, dx nextDx: CGFloat = 0, isSummary: Bool, reduce: Bool, cue: ReviewCueModel) {
@@ -865,6 +873,7 @@ final class ReviewStageMotion {
         verticalSpring = nil
         pastTween = nil
         zoomSpring = nil
+        dockHold = nil
         link?.stop()
         link = nil
     }
@@ -986,7 +995,18 @@ final class ReviewStageMotion {
 @MainActor
 @Observable
 final class ReviewCueModel {
-    enum ReleaseKind { case trash, favorite, album }
+    /// 松手后底部那片光的颜色：琥珀只给收藏，相册袋是牛皮纸暖褐，「取消收藏」「更多」是中性（`ReviewDockTint`）。
+    enum ReleaseKind {
+        case trash, favorite, album, neutral
+
+        init(_ tint: ReviewDockTint) {
+            switch tint {
+            case .amber: self = .favorite
+            case .kraft: self = .album
+            case .neutral: self = .neutral
+            }
+        }
+    }
 
     private(set) var popScale: CGFloat = 1
     private(set) var releaseKind: ReleaseKind = .trash

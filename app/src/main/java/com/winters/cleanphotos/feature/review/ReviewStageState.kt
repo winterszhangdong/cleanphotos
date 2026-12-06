@@ -30,9 +30,10 @@ import kotlin.math.roundToInt
 internal enum class ExitKind { Up, Down }
 
 /**
- * 一次离场（按用户决定主体位移 250ms 内完成）。
- * 起点是松手时的实际位移、缩放与色调；终点是上方退场位（移走）或底部命中的底片袋位置（相对屏幕中心）。
- * 进度 0..1 线性推进，形状由 [ExitPath] 计算；不持有任何输入锁。
+ * 舞台里的一次离场（按用户决定主体位移 250ms 内完成），起点是松手时的实际位移、缩放与色调。
+ * 上滑：整页飞向上方退场位（相对屏幕中心）。
+ * 下滑：照片本身由 [DockFlight] 画在托盘上面飞进袋口；舞台里只剩这一页没铺满时的环境光，原地淡掉
+ * （跟着缩小就是一块深色方块）。进度 0..1 线性推进，形状由 [ExitPath] 计算；不持有任何输入锁。
  */
 internal class ExitFlight(
     val page: ReviewPage,
@@ -44,23 +45,38 @@ internal class ExitFlight(
     val target: Offset,
     val rise: Float,
     val startX: Float = 0f,
-    val amberTrail: Boolean = false,
 ) {
     val progress = Animatable(0f)
-    /** 主体已经到位（进度 1）：舞台不再画主体层，只剩余影收尾。 */
+    /** 主体已经到位（进度 1）：舞台不再画这一层。 */
     var mainDone by mutableStateOf(false)
 }
 
-/** 撤回飞回：照片从去处减速飞回中央 450ms，飞到一半开始重新显影；原当前页退后压暗让位。 */
-internal class UndoFlight(val key: String, val kind: ExitKind, val from: Offset, val recedeKey: String?) {
+/**
+ * 一次下滑收进底片袋的飞入：照片从松手的位置缩成小相纸，落进托盘里命中格的袋口（[DockFlightPath]）。
+ * 画在托盘上面（[ReviewDockFlights]），[fit] 是照片在 1× 时的显示大小（px）。
+ */
+internal class DockFlight(
+    val page: ReviewPage.Photo,
+    val path: DockFlightPath,
+    val fit: androidx.compose.ui.geometry.Size,
+    val trails: Boolean,
+) {
+    val progress = Animatable(0f)
+}
+
+/** 松手收进底片袋后托盘停在命中格，等 [owner] 飞进去。[targets] 是松手那一刻的格子（归入后「刚用过」会重排）。 */
+internal class DockHold(val index: Int, val targets: List<ReviewDropTarget>, val owner: DockFlight)
+
+/**
+ * 撤回飞回：照片从去处减速飞回中央 450ms，飞到一半开始重新显影；原当前页退后压暗让位。
+ * [from] 是整页中心相对屏幕中心的起点，[fromScale] 是起始缩放：垃圾桶是顶部的小点（0.05），底片袋是袋口那张小相纸。
+ */
+internal class UndoFlight(val key: String, val kind: ExitKind, val from: Offset, val fromScale: Float, val recedeKey: String?) {
     val progress = Animatable(0f)
 }
 
 /** 离场 / 撤回的几何与色调（纯函数，便于单测与余影取延迟样本）。 */
 internal object ExitPath {
-    /** 余影最晚一层的延迟（100ms / 250ms）：主体结束后时间轴再走这么多，余影才走完路径。 */
-    const val TRAIL_TAIL = 100f / 250f
-
     data class Pose(val x: Float, val y: Float, val scale: Float, val saturation: Float, val brightness: Float, val alpha: Float)
 
     fun pose(f: ExitFlight, t: Float): Pose {
@@ -76,18 +92,19 @@ internal object ExitPath {
                 brightness = f.startBrightness + (TRASH_END_BRIGHTNESS - f.startBrightness) * q,
                 alpha = fadeOut(p),
             )
+            // 只剩环境光：停在松手的位置，MICRO 内淡掉
             ExitKind.Down -> Pose(
-                x = f.startX + (f.target.x - f.startX) * q,
-                y = f.startY + (f.target.y - f.startY) * q,
-                scale = f.startScale + (DOCK_END_SCALE - f.startScale) * q,
+                x = f.startX,
+                y = f.startY,
+                scale = f.startScale,
                 saturation = f.startSaturation,
                 brightness = f.startBrightness,
-                alpha = fadeOut(p),
+                alpha = 1f - (p / AMBIENT_FADE).coerceIn(0f, 1f),
             )
         }
     }
 
-    /** 撤回：从去处（scale 0.05）减速飞回中央；后半段重新显影。 */
+    /** 撤回：从去处（[UndoFlight.fromScale]）减速飞回中央；后半段重新显影。 */
     fun undoPose(u: UndoFlight, t: Float): Pose {
         val q = MotionEasings.Decelerate.transform(t.coerceIn(0f, 1f))
         val develop = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
@@ -98,7 +115,7 @@ internal object ExitPath {
         return Pose(
             x = u.from.x * (1f - q),
             y = u.from.y * (1f - q),
-            scale = EXIT_END_SCALE + (1f - EXIT_END_SCALE) * q,
+            scale = u.fromScale + (1f - u.fromScale) * q,
             saturation = s0 + (1f - s0) * develop,
             brightness = b0 + (1f - b0) * develop,
             alpha = (t / 0.15f).coerceIn(0f, 1f),
@@ -112,10 +129,16 @@ internal object ExitPath {
     fun recede(t: Float): Float = MotionEasings.Decelerate.transform((t / RECEDE_PORTION).coerceIn(0f, 1f))
     private const val RECEDE_PORTION = 0.3f
 
+    /**
+     * 从底片袋撤回时，飞回来的先只是那张相纸（不带整页环境光），后半段和重新显影同步铺回整页：0 = 只露照片框，1 = 整页。
+     */
+    fun undoReveal(t: Float): Float = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
+
     private fun fadeOut(p: Float) = if (p < 0.8f) 1f else 1f - (p - 0.8f) / 0.2f
 
     const val EXIT_END_SCALE = 0.05f
-    const val DOCK_END_SCALE = 0.14f
+    /** 下滑时环境光原地淡掉的进度（MICRO 100ms / EXIT_MAIN_MAX 250ms）。 */
+    const val AMBIENT_FADE = MotionDurations.MICRO.toFloat() / MotionDurations.EXIT_MAIN_MAX
     /** 移入垃圾桶时亮度到 0.14、饱和到 0。 */
     const val TRASH_END_BRIGHTNESS = 0.14f
     /** 当前页退后 0.94、亮度 0.35。 */
@@ -183,7 +206,8 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     val releaseCue = Animatable(0f)
     var releaseCueUp by mutableStateOf(true)
         private set
-    var releaseCueAmber by mutableStateOf(false)
+    /** 下滑松手后底部那片光的颜色：琥珀只给收藏，相册袋暖褐，其余中性。 */
+    var releaseCueTint by mutableStateOf(DockTint.Neutral)
         private set
     val chromeAlpha = Animatable(1f)
 
@@ -198,6 +222,12 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         private set
 
     val flights = mutableStateListOf<ExitFlight>()
+    val dockFlights = mutableStateListOf<DockFlight>()
+    /** 非 null 时托盘停在命中格等照片飞进袋口；新的手势开始或这次飞完就放开。 */
+    var dockHold: DockHold? by mutableStateOf(null)
+        private set
+    /** 每张照片最近一次收进底片袋时小相纸停在袋口的位置（整页中心相对屏幕中心）和缩放，撤回从这里飞回。 */
+    private val dockLandings = HashMap<String, Pair<Offset, Float>>()
     var undoFlight: UndoFlight? by mutableStateOf(null)
         private set
 
@@ -232,8 +262,14 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     var onDockIndexChanged: () -> Unit = {}
     var onThresholdChanged: (Boolean) -> Unit = {}
     var onDayChanged: () -> Unit = {}
-    var exitTarget: (ExitKind) -> Offset = { Offset.Zero }
-    var dockSlotTarget: (Int, Int) -> Offset = { _, _ -> Offset.Zero }
+    /** 上滑移入垃圾桶的离场终点（相对屏幕中心）。 */
+    var trashTarget: () -> Offset = { Offset.Zero }
+    /** 托盘几何（按格子数）：飞入落点和托盘画法用同一份。 */
+    var dockGeometry: (Int) -> ReviewDockGeometry = { ReviewDockGeometry(it, width, height, 0f, false, densityValue) }
+    /** 拖动时照片圆角（px，[LIFT_CORNER]）。 */
+    var liftCornerPx: Float = 0f
+    /** 这张照片在清理页有没有铺环境光（没铺满且这一档 API 画模糊）。 */
+    var hasAmbient: (com.winters.cleanphotos.domain.model.PhotoItem) -> Boolean = { false }
     var verticalEnabled: () -> Boolean = { true }
     /** 最后一张被处理、没有下一页：不再回退到 ViewModel 的旧 currentKey。撤回或失败恢复序号变化时清掉。 */
     var sessionEndedLocally: Boolean = false
@@ -304,7 +340,8 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     val beneathPage: ReviewPage? get() = nextPage ?: previousPage
 
     val isVerticalDrag: Boolean get() = axis == DragAxis.Vertical && dy != 0f
-    val isDockVisible: Boolean get() = axis == DragAxis.Vertical && dy >= thresholds.minFlingDistance && dockTargets.isNotEmpty()
+    val isDockVisible: Boolean get() =
+        (axis == DragAxis.Vertical && dy >= thresholds.minFlingDistance && dockTargets.isNotEmpty()) || dockHold != null
     val hoveredDropTarget: ReviewDropTarget? get() = dockTargets.getOrNull(dockHoverIndex)
 
     private fun resolveDefaultDockIndex(): Int {
@@ -349,6 +386,8 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
 
         override fun onDragStart(axis: DragAxis, position: Offset) {
             if (axis == DragAxis.Vertical && currentPage is ReviewPage.Photo && !verticalEnabled()) return
+            // 上一张还在飞进袋口时又开始拖：托盘不再停着等它（飞入自己按原来的落点飞完）。
+            dockHold = null
             this@ReviewStageState.axis = axis
             dragging = true
             if (axis == DragAxis.Horizontal || axis == DragAxis.Vertical) {
@@ -581,38 +620,28 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         val kind = if (release == VerticalRelease.Up) ExitKind.Up else ExitKind.Down
         val y = dy
         val startX = if (kind == ExitKind.Down) verticalDx * VERTICAL_DX_FOLLOW else 0f
-        val isAmber = kind == ExitKind.Down && (target == ReviewDropTarget.Favorite || target == null)
-        val endTarget = if (kind == ExitKind.Down && dockTargets.isNotEmpty()) {
-            dockSlotTarget(slotIndex, dockTargets.size)
+        val startScale = ReviewGestureMath.dragScale(y, thresholds) * currentEntryScale(photoPage.key)
+        val dropTarget = target ?: defaultDropTarget
+        if (kind == ExitKind.Up) {
+            val flight = ExitFlight(
+                page = photoPage,
+                kind = kind,
+                startY = y,
+                startScale = startScale,
+                startSaturation = ReviewGestureMath.dragSaturation(y, thresholds),
+                startBrightness = ReviewGestureMath.dragBrightness(y, thresholds) * currentEntryBrightness(photoPage.key),
+                target = trashTarget(),
+                rise = 0f,
+            )
+            flights.add(flight)
+            scope.launch {
+                flight.progress.animateTo(1f, tween(MotionDurations.EXIT_MAIN_MAX, easing = LinearEasing))
+                flight.mainDone = true
+                releaseExitPin(flight.page.key)
+                flights.remove(flight)
+            }
         } else {
-            exitTarget(kind)
-        }
-        val flight = ExitFlight(
-            page = photoPage,
-            kind = kind,
-            startY = y,
-            startScale = ReviewGestureMath.dragScale(y, thresholds) * currentEntryScale(photoPage.key),
-            startSaturation = ReviewGestureMath.dragSaturation(y, thresholds),
-            startBrightness = ReviewGestureMath.dragBrightness(y, thresholds) * currentEntryBrightness(photoPage.key),
-            target = endTarget,
-            rise = 0f,
-            startX = startX,
-            amberTrail = isAmber,
-        )
-        flights.add(flight)
-        scope.launch {
-            flight.progress.animateTo(1f, tween(MotionDurations.EXIT_MAIN_MAX, easing = LinearEasing))
-            flight.mainDone = true
-            if (playbackPinnedKey == flight.page.key) {
-                playbackPinnedKey = null
-                playbackPinIsHorizontal = false
-                markPlaybackIdle()
-            }
-            if (flight.amberTrail) {
-                val tail = ExitPath.TRAIL_TAIL
-                flight.progress.animateTo(1f + tail, tween((MotionDurations.EXIT_MAIN_MAX * tail).roundToInt(), easing = LinearEasing))
-            }
-            flights.remove(flight)
+            startDockFlight(photoPage, dropTarget, slotIndex, y, startX, startScale)
         }
         if (playbackPinIsHorizontal && playbackPinnedKey != photoPage.key) {
             playbackPinnedKey = null
@@ -624,7 +653,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
         playbackSettled = false
         releaseCueUp = kind == ExitKind.Up
-        releaseCueAmber = isAmber
+        releaseCueTint = DockTint.of(dropTarget)
         scope.launch {
             releaseCue.snapTo(1f)
             releaseCue.animateTo(0f, tween(MotionDurations.RELEASE_CUE_FADE, easing = LinearEasing))
@@ -660,6 +689,76 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         scope.launch { chromeAlpha.animateTo(1f, tween(MotionDurations.SHORT, easing = MotionEasings.Standard)) }
     }
 
+    /**
+     * 下滑：照片从松手的位置和大小起飞，缩成小相纸落进托盘第 [slotIndex] 格；托盘停在这一格等它塞进去。
+     * 这一页没铺满时，环境光留在舞台里原地淡掉。
+     */
+    private fun startDockFlight(
+        photoPage: ReviewPage.Photo,
+        target: ReviewDropTarget,
+        slotIndex: Int,
+        y: Float,
+        startX: Float,
+        startScale: Float,
+    ) {
+        val photo = photoPage.photo
+        val targets = dockTargets.ifEmpty { listOf(target) }
+        val slot = slotIndex.coerceIn(0, targets.size - 1)
+        val fit = ReviewGestureMath.fitSize(photo.width, photo.height, width, height)
+        val fullBleed = fit.width >= width - 1f && fit.height >= height - 1f
+        val path = DockFlightPath(
+            startCenter = Offset(width / 2f + startX, height / 2f + y),
+            startSize = androidx.compose.ui.geometry.Size(fit.width * startScale, fit.height * startScale),
+            startCorner = if (fullBleed) liftCornerPx * ReviewGestureMath.cueProgress(y, thresholds) * startScale else 0f,
+            geometry = dockGeometry(targets.size),
+            slot = slot,
+            landing = DockTint.landing(target),
+            density = densityValue,
+        )
+        dockLandings[photoPage.key] = Offset(path.hoverCenter.x - width / 2f, path.hoverCenter.y - height / 2f) to
+            path.endSize.width / fit.width.coerceAtLeast(1f)
+        val flight = DockFlight(photoPage, path, fit, trails = DockTint.of(target) == DockTint.Amber)
+        dockFlights.add(flight)
+        dockHold = DockHold(slot, targets, flight)
+        if (hasAmbient(photo)) {
+            val ambient = ExitFlight(
+                page = photoPage,
+                kind = ExitKind.Down,
+                startY = y,
+                startScale = startScale,
+                startSaturation = 1f,
+                startBrightness = currentEntryBrightness(photoPage.key),
+                target = Offset.Zero,
+                rise = 0f,
+                startX = startX,
+            )
+            flights.add(ambient)
+            scope.launch {
+                ambient.progress.animateTo(1f, tween(MotionDurations.EXIT_MAIN_MAX, easing = LinearEasing))
+                ambient.mainDone = true
+                flights.remove(ambient)
+            }
+        }
+        scope.launch {
+            flight.progress.animateTo(1f, tween(MotionDurations.EXIT_MAIN_MAX, easing = LinearEasing))
+            releaseExitPin(photoPage.key)
+            if (flight.trails) {
+                val tail = DockFlightPath.TRAIL_TAIL
+                flight.progress.animateTo(1f + tail, tween((MotionDurations.EXIT_MAIN_MAX * tail).roundToInt(), easing = LinearEasing))
+            }
+            dockFlights.remove(flight)
+            if (dockHold?.owner === flight) dockHold = null
+        }
+    }
+
+    private fun releaseExitPin(key: String) {
+        if (playbackPinnedKey == key) {
+            playbackPinnedKey = null
+            playbackPinIsHorizontal = false
+            markPlaybackIdle()
+        }
+    }
+
     /** 顶栏 / 渐变 / 元信息回到不透明（已在还原或已是 1 时不重启动画）。 */
     private fun restoreChrome() {
         if (chromeAlpha.targetValue == 1f && chromeAlpha.value == 1f) return
@@ -677,10 +776,17 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         playbackPinIsHorizontal = false
         playbackSettled = false
         flights.removeAll { it.page.key == key }
+        dockFlights.removeAll { it.page.key == key }
+        if (dockHold?.owner?.page?.key == key) dockHold = null
         dxSettleJob?.cancel()
         dxSettleJob = null
         val recede = currentKey
-        val flight = UndoFlight(key, kind, exitTarget(kind), recede)
+        val (from, fromScale) = when (kind) {
+            ExitKind.Up -> trashTarget() to ExitPath.EXIT_END_SCALE
+            // 撤回条比舞台活得久（旋转屏幕会重建舞台）：没记下落点就按默认袋那一格的袋口算
+            ExitKind.Down -> dockLandings[key] ?: defaultLanding(page)
+        }
+        val flight = UndoFlight(key, kind, from, fromScale, recede)
         undoFlight = flight
         currentKey = key
         dx = 0f
@@ -698,11 +804,21 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
     }
 
+    private fun defaultLanding(page: ReviewPage): Pair<Offset, Float> {
+        val photo = (page as? ReviewPage.Photo)?.photo
+        val fit = ReviewGestureMath.fitSize(photo?.width, photo?.height, width, height)
+        val geometry = dockGeometry(dockTargets.size.coerceAtLeast(1))
+        val c = geometry.liftedCenter(resolveDefaultDockIndex())
+        val scale = DockFlightPath.PRINT_SIDE * densityValue / maxOf(1f, maxOf(fit.width, fit.height))
+        return Offset(c.x - width / 2f, c.y - height / 2f) to scale
+    }
+
     /** 面板选完相册直接归档当前张时，复用同一套下滑入袋离场动画。 */
     fun fileCurrentFromPicker(target: ReviewDropTarget): Boolean {
         val photo = currentPage as? ReviewPage.Photo ?: return false
         if (dragging || !verticalEnabled()) return false
-        val idx = dockTargets.indexOfFirst { sameDropTarget(it, target) }.coerceAtLeast(0)
+        // 面板里选的相册不一定在托盘那 3 只袋子里：不在就落进最后的「更多」那一格
+        val idx = dockTargets.indexOfFirst { sameDropTarget(it, target) }.takeIf { it >= 0 } ?: dockTargets.lastIndex.coerceAtLeast(0)
         trigger(photo, VerticalRelease.Down, 0f, target = target, slotIndex = idx)
         return true
     }

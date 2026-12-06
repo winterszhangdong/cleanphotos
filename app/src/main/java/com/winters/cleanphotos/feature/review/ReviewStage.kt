@@ -168,7 +168,6 @@ internal fun ReviewStage(
                 )
             }
         }
-        state.flights.forEach { f -> if (f.amberTrail) androidx.compose.runtime.key(f) { AmberAfterimages(f, imageSize) } }
     }
 }
 
@@ -236,7 +235,14 @@ private fun PageLayer(
                             translationY = pose.y
                             scaleX = pose.scale; scaleY = pose.scale
                             alpha = pose.alpha
-                            shape = RoundedCornerShape(corner * (1f - undo.progress.value))
+                            shape = if (undo.kind == ExitKind.Down) {
+                                val photo = (page as? ReviewPage.Photo)?.photo
+                                val fit = ReviewGestureMath.fitSize(photo?.width, photo?.height, size.width, size.height)
+                                val r = ExitPath.undoReveal(undo.progress.value)
+                                UndoRevealShape(fit, r, corner * r)
+                            } else {
+                                RoundedCornerShape(corner * (1f - undo.progress.value))
+                            }
                             clip = true
                         } else {
                             val s = ReviewGestureMath.dragScale(state.dy, t) * state.currentEntryScale(page.key) * state.zoom
@@ -294,7 +300,10 @@ private fun PageLayer(
                     role,
                     state,
                     imageSize,
-                    showVideo = page.key == videoHostKey && role != PageRole.Beneath && role != PageRole.Recede,
+                    // 下滑离场时照片本身在托盘上面飞（ReviewDockFlights），这里只留环境光原地淡掉
+                    ambientOnly = role == PageRole.Exit && entry.flight?.kind == ExitKind.Down,
+                    showVideo = page.key == videoHostKey && role != PageRole.Beneath && role != PageRole.Recede &&
+                        !(role == PageRole.Exit && entry.flight?.kind == ExitKind.Down),
                     videoOverlay = videoOverlay,
                 )
                 is ReviewPage.Summary -> summaries[page.dayKey]?.let { summaryContent(it, role == PageRole.Current) }
@@ -334,6 +343,7 @@ private fun ReviewPhotoImage(
     imageSize: IntSize,
     showVideo: Boolean,
     videoOverlay: @Composable () -> Unit,
+    ambientOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     // 只在越过 1 倍时重组一次。JPEG 和不大的 PNG 不读 zoom，捏合的每一帧不进组合。
@@ -396,7 +406,7 @@ private fun ReviewPhotoImage(
                     .graphicsLayer { scaleX = AMBIENT_SCALE; scaleY = AMBIENT_SCALE },
             )
         }
-        Box(
+        if (!ambientOnly) Box(
             Modifier.then(if (knownRatio) Modifier.aspectRatio(fit.width / fit.height) else Modifier.fillMaxSize()),
         ) {
         AsyncImage(
@@ -631,7 +641,7 @@ private fun reviewBitmapReady(context: android.content.Context, request: ImageRe
     return context.imageLoader.memoryCache?.get(key) != null
 }
 
-/** 上滑顶部中性暗角（移走），下滑底部琥珀显影光（收藏）或暖褐暗房光（底片袋）。 */
+/** 上滑顶部中性暗角（移走）；下滑底部琥珀显影光（收藏）、暖褐暗房光（相册袋）或中性微光（取消收藏 / 更多）。 */
 @Composable
 private fun SwipeGlow(state: ReviewStageState, modifier: Modifier) {
     Box(
@@ -652,6 +662,18 @@ private fun SwipeGlow(state: ReviewStageState, modifier: Modifier) {
                     center = Offset(size.width / 2f, size.height),
                     radius = size.width * 1.35f,
                 )
+                val neutral = Brush.radialGradient(
+                    0f to DarkroomColors.Paper.copy(alpha = 0.16f),
+                    0.55f to DarkroomColors.Paper.copy(alpha = 0.04f),
+                    0.75f to Color.Transparent,
+                    center = Offset(size.width / 2f, size.height),
+                    radius = size.width * 1.35f,
+                )
+                fun tinted(tint: DockTint) = when (tint) {
+                    DockTint.Amber -> amber
+                    DockTint.Kraft -> kraft
+                    DockTint.Neutral -> neutral
+                }
                 val trashVignette = Brush.radialGradient(
                     0.4f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.55f),
@@ -662,11 +684,7 @@ private fun SwipeGlow(state: ReviewStageState, modifier: Modifier) {
                     val dy = state.dy
                     val after = state.releaseCue.value
                     if (dy == 0f && after > 0f) {
-                        val brush = when {
-                            state.releaseCueUp -> trashVignette
-                            state.releaseCueAmber -> amber
-                            else -> kraft
-                        }
+                        val brush = if (state.releaseCueUp) trashVignette else tinted(state.releaseCueTint)
                         drawRect(brush, alpha = after)
                         return@onDrawBehind
                     }
@@ -677,86 +695,12 @@ private fun SwipeGlow(state: ReviewStageState, modifier: Modifier) {
                         val a = (pre * DOWN_VIGNETTE_PRE + (1f - DOWN_VIGNETTE_PRE) * past).coerceIn(0f, 1f)
                         drawRect(trashVignette, alpha = a)
                     } else {
-                        val hovered = state.hoveredDropTarget
-                        val isFav = hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Favorite ||
-                            hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Unfavorite
                         val a = (pre * UP_GLOW_PRE + (1f - UP_GLOW_PRE) * past).coerceIn(0f, 1f)
-                        drawRect(if (isFav) amber else kraft, alpha = a)
+                        drawRect(tinted(DockTint.of(state.hoveredDropTarget)), alpha = a)
                     }
                 }
             },
     )
-}
-
-/**
- * 两层余影（b-darkroom-motion 卡 04 `.c4-trail`）：照片本身的半透明副本，延迟 50 / 100ms、透明度 0.4 / 0.18，
- * 走同一条离场路径（读延迟样本）。每层和飞走的照片一样带琥珀光：1dp 琥珀 40% 外圈 + 琥珀 38% 外发光（下移 24dp、模糊 70dp），
- * 光和外圈只画在照片外面（同 CSS box-shadow），所以按层整体透明度用 ModulateAlpha 逐笔乘上即可，不开离屏层。
- * 图片复用当前页同一个请求 / 内存缓存键，不额外解码。
- */
-@Composable
-private fun AmberAfterimages(f: ExitFlight, imageSize: IntSize) {
-    val photo = (f.page as? ReviewPage.Photo)?.photo ?: return
-    val context = LocalContext.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val request = remember(photo.id, photo.uri, imageSize) { reviewImageRequest(context, photo, imageSize) }
-    val fit = remember(photo.width, photo.height, imageSize) {
-        ReviewGestureMath.fitSize(photo.width, photo.height, imageSize.width.toFloat(), imageSize.height.toFloat())
-    }
-    val fitDp = with(density) { DpSize(fit.width.toDp(), fit.height.toDp()) }
-    val shape = RoundedCornerShape(LIFT_CORNER)
-    // 后一层（0.18）先画、在下面，和设计稿 t2 / t1 的叠放顺序一致
-    AFTERIMAGES.asReversed().forEach { (delayFraction, layerAlpha) ->
-        Box(
-            Modifier
-                .zIndex(3.5f)
-                .fillMaxSize()
-                .graphicsLayer {
-                    val pt = f.progress.value - delayFraction
-                    if (pt <= 0f) {
-                        alpha = 0f
-                        return@graphicsLayer
-                    }
-                    val pose = ExitPath.pose(f, pt)
-                    translationX = pose.x
-                    translationY = pose.y
-                    scaleX = pose.scale; scaleY = pose.scale
-                    alpha = layerAlpha * pose.alpha
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            // 琥珀外发光 + 1dp 外圈：裁掉照片区域，只留照片外面
-            Box(
-                Modifier
-                    .size(fitDp)
-                    .drawWithCache {
-                        val r = LIFT_CORNER.toPx()
-                        val hole = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }
-                        val ring = 1.dp.toPx()
-                        onDrawWithContent {
-                            clipPath(hole, ClipOp.Difference) {
-                                this@onDrawWithContent.drawContent()
-                                drawRoundRect(
-                                    color = AFTERIMAGE_RING,
-                                    topLeft = Offset(-ring / 2f, -ring / 2f),
-                                    size = Size(size.width + ring, size.height + ring),
-                                    cornerRadius = CornerRadius(r + ring / 2f),
-                                    style = Stroke(ring),
-                                )
-                            }
-                        }
-                    }
-                    .dropShadow(shape, Shadow(radius = 70.dp, color = AFTERIMAGE_GLOW, offset = DpOffset(0.dp, 24.dp))),
-            )
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(fitDp).clip(shape),
-            )
-        }
-    }
 }
 
 /**
@@ -779,11 +723,11 @@ private fun Modifier.liftRim(state: ReviewStageState, photo: PhotoItem?, brightn
         val color = if (dy < 0f) {
             DarkroomColors.Paper.copy(alpha = 0.06f + 0.02f * past)
         } else {
-            val hovered = state.hoveredDropTarget
-            val isFav = hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Favorite ||
-                hovered == com.winters.cleanphotos.domain.model.ReviewDropTarget.Unfavorite
-            if (isFav) DarkroomColors.Amber.copy(alpha = 0.2f + 0.35f * past)
-            else DarkroomColors.Paper.copy(alpha = 0.14f + 0.2f * past)
+            when (DockTint.of(state.hoveredDropTarget)) {
+                DockTint.Amber -> DarkroomColors.Amber.copy(alpha = 0.2f + 0.35f * past)
+                DockTint.Kraft -> DarkroomColors.KraftHigh.copy(alpha = 0.24f + 0.4f * past)
+                DockTint.Neutral -> DarkroomColors.Paper.copy(alpha = 0.14f + 0.2f * past)
+            }
         }
         drawRoundRect(color = color, topLeft = topLeft, size = fit, cornerRadius = CornerRadius(corner * lift), style = stroke, alpha = lift * brightness().coerceIn(0f, 1f))
     }
@@ -805,10 +749,30 @@ internal fun Modifier.tone(saturation: () -> Float, brightness: () -> Float): Mo
 internal val LIFT_CORNER = 32.dp
 private const val UP_GLOW_PRE = 0.38f
 private const val DOWN_VIGNETTE_PRE = 0.5f
-private val AFTERIMAGES = listOf(50f / 250f to 0.4f, ExitPath.TRAIL_TAIL to 0.18f)
-/** .c4-trail box-shadow：0 0 0 1px rgba(242,169,59,.4)、0 24px 70px rgba(242,169,59,.38)。 */
-private val AFTERIMAGE_RING = DarkroomColors.Amber.copy(alpha = 0.4f)
-private val AFTERIMAGE_GLOW = DarkroomColors.Amber.copy(alpha = 0.38f)
 /** 教学期间照片压暗到 32%、饱和 0.6。 */
 private const val TUTORIAL_BRIGHTNESS = 0.32f
 private const val TUTORIAL_SATURATION = 0.6f
+
+/**
+ * 从底片袋撤回时，飞回来的先只是那张相纸（不带整页环境光，否则缩小时四周是一圈深色方块）；
+ * [reveal] 0 → 1 把裁切从照片框（[fit]，居中）放大到整页，和重新显影同步。
+ */
+private class UndoRevealShape(
+    private val fit: androidx.compose.ui.geometry.Size,
+    private val reveal: Float,
+    private val corner: Float,
+) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline {
+        val w = fit.width + (size.width - fit.width) * reveal
+        val h = fit.height + (size.height - fit.height) * reveal
+        val left = (size.width - w) / 2f
+        val top = (size.height - h) / 2f
+        return androidx.compose.ui.graphics.Outline.Rounded(
+            RoundRect(left, top, left + w, top + h, CornerRadius(corner)),
+        )
+    }
+}

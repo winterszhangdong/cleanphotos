@@ -200,12 +200,15 @@ class ReviewStageStateTest {
         assertEquals(ExitPath.TRASH_END_BRIGHTNESS, up.brightness, 0.001f)
         assertEquals(0f, up.alpha, 0.001f)
 
-        val down = ExitPath.pose(flight(ExitKind.Down, 200f, 0.9f), 1f)
-        assertEquals(900f, down.y, 0.5f)
-        assertEquals(100f, down.x, 0.5f)
-        assertEquals(ExitPath.DOCK_END_SCALE, down.scale, 0.001f)
-        assertEquals(0.5f, down.saturation, 0.001f)
-        assertEquals(0f, down.alpha, 0.001f)
+    }
+
+    @Test fun `下滑时舞台里只剩环境光_停在松手位置并在 MICRO 内淡掉`() {
+        val f = flight(ExitKind.Down, 200f, 0.9f)
+        val faded = ExitPath.pose(f, ExitPath.AMBIENT_FADE)
+        assertEquals(200f, faded.y, 0.01f)
+        assertEquals(0.9f, faded.scale, 0.001f)
+        assertEquals(0f, faded.alpha, 0.001f)
+        assertEquals(0.5f, ExitPath.pose(f, ExitPath.AMBIENT_FADE / 2f).alpha, 0.001f)
     }
 
     @Test fun `上滑移走加速离场且去色压暗`() {
@@ -216,11 +219,21 @@ class ReviewStageStateTest {
     }
 
     @Test fun `撤回飞回终点在中央原尺寸_后半段才显影`() {
-        val u = UndoFlight("p1", ExitKind.Up, Offset(0f, -800f), null)
+        val u = UndoFlight("p1", ExitKind.Up, Offset(0f, -800f), ExitPath.EXIT_END_SCALE, null)
         val end = ExitPath.undoPose(u, 1f)
         assertEquals(0f, end.x, 0.01f); assertEquals(0f, end.y, 0.01f)
         assertEquals(1f, end.scale, 0.001f); assertEquals(1f, end.brightness, 0.001f)
         assertEquals(ExitPath.TRASH_END_BRIGHTNESS, ExitPath.undoPose(u, 0.5f).brightness, 0.001f)
+    }
+
+    @Test fun `从底片袋撤回从袋口那张小相纸的大小飞回_不比离场更小`() {
+        val landing = 0.07f
+        val u = UndoFlight("p1", ExitKind.Down, Offset(-120f, 1000f), landing, null)
+        val start = ExitPath.undoPose(u, 0f)
+        assertEquals(landing, start.scale, 0.0001f)
+        assertEquals(-120f, start.x, 0.01f); assertEquals(1000f, start.y, 0.01f)
+        assertEquals(0f, ExitPath.undoReveal(0.5f), 0.0001f)
+        assertEquals(1f, ExitPath.undoReveal(1f), 0.0001f)
     }
 
     private val testThresholds = ReviewThresholds(

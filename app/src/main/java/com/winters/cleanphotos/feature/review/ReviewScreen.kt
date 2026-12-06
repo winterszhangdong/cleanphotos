@@ -236,8 +236,16 @@ fun ReviewScreen(
     stage.onDockIndexChanged = { Haptics.dayChange(view) }
     stage.onThresholdChanged = { past -> if (past) Haptics.thresholdActivate(view) else Haptics.thresholdDeactivate(view) }
     stage.onDayChanged = { Haptics.dayChange(view) }
-    stage.exitTarget = { kind -> exitTargetOffset(kind, size, density, statusTop, navBottom) }
-    stage.dockSlotTarget = { slotIndex, count -> dockSlotOffset(slotIndex, count, size, density, navBottom) }
+    stage.trashTarget = { trashTargetOffset(size, density, statusTop) }
+    val navBottomPx = with(density) { navBottom.toPx() }
+    stage.dockGeometry = { count ->
+        ReviewDockGeometry(count, size.width.toFloat(), size.height.toFloat(), navBottomPx, landscape, density.density)
+    }
+    stage.liftCornerPx = with(density) { LIFT_CORNER.toPx() }
+    stage.hasAmbient = { photo ->
+        photoNeedsAmbient(photo, IntSize(size.width.coerceAtLeast(1), size.height.coerceAtLeast(1))) &&
+            com.winters.cleanphotos.core.design.ApiTier.Current.hasBlur
+    }
 
     // 会话没能建立（加载失败 / 起点照片已不存在）：让错误提示停留一会儿再回到入口页，不留一块没有返回按钮的黑屏
     LaunchedEffect(uiState.loadFailed) {
@@ -246,10 +254,10 @@ fun ReviewScreen(
             onNavigateBack()
         }
     }
-    // 会话结束且没有小结：等离场主体结束后回到入口页
+    // 会话结束且没有小结：等离场 / 飞进袋口整段（含收藏余影）播完再回入口页，不能把飞入切掉
     LaunchedEffect(uiState.isCompleted) {
         if (uiState.isCompleted) {
-            delay(MotionDurations.EXIT_MAIN_MAX.toLong())
+            delay((MotionDurations.EXIT_MAIN_MAX * (1f + DockFlightPath.TRAIL_TAIL)).toLong())
             onNavigateBack()
         }
     }
@@ -353,6 +361,7 @@ fun ReviewScreen(
     val vertical by remember { derivedStateOf { stage.isVerticalDrag } }
     val upDrag by remember { derivedStateOf { stage.dy < 0f } }
     val dockVisible by remember { derivedStateOf { stage.isDockVisible } }
+    val dockHold = stage.dockHold
 
     // TalkBack 自定义操作：上滑移走 / 下滑收入默认袋 / 左右翻页
     val trashLabel = stringResource(R.string.action_move_to_trash)
@@ -715,7 +724,9 @@ fun ReviewScreen(
             // 底部极简目标胶囊（方案 B：展开详情/视频进度行或竖拖时淡出隐藏，不叠罗汉）
             ReviewTargetPill(
                 target = uiState.defaultDropTarget,
-                visible = currentPhoto != null && !tutorial && !onSummary && !vertical && !showDetails && !playbackProgressVisible && !pickerOpen,
+                // 松手后托盘还停着等照片飞进袋口时也让开：飞入不能叠在胶囊上
+                visible = currentPhoto != null && !tutorial && !onSummary && !vertical && dockHold == null &&
+                    !showDetails && !playbackProgressVisible && !pickerOpen,
                 onClick = {
                     pickerFileCurrent = false
                     pickerOpen = true
@@ -727,21 +738,17 @@ fun ReviewScreen(
                     .padding(bottom = navBottom + if (landscape) 8.dp else 16.dp),
             )
 
-            // 下滑 >24dp 浮现的紧凑暗房底片袋条
+            // 下滑 >24dp 浮现的紧凑暗房底片袋条；松手收进袋子后停在命中格（过阈值那一档）等照片飞进去
+            val dockTargets = dockHold?.targets ?: uiState.dockTargets
             ReviewFilingDockTray(
-                targets = uiState.dockTargets,
-                activeIndex = stage.dockHoverIndex,
-                pastThreshold = stage.pastThreshold,
+                targets = dockTargets,
+                activeIndex = dockHold?.index ?: stage.dockHoverIndex,
+                pastThreshold = dockHold != null || stage.pastThreshold,
                 visible = dockVisible && !tutorial && !onSummary,
-                modifier = Modifier
-                    .zIndex(8f)
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        start = if (landscape) 64.dp else 12.dp,
-                        end = if (landscape) 64.dp else 12.dp,
-                        bottom = navBottom + 12.dp,
-                    ),
+                geometry = stage.dockGeometry(dockTargets.size),
+                modifier = Modifier.zIndex(8f),
             )
+            ReviewDockFlights(stage, imageSize, Modifier.zIndex(8.5f))
 
             ReviewUndoBar(
                 undo = uiState.undo,
@@ -867,34 +874,11 @@ private fun EdgeHint(stage: ReviewStageState, modifier: Modifier) {
 }
 
 /** 离场落点（相对屏幕中心）：上滑推向顶部退场位；下滑落向底部底片袋。 */
-private fun exitTargetOffset(
-    kind: ExitKind,
+private fun trashTargetOffset(
     size: IntSize,
     density: androidx.compose.ui.unit.Density,
     statusTop: androidx.compose.ui.unit.Dp,
-    navBottom: androidx.compose.ui.unit.Dp,
-): Offset = with(density) {
-    when (kind) {
-        ExitKind.Up -> Offset(0f, -(size.height / 2f) + (statusTop + 48.dp).toPx())
-        ExitKind.Down -> Offset(0f, size.height / 2f - (navBottom + 56.dp).toPx())
-    }
-}
-
-/** 底部底片袋第 [slotIndex] 格中心相对屏幕中心的偏移。 */
-private fun dockSlotOffset(
-    slotIndex: Int,
-    count: Int,
-    size: IntSize,
-    density: androidx.compose.ui.unit.Density,
-    navBottom: androidx.compose.ui.unit.Dp,
-): Offset = with(density) {
-    val safeCount = count.coerceAtLeast(1)
-    val usable = (size.width - 44.dp.toPx()).coerceAtLeast(1f)
-    val cellW = usable / safeCount
-    val x = -usable / 2f + cellW * (slotIndex.coerceIn(0, safeCount - 1) + 0.5f)
-    val y = size.height / 2f - (navBottom + 56.dp).toPx()
-    Offset(x, y)
-}
+): Offset = with(density) { Offset(0f, -(size.height / 2f) + (statusTop + 48.dp).toPx()) }
 
 /** 横屏隐藏状态栏（沉浸式），回到竖屏或离开清理页时恢复。 */
 @Composable

@@ -753,8 +753,9 @@ Android 8–9（26–28）：WRITE_EXTERNAL_STORAGE → File.renameTo → update
 * 首次启动时将系统 `IS_FAVORITE` 一次性迁移到 `AppFavoriteStore`（含当时在系统垃圾桶里的收藏），后续不再读取系统收藏状态。
 * 移入垃圾桶时快照当前收藏状态（`wasFavorited`、`favoritedAt`），恢复时自动还原。
 * `PhotoItem.isFavorite` 来源改为 `AppFavoriteStore`，不再来自 MediaStore IS_FAVORITE。
-* Favorites scope 的清理页上滑 = 取消收藏（移除 AppFavoriteStore 条目）。
-* AllPhotos scope 的清理页上滑 = 收藏（写入 AppFavoriteStore 条目）。
+* Favorites scope 的清理页下滑落在 0 号位 = 取消收藏（移除 AppFavoriteStore 条目）。
+* AllPhotos scope 的清理页下滑落在 0 号位 = 收藏（写入 AppFavoriteStore 条目）。
+* 两种 scope 的上滑都是移入 App 内垃圾桶。
 
 ---
 

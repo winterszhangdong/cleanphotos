@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,12 +57,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -82,6 +86,7 @@ import com.winters.cleanphotos.domain.model.AlbumRules
 import com.winters.cleanphotos.domain.model.PhotoAlbum
 import com.winters.cleanphotos.domain.model.ReviewDropTarget
 import com.winters.cleanphotos.domain.model.ReviewScope
+import kotlin.math.roundToInt
 
 /**
  * 清理页底缘极简目标胶囊（静止态显示，详情展开按方案 B 淡出隐藏）。
@@ -150,6 +155,7 @@ internal fun ReviewTargetPill(
  * 下滑过 24dp 浮现的紧凑暗房底片袋条：0 号位收藏/取消收藏 + 最多 3 只牛皮纸袋 + 末尾「更多」。
  * 不配提示文字：按住左右横移时当前命中格上浮、放大；过阈值再多抬一点、描边提亮（配合触感），
  * 落点只靠格子本身（袋上的标签纸、收藏 / 更多的图标）表达。
+ * 托盘和每一格的位置都取自 [ReviewDockGeometry]，飞入落点（[ReviewDockFlights]）用的是同一份，这里不另排版。
  */
 @Composable
 internal fun ReviewFilingDockTray(
@@ -157,77 +163,74 @@ internal fun ReviewFilingDockTray(
     activeIndex: Int,
     pastThreshold: Boolean,
     visible: Boolean,
+    geometry: ReviewDockGeometry,
     modifier: Modifier = Modifier,
 ) {
     val animations = LocalAnimationsEnabled.current
+    val density = LocalDensity.current
     val safeIndex = activeIndex.coerceIn(0, (targets.size - 1).coerceAtLeast(0))
-    // 松手退场动画（140ms）期间冻结最后一次的命中格与过阈值态，避免高亮跳回起始格或落回未过阈值。
+    // 退场动画期间冻结最后一次的格子、命中格与过阈值态：归入相册后「刚用过」会把袋子挪到前面，
+    // 不冻结的话托盘淡出那一下格子会跳位、高亮落到别的袋子上。
     var heldPast by remember { mutableStateOf(pastThreshold) }
     var heldIndex by remember { mutableStateOf(safeIndex) }
+    var heldTargets by remember { mutableStateOf(targets) }
     if (visible) {
         heldPast = pastThreshold
         heldIndex = safeIndex
+        heldTargets = targets
     }
+    val tray = geometry.trayFrame
+    val slide = tray.height.roundToInt() / 2
     AnimatedVisibility(
         visible = visible && targets.isNotEmpty(),
         enter = if (animations) {
             fadeIn(tween(MotionDurations.SHORT, easing = MotionEasings.Standard)) +
-                slideInVertically(MotionSprings.Settle.spec()) { it / 2 }
+                slideInVertically(MotionSprings.Settle.spec()) { slide }
         } else {
             EnterTransition.None
         },
         exit = if (animations) {
             fadeOut(tween(MotionDurations.MICRO, easing = MotionEasings.Accelerate)) +
-                slideOutVertically(tween(MotionDurations.MICRO, easing = MotionEasings.Accelerate)) { it / 2 }
+                slideOutVertically(tween(MotionDurations.MICRO, easing = MotionEasings.Accelerate)) { slide }
         } else {
             ExitTransition.None
         },
-        modifier = modifier,
+        modifier = modifier.fillMaxSize(),
     ) {
+        val displayTargets = if (visible) targets else heldTargets
         val displayPast = if (visible) pastThreshold else heldPast
-        val displayIndex = if (visible) safeIndex else heldIndex.coerceIn(0, (targets.size - 1).coerceAtLeast(0))
-        val shape = RoundedCornerShape(22.dp)
-        // 底板只画背景和描边，不 clip：命中格上浮放大后会越过行的顶边，clip 会切掉袋口探出的相片。
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .dropShadow(shape, Shadow(radius = 32.dp, color = Color.Black.copy(alpha = 0.55f), offset = DpOffset(0.dp, 12.dp)))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(DarkroomColors.Tray.copy(alpha = 0.94f), Color(0xF5141210)),
-                    ),
-                    shape,
-                )
-                .border(Dimens.Hairline, DarkroomColors.Rim2, shape)
-                .padding(start = 10.dp, end = 10.dp, top = DOCK_TRAY_PAD_TOP, bottom = DOCK_TRAY_PAD_BOTTOM),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            targets.forEachIndexed { index, target ->
+        val displayIndex = if (visible) safeIndex else heldIndex.coerceIn(0, (displayTargets.size - 1).coerceAtLeast(0))
+        val shape = RoundedCornerShape(ReviewDockGeometry.CORNER.dp)
+        Box(Modifier.fillMaxSize()) {
+            // 底板只画背景和描边，不 clip：命中格上浮放大后会越过行的顶边，clip 会切掉袋口探出的相片。
+            Box(
+                Modifier
+                    .offset { IntOffset(tray.left.roundToInt(), tray.top.roundToInt()) }
+                    .size(with(density) { DpSize(tray.width.toDp(), tray.height.toDp()) })
+                    .dropShadow(shape, Shadow(radius = 32.dp, color = Color.Black.copy(alpha = 0.55f), offset = DpOffset(0.dp, 12.dp)))
+                    .background(Brush.verticalGradient(listOf(DarkroomColors.Tray.copy(alpha = 0.94f), DOCK_TRAY_LOW)), shape)
+                    .border(Dimens.Hairline, DarkroomColors.Rim2, shape),
+            )
+            displayTargets.forEachIndexed { index, target ->
+                val frame = geometry.slotFrame(index)
                 DockSlot(
                     target = target,
                     selected = index == displayIndex,
                     past = displayPast,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
+                        .size(with(density) { DpSize(frame.width.toDp(), frame.height.toDp()) }),
                 )
             }
         }
     }
 }
 
-/** 托盘内上下留白：上方给命中格上浮（最多约 13dp）留出空间，底片袋整体看起来居中。 */
-private val DOCK_TRAY_PAD_TOP = 14.dp
-private val DOCK_TRAY_PAD_BOTTOM = 12.dp
-/** 格子本体高度；外层再高出 [DOCK_SLOT_HEADROOM]，给上浮让位。 */
-private val DOCK_SLOT_BODY = 68.dp
-private val DOCK_SLOT_HEADROOM = 6.dp
-private val DOCK_LIFT_HOVER = 6.dp
-private val DOCK_LIFT_PAST = 10.dp
-private const val DOCK_SCALE_HOVER = 1.04f
-private const val DOCK_SCALE_PAST = 1.08f
+/** 托盘底部渐变的下端；命中「收藏」格时格子的暖底（上 / 下）。 */
+private val DOCK_TRAY_LOW = Color(0xF5141210)
+private val DOCK_FAVORITE_HIGH = Color(0xFF2B2318)
+private val DOCK_FAVORITE_LOW = Color(0xFF1E1912)
 private const val DOCK_IDLE_ALPHA = 0.72f
-/** 牛皮纸袋正面高度：袋口以上留给探出的相片。 */
-private val ENVELOPE_FRONT = 50.dp
 /** 探出相片顶边离格子顶边的距离；未选中更低（露得少），选中探出更多。都留在格子内，不能用负位移探出格子。 */
 private val PRINT_TOP_IDLE = 6.dp
 private val PRINT_TOP_SELECTED = 2.dp
@@ -243,8 +246,8 @@ private fun DockSlot(
     val lift by animateDpAsState(
         targetValue = when {
             !selected -> 0.dp
-            past -> DOCK_LIFT_PAST
-            else -> DOCK_LIFT_HOVER
+            past -> ReviewDockGeometry.LIFT_PAST.dp
+            else -> ReviewDockGeometry.LIFT_HOVER.dp
         },
         animationSpec = if (animations) MotionSprings.Snappy.spec() else tween(0),
         label = "dock-lift",
@@ -252,8 +255,8 @@ private fun DockSlot(
     val scale by animateFloatAsState(
         targetValue = when {
             !selected -> 1f
-            past -> DOCK_SCALE_PAST
-            else -> DOCK_SCALE_HOVER
+            past -> ReviewDockGeometry.SCALE_PAST
+            else -> ReviewDockGeometry.SCALE_HOVER
         },
         animationSpec = if (animations) MotionSprings.Snappy.spec() else tween(0),
         label = "dock-scale",
@@ -266,12 +269,11 @@ private fun DockSlot(
     val label = targetLabel(target)
     val hot = selected && past
 
-    Box(modifier.height(DOCK_SLOT_BODY + DOCK_SLOT_HEADROOM), contentAlignment = Alignment.BottomCenter) {
+    Box(modifier) {
         // alpha < 1 时这一层会画进与格子同大的离屏缓冲，超出格子的内容会被切掉：子内容都要留在格子内。
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(DOCK_SLOT_BODY)
+                .fillMaxSize()
                 .graphicsLayer {
                     translationY = -lift.toPx()
                     scaleX = scale
@@ -281,6 +283,7 @@ private fun DockSlot(
         ) {
             when (target) {
                 ReviewDropTarget.Favorite, ReviewDropTarget.Unfavorite -> {
+                    // 「收藏」是琥珀；「取消收藏」不是收藏动作，用中性相纸白，不借琥珀。
                     val isFav = target is ReviewDropTarget.Favorite
                     val shape = RoundedCornerShape(6.dp)
                     val borderColor = when {
@@ -289,6 +292,11 @@ private fun DockSlot(
                         hot -> DarkroomColors.Amber
                         selected -> DarkroomColors.Amber.copy(alpha = 0.72f)
                         else -> DarkroomColors.Amber.copy(alpha = 0.42f)
+                    }
+                    val fill = if (isFav) {
+                        Brush.verticalGradient(listOf(DOCK_FAVORITE_HIGH, DOCK_FAVORITE_LOW))
+                    } else {
+                        Brush.verticalGradient(listOf(DarkroomColors.Tray2, DarkroomColors.Tray))
                     }
                     Column(
                         Modifier
@@ -301,16 +309,16 @@ private fun DockSlot(
                                 },
                             )
                             .clip(shape)
-                            .background(Brush.verticalGradient(listOf(Color(0xFF2B2318), Color(0xFF1E1912))))
+                            .background(fill)
                             .border(if (selected) 1.5.dp else 1.dp, borderColor, shape)
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
-                            imageVector = if (target is ReviewDropTarget.Favorite) DarkroomIcons.StarSolid else DarkroomIcons.Star,
+                            imageVector = if (isFav) DarkroomIcons.StarSolid else DarkroomIcons.Star,
                             contentDescription = null,
-                            tint = DarkroomColors.Amber,
+                            tint = if (isFav) DarkroomColors.Amber else DarkroomColors.Paper,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.height(4.dp))
@@ -409,7 +417,7 @@ private fun MiniKraftEnvelope(album: PhotoAlbum, selected: Boolean, past: Boolea
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(ENVELOPE_FRONT)
+                .height(ReviewDockGeometry.ENVELOPE_FRONT.dp)
                 .align(Alignment.BottomCenter)
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(DarkroomColors.KraftHigh, DarkroomColors.Kraft)))
@@ -435,9 +443,7 @@ private fun MiniKraftEnvelope(album: PhotoAlbum, selected: Boolean, past: Boolea
             ) {
                 Text(
                     text = album.name,
-                    color = DarkroomColors.LabelInk,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = DarkroomText.DockLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -642,10 +648,11 @@ private fun PickerRow(
             Text(countText, style = DarkroomText.CountSub)
         }
         if (selected) {
-            val checkColor = if (target is ReviewDropTarget.Favorite || target is ReviewDropTarget.Unfavorite) {
-                DarkroomColors.Amber
-            } else {
-                DarkroomColors.Paper
+            // 琥珀只给「收藏」；「取消收藏」中性相纸白；相册是牛皮纸色。
+            val checkColor = when (target) {
+                ReviewDropTarget.Favorite -> DarkroomColors.Amber
+                is ReviewDropTarget.Album -> DarkroomColors.KraftHigh
+                ReviewDropTarget.Unfavorite, ReviewDropTarget.More -> DarkroomColors.Paper
             }
             Icon(DarkroomIcons.Check, contentDescription = null, tint = checkColor, modifier = Modifier.size(16.dp))
         }
@@ -664,7 +671,7 @@ private fun TargetLeadingIcon(target: ReviewDropTarget) {
         ReviewDropTarget.Unfavorite -> Icon(
             DarkroomIcons.Star,
             contentDescription = null,
-            tint = DarkroomColors.Amber,
+            tint = DarkroomColors.Paper,
             modifier = Modifier.size(14.dp),
         )
         is ReviewDropTarget.Album -> Box(

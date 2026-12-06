@@ -64,6 +64,16 @@ final class ReviewSwipeRecordUITests: XCTestCase {
             case "d": pt(0.5, 0.36).press(forDuration: 0.02, thenDragTo: pt(0.5, 0.67), withVelocity: 450, thenHoldForDuration: 0)
             case "h": pt(0.5, 0.36).press(forDuration: 0.02, thenDragTo: pt(0.5, 0.55), withVelocity: 300, thenHoldForDuration: 1.0) // 下滑过阈值后停住
             case "H": pt(0.5, 0.62).press(forDuration: 0.02, thenDragTo: pt(0.5, 0.43), withVelocity: 300, thenHoldForDuration: 1.0) // 上滑过阈值后停住
+            case "j": pt(0.5, 0.36).press(forDuration: 0.02, thenDragTo: pt(0.64, 0.64), withVelocity: 450, thenHoldForDuration: 0.3) // 下滑同时右拨两格（相册袋）再松手
+            case "J": pt(0.5, 0.36).press(forDuration: 0.02, thenDragTo: pt(0.82, 0.64), withVelocity: 450, thenHoldForDuration: 0.3) // 下滑一路右拨到「更多」
+            case "y", "Y": // 下滑（y 直滑收藏，Y 右拨进相册袋）后马上点撤回：清理页撤回只留 2.5 秒，等完 2s 间隔就过期了
+                let to = c == "y" ? pt(0.5, 0.67) : pt(0.64, 0.64)
+                pt(0.5, 0.36).press(forDuration: 0.02, thenDragTo: to, withVelocity: 450, thenHoldForDuration: c == "y" ? 0 : 0.3)
+                let b = app.buttons.matching(NSPredicate(format: "label CONTAINS '撤回' OR label CONTAINS 'Undo'"))
+                if b.firstMatch.waitForExistence(timeout: 2) {
+                    let all = b.allElementsBoundByIndex.filter { $0.isHittable }
+                    if let top = all.min(by: { $0.frame.minY < $1.frame.minY }) { top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                }
             case "z": // 点撤回（中文 / 英文）
                 // 全屏清理页下面的照片页也挂着同一个撤回条（count == 2），按坐标点清理页那一个
                 let b = app.buttons.matching(NSPredicate(format: "label CONTAINS '撤回' OR label CONTAINS 'Undo'"))

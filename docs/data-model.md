@@ -639,7 +639,7 @@ data class UndoInfo(
 说明：
 
 ```text
-scope：清理会话来源，决定手势语义（AllPhotos 上滑收藏，Favorites 上滑取消收藏）
+scope：清理会话来源，决定下滑 0 号位（AllPhotos「收藏」，Favorites「取消收藏」）；两者上滑都是移入垃圾桶
 pages：翻页序列，还没移走的照片 + 小结插页，按会话顺序
 currentKey：当前页的 key（ReviewPage.keyOf）
 progress：当前页及左右相邻页各自作为「当前」时的当天进度，UI 本地先切页时不必等下一帧

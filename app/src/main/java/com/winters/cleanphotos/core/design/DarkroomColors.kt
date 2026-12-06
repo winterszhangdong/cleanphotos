@@ -125,4 +125,10 @@ object DarkroomColors {
     val LabelInk = Color(0xFF2A221A)
     /** 露角 / 飞行中的照片白边 #E6E0D6。 */
     val PrintBorder = Color(0xFFE6E0D6)
+    /**
+     * 当天进度条：移走是退影灰实线（比 FadeDeep 亮一档，叠在暗房底上才看得见），归入相册是牛皮纸色。
+     * 要写在 KraftHigh 之后：object 里前向引用会读到还没初始化的 0（透明）。
+     */
+    val SegTrashed = Fade
+    val SegFiled = KraftHigh
 }

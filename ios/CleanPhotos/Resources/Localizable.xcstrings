@@ -644,7 +644,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认放入"
+            "value": "默认收入"
           }
         }
       }
@@ -706,13 +706,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New album"
+            "value": "+ New album"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新相册"
+            "value": "+ 新相册"
           }
         }
       }
@@ -1285,57 +1285,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "· %1$@ 未看"
-          }
-        }
-      }
-    },
-    "hint_down": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Down: remove"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下滑移走"
-          }
-        }
-      }
-    },
-    "hint_up_favorite": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up: favorite"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上滑收藏"
-          }
-        }
-      }
-    },
-    "hint_up_unfavorite": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up: unfavorite"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上滑取消收藏"
           }
         }
       }
@@ -2592,13 +2541,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Swipe down to file or favorite"
+            "value": "Swipe down to favorite or file"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下滑收藏或装袋"
+            "value": "下滑收藏或入相册"
           }
         }
       }
@@ -2643,13 +2592,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Up to trash · Down to file · Sideways to browse"
+            "value": "Up to trash · Down to favorite or file · Sideways to browse"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "上滑移走 · 下滑归档 · 左右切换"
+            "value": "上滑移走 · 下滑收藏或入相册 · 左右切换"
           }
         }
       }

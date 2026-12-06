@@ -45,6 +45,9 @@ enum DarkroomType {
     static let envelopeCount = DarkroomFonts.plexMono(size: 10)
     static let peekName = Font.custom("NotoSansSC-SemiBold", size: 17)
     static let sheetRowName = Font.custom("NotoSansSC-Medium", size: 15)
+    /// 清理页下滑托盘：「收藏 / 更多」格子里的字、牛皮纸袋标签上的相册名。
+    static let dockSlot = Font.custom("NotoSansSC-Medium", size: 10.5)
+    static let dockLabel = Font.custom("NotoSansSC-SemiBold", size: 11)
     static let newAlbumInput = Font.custom("NotoSansSC-SemiBold", size: 22)
     static let newAlbumPath = DarkroomFonts.plexMono(size: 10.5)
 }

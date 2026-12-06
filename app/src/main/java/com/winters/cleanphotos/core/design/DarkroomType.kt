@@ -254,6 +254,8 @@ object DarkroomText {
     /** 袋子标签：名字 11.5/15 600、张数 mono 10/13（标签墨 72%）。 */
     val EnvelopeName = Sans.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.LabelInk).cssLines()
     val EnvelopeCount = MonoBase.copy(fontSize = 10.sp, lineHeight = 13.sp, color = DarkroomColors.LabelInk.copy(alpha = 0.72f)).cssLines()
+    /** 清理页下滑托盘里牛皮纸袋标签上的相册名。 */
+    val DockLabel = Sans.copy(fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.LabelInk).cssLines()
     /** 「还有 N 个」11.5/15 600 相纸白。 */
     val MoreCount = Sans.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = DarkroomColors.Paper).cssLines()
     /** 拖动时弹出的名签 13/17 600（标签墨）。 */
