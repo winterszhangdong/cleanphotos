@@ -7,6 +7,44 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.7.16] - 2026-12-07
+
+### 新增
+
+- 安卓和 iOS：收藏页有待整理时，顶栏有「整理全部」。还没整理的收藏按时间摊在一张印样表上，可以一次放进同一个相册。
+- 安卓和 iOS：照片页可以只看还没归档的。安卓先记在待写入队列里，首页可以一次授权写入，也可以放弃并把它们放回收藏。iOS 下滑直接写入系统相册。
+
+### 修复
+
+- 安卓和 iOS：删掉某一天的最后一张、进到「这一天整理完了」时，顶部撤回还在，2.5 秒内可以撤回。整批最后一张、当天不出小结时，先停在「这一批整理完了」，撤回过了才回到照片。
+- 安卓和 iOS：放大时，只要原图比屏幕上那张大得多，就换成更清楚的一张。长截图放大后字能看清。
+- 安卓和 iOS：底片袋五个格子能排进屏幕。放进去的照片缩成小相纸飞进袋口，撤回从袋口按同样大小飞回。
+
+### 变更
+
+- 安卓和 iOS：清理页改为上滑移入垃圾桶，下滑收入底片袋。直滑进默认的那个，不松手横移可以换相册，在「更多」上松开打开相册面板。收藏里下滑是取消收藏，或放进相册。
+- 安卓和 iOS：清理页撤回改到顶部进度条下面，2.5 秒。教学跟着新的上下滑方向。
+- 这次只发安卓，不附 iOS 安装包。iOS 仍从源码编译。
+
+---
+
+### Added
+
+- Android and iOS: when favorites are still waiting to be filed, Organize all sits in the top bar. Unfiled favorites are laid out in time order on one contact sheet, so they can go into the same album together.
+- Android and iOS: the photos page can show only photos that are not filed yet. On Android they wait in a queue; from the home screen you can allow the write once, or discard the queue and put them back in favorites. On iOS a downward swipe writes straight into a system album.
+
+### Fixed
+
+- Android and iOS: after the last photo of a day is removed and the day summary appears, the undo capsule at the top stays for 2.5 seconds. If the last photo of the whole session does not earn a summary, review stops on "You're done here" until undo expires, then returns to the photos.
+- Android and iOS: while zoomed in, a photo that is much larger than the one on screen is replaced with a sharper image. Text in a long screenshot stays readable.
+- Android and iOS: the five album slots fit on screen. A filed photo shrinks into a small print and flies into the slot; undo flies back out at the same size.
+
+### Changed
+
+- Android and iOS: swipe up to move a photo into the trash, swipe down to file it. A straight swipe uses the default album. Sliding sideways without letting go switches albums. Letting go on More opens the album sheet. In favorites, swipe down removes the favorite or files the photo.
+- Android and iOS: undo on the review page sits under the top progress bar and lasts 2.5 seconds. The tutorial follows the new swipe directions.
+- This release is Android only and does not include an iOS build. iOS is still built from source.
+
 ## [1.7.15] - 2026-11-30
 
 ### 新增
@@ -841,7 +879,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Dark "darkroom" design system with graceful degradation by API level and respect for the system animation scale.
 - No network permission; all state stored locally in DataStore.
 
-[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.15...HEAD
+[Unreleased]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.16...HEAD
+[1.7.16]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.15...v1.7.16
 [1.7.15]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.14...v1.7.15
 [1.7.14]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.13...v1.7.14
 [1.7.13]: https://github.com/winterszhangdong/cleanphotos/compare/v1.7.12...v1.7.13
