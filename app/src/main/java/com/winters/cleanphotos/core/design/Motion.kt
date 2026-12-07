@@ -233,6 +233,24 @@ object GestureTokens {
     /** 甩动触发：垂直速度阈值与最小位移（用户要求快速一甩也触发；数值为本次定义，见报告）。 */
     const val VERTICAL_FLING_VELOCITY_DP = 1000f
     val MinFlingDistance = 24.dp
+    /** 下滑收入底片袋：托盘浮现阈值（24dp），未到此深度前不累计横向选袋意图。 */
+    const val DOCK_ACTIVATION_DP = 24f
+    /** 解锁选袋后的取消回推高度（8dp）：低于托盘浮现阈值，避免横扫拇指轻微上弧误收托盘；推回此处以内收起托盘并取消提交。 */
+    const val DOCK_CANCEL_DP = 8f
+    /** 下滑直滑保护锥斜率：每往下拉 1dp 允许 0.35dp（约 19.3°）的拇指自然弧线漂移，不计入切袋意图。 */
+    const val DOCK_STRAIGHT_CONE_SLOPE = 0.35f
+    /** 在直滑保护锥内继续下拉时，既有少量横向意图朝 0 衰减的比例，防止偶发抖动累积成误切。 */
+    const val DOCK_INTENT_DECAY = 0.5f
+    /** 突破默认袋锁定所需的净横向意图位移（恒定值，靠屏幕边缘起手也不压缩）。 */
+    const val DOCK_UNLOCK_DP = 36f
+    /** 解锁进入选袋态后，手边有余量时每格的横移步长。 */
+    const val DOCK_STEP_DP = 46f
+    /** 解锁后靠屏幕边缘时步长压缩的下限，避免贴边连跳多格。 */
+    const val DOCK_MIN_STEP_DP = 24f
+    /** 解锁后每格边界的回滞比例（占单格步长，避免在格界来回抖动）。 */
+    const val DOCK_HYSTERESIS_FRACTION = 0.18f
+    /** 解锁后计算靠边剩余步长时保留的屏幕左右安全边距。 */
+    const val DOCK_EDGE_MARGIN_DP = 20f
     /** 水平翻页：屏宽 12%，48–96dp；甩动 600dp/s。 */
     const val HORIZONTAL_THRESHOLD_FRACTION = 0.12f
     val HorizontalThresholdMin = 48.dp

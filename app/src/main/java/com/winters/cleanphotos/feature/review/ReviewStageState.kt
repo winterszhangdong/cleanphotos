@@ -166,19 +166,20 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         private set
     var dy by mutableFloatStateOf(0f)
         private set
-    /** 下滑锁轴后手指横向微移（px），用于让照片轻微跟手横移并驱动底片袋切格。 */
+    /** 下滑解锁进入选袋态后的手指横向微移（px），用于让照片轻微跟手横移；直滑锁定默认袋时保持 0。 */
     var verticalDx by mutableFloatStateOf(0f)
         private set
     /** 当前下滑锁轴后命中的底片袋下标；仅在切格时改变，不引起每帧重组。 */
     var dockHoverIndex by mutableIntStateOf(0)
         private set
-    /** 密度（用于把 verticalDx、起手横坐标和宽度换算成 dp 走 ReviewGestureMath.dockIndex）。 */
+    /** 是否已通过明确横拨解锁选袋；解锁期间托盘保持显示、格子进入就绪态，松手直接收入命中袋。 */
+    var dockUnlocked by mutableStateOf(false)
+        private set
+    /** 密度（用于把位移、起手横坐标和宽度换算成 dp 交给 [DockSelectionTracker]）。 */
     var densityValue: Float = 1f
     var dockTargets: List<ReviewDropTarget> = emptyList()
     var defaultDropTarget: ReviewDropTarget = ReviewDropTarget.Favorite
-    private var dockStartIndex: Int = 0
-    /** 下滑锁轴那一刻手指的横坐标（px）。verticalDx 从这一刻起算，两者相加才是手指当前位置。 */
-    private var dockStartX: Float = 0f
+    private val dockSelector = DockSelectionTracker()
     private var rawDx = 0f
 
     /**
@@ -309,6 +310,8 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
     private var settleJob: Job? = null
     /** 上下拖动开始时残留横向位移的回弹（独立于 settleJob，竖拖期间继续）。 */
     private var dxSettleJob: Job? = null
+    /** 选袋上推取消回到锁定时，照片横向跟手位移平滑回中（不瞬移跳回）。 */
+    private var verticalDxSettleJob: Job? = null
     private var zoomJob: Job? = null
     /** 手指实际捏合的倍率；低于 1× 时显示值走阻尼，最多到 0.8。 */
     private var rawZoom = 1f
@@ -341,7 +344,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
 
     val isVerticalDrag: Boolean get() = axis == DragAxis.Vertical && dy != 0f
     val isDockVisible: Boolean get() =
-        (axis == DragAxis.Vertical && dy >= thresholds.minFlingDistance && dockTargets.isNotEmpty()) || dockHold != null
+        (axis == DragAxis.Vertical && dockTargets.isNotEmpty() && (dy >= thresholds.minFlingDistance || dockUnlocked)) || dockHold != null
     val hoveredDropTarget: ReviewDropTarget? get() = dockTargets.getOrNull(dockHoverIndex)
 
     private fun resolveDefaultDockIndex(): Int {
@@ -398,11 +401,15 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
                 DragAxis.Vertical -> {
                     // 翻页动画中途按下又改成上下拖：剩下的横向位移弹回 0，而不是一帧跳回中间
                     if (dx != 0f) settleDx() else dx = 0f
+                    verticalDxSettleJob?.cancel()
+                    verticalDxSettleJob = null
                     rawDx = 0f
                     verticalDx = 0f
-                    dockStartX = position.x
-                    dockStartIndex = resolveDefaultDockIndex()
-                    dockHoverIndex = dockStartIndex
+                    val startIdx = resolveDefaultDockIndex()
+                    val d = densityValue.coerceAtLeast(0.01f)
+                    dockSelector.reset(startIdx, dockTargets.size, position.x / d, width / d)
+                    dockHoverIndex = dockSelector.activeIndex
+                    dockUnlocked = false
                     // 回弹中又按住上下拖：从当前位置接着跟手，不跳
                     bounceJob?.cancel()
                     bounceBase = summaryBounce
@@ -436,18 +443,33 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
                     }
                     if (currentPage !is ReviewPage.Photo || !verticalEnabled()) return
                     dy += delta.y
-                    if (dy > 0f && dockTargets.isNotEmpty()) {
-                        verticalDx += delta.x
-                        val d = densityValue
-                        val nextIdx = ReviewGestureMath.dockIndex(verticalDx / d, dockStartX / d, width / d, dockStartIndex, dockTargets.size)
-                        if (nextIdx != dockHoverIndex) {
-                            dockHoverIndex = nextIdx
-                            onDockIndexChanged()
+                    if (dockTargets.isNotEmpty()) {
+                        val d = densityValue.coerceAtLeast(0.01f)
+                        val wasUnlocked = dockSelector.unlocked
+                        val changed = dockSelector.onMove(delta.x / d, delta.y / d, dy / d)
+                        val nowUnlocked = dockSelector.unlocked
+                        if (nowUnlocked != dockUnlocked) dockUnlocked = nowUnlocked
+                        if (dy > 0f && nowUnlocked) {
+                            verticalDxSettleJob?.cancel()
+                            verticalDxSettleJob = null
+                            verticalDx += if (wasUnlocked) delta.x else dockSelector.lastUnlockOverflowDp * d
+                        } else if (dy <= 0f) {
+                            verticalDxSettleJob?.cancel()
+                            verticalDxSettleJob = null
+                            verticalDx = 0f
+                        } else if (wasUnlocked && !nowUnlocked) {
+                            settleVerticalDx()
+                        }
+                        if (changed) {
+                            dockHoverIndex = dockSelector.activeIndex
+                            if (dy > 0f && nowUnlocked) onDockIndexChanged()
                         }
                     } else if (dy <= 0f) {
+                        verticalDxSettleJob?.cancel()
+                        verticalDxSettleJob = null
                         verticalDx = 0f
                     }
-                    val past = kotlin.math.abs(dy) > thresholds.vertical
+                    val past = kotlin.math.abs(dy) > thresholds.vertical || (dy > 0f && dockUnlocked)
                     if (past != pastThreshold) setPast(past)
                 }
                 DragAxis.Pan -> {
@@ -473,6 +495,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
 
         override fun onDragCancel() {
             dragging = false
+            dockUnlocked = false
             if (pastThreshold) setPast(false)
             releaseSummaryBounce(0f)
             settleBack(0f, 0f)
@@ -588,8 +611,13 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
             }
         }
         val photo = (currentPage as? ReviewPage.Photo)
-        val release = if (photo != null && verticalEnabled()) ReviewGestureMath.verticalRelease(dy, vy, thresholds) else VerticalRelease.None
+        val release = if (photo != null && verticalEnabled()) {
+            ReviewGestureMath.verticalRelease(dy, vy, thresholds, dockUnlocked = dockUnlocked)
+        } else {
+            VerticalRelease.None
+        }
         if (release == VerticalRelease.None || photo == null) {
+            dockUnlocked = false
             if (pastThreshold) setPast(false)
             settleBack(0f, vy)
             return
@@ -597,6 +625,7 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         if (release == VerticalRelease.Down) {
             val target = dockTargets.getOrNull(dockHoverIndex) ?: defaultDropTarget
             if (target == ReviewDropTarget.More) {
+                dockUnlocked = false
                 if (pastThreshold) setPast(false)
                 settleBack(0f, vy)
                 onOpenMoreAlbums()
@@ -665,11 +694,14 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
         dxSettleJob?.cancel()
         dxSettleJob = null
+        verticalDxSettleJob?.cancel()
+        verticalDxSettleJob = null
         dy = 0f
         dx = 0f
         verticalDx = 0f
         rawDx = 0f
         axis = DragAxis.None
+        dockUnlocked = false
         pastThreshold = false
         scope.launch { pastAnim.snapTo(0f) }
         resetZoom()
@@ -780,6 +812,9 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         if (dockHold?.owner?.page?.key == key) dockHold = null
         dxSettleJob?.cancel()
         dxSettleJob = null
+        verticalDxSettleJob?.cancel()
+        verticalDxSettleJob = null
+        dockUnlocked = false
         val recede = currentKey
         val (from, fromScale) = when (kind) {
             ExitKind.Up -> trashTarget() to ExitPath.EXIT_END_SCALE
@@ -875,9 +910,21 @@ internal class ReviewStageState(private val scope: CoroutineScope) {
         }
     }
 
+    private fun settleVerticalDx() {
+        verticalDxSettleJob?.cancel()
+        if (verticalDx == 0f) return
+        verticalDxSettleJob = scope.launch {
+            val a = Animatable(verticalDx)
+            a.animateTo(0f, MotionSprings.Settle.spec()) { verticalDx = value }
+        }
+    }
+
     private fun settleBack(vx: Float, vy: Float) {
         dxSettleJob?.cancel()
         dxSettleJob = null
+        verticalDxSettleJob?.cancel()
+        verticalDxSettleJob = null
+        dockUnlocked = false
         settleJob = scope.launch {
             launch {
                 val a = Animatable(dx)

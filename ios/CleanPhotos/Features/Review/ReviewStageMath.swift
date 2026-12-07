@@ -120,8 +120,9 @@ enum ReviewMath {
             }
         }
     }
-    static func verticalRelease(dy: CGFloat, vy: CGFloat) -> VerticalRelease {
-        let byDistance = abs(dy) > ReviewTokens.verticalThreshold
+    static func verticalRelease(dy: CGFloat, vy: CGFloat, dockUnlocked: Bool = false) -> VerticalRelease {
+        let byDockSelect = dockUnlocked && dy > 0
+        let byDistance = abs(dy) > ReviewTokens.verticalThreshold || byDockSelect
         let byFling = abs(dy) >= ReviewTokens.minFlingDistance && abs(vy) > ReviewTokens.verticalFling && (vy * dy > 0)
         if !byDistance && !byFling { return .none }
         if byDistance && vy != 0 && (vy * dy < 0) && abs(vy) > ReviewTokens.verticalFling { return .none }
@@ -692,6 +693,8 @@ final class ReviewStageMotion {
     private(set) var pastAnim: CGFloat = 0
     private(set) var dockShown = false
     private(set) var dockIndex: Int = 0
+    /// 是否已通过明确横拨解锁选袋；解锁期间托盘保持显示、格子进入就绪态，松手直接收入命中袋。
+    private(set) var dockUnlocked = false
     /// 松手收进底片袋后，托盘停在命中格（过阈值那一档）等照片飞进去；nil = 不停。
     /// 照片要落进看得见的袋口，飞入期间托盘不能跟着竖拖状态一起收掉，底部胶囊也不能先回来。
     private(set) var dockHold: Int?
@@ -699,12 +702,10 @@ final class ReviewStageMotion {
     private(set) var zoomOffset: CGSize = .zero
 
     private(set) var activePhotoId: String?
-    private var dockBaseIndex: Int = 0
-    private var dockSlotCount: Int = 1
-    /// 锁轴那一刻手指的横坐标、当时已有的横移和清理页宽度：横拨只算锁轴之后的位移（与安卓一致）。
-    private var dockStartX: CGFloat = 0
-    private var dockLockDx: CGFloat = 0
-    private var dockWidth: CGFloat = 0
+    private var dockTracker = ReviewFilingGesture.DockSelectionTracker()
+    /// 上一帧喂给选袋状态机的横纵坐标，用于从 SwiftUI 累计 translation 拆出逐帧增量（与安卓一致）。
+    private var lastDockDx: CGFloat = 0
+    private var lastDockDy: CGFloat = 0
     var rawZoom: CGFloat = 1
     var onZoomedChanged: ((Bool) -> Void)?
     private var lastZoomedFlag = false
@@ -740,12 +741,11 @@ final class ReviewStageMotion {
     func beginVertical(photoId: String?, defaultDockIndex: Int = 0, dockCount: Int = 2, startX: CGFloat, lockDx: CGFloat, width: CGFloat) {
         verticalSpring = nil
         activePhotoId = photoId
-        dockStartX = startX
-        dockLockDx = lockDx
-        dockWidth = width
-        dockSlotCount = max(1, dockCount)
-        dockBaseIndex = min(max(0, defaultDockIndex), dockSlotCount - 1)
-        if dockIndex != dockBaseIndex { dockIndex = dockBaseIndex }
+        lastDockDx = lockDx
+        lastDockDy = 0
+        dockTracker.reset(startIndex: defaultDockIndex, targetCount: max(1, dockCount), startX: startX, width: width)
+        if dockIndex != dockTracker.activeIndex { dockIndex = dockTracker.activeIndex }
+        if dockUnlocked { dockUnlocked = false }
         if dockShown { dockShown = false }
         if dockHold != nil { dockHold = nil }
         if !verticalDragging { verticalDragging = true }
@@ -764,27 +764,31 @@ final class ReviewStageMotion {
         verticalSpring = nil
         if !verticalDragging { verticalDragging = true }
         if dy != nextDy { dy = nextDy }
-        if !isSummary && ReviewFilingGesture.showsTargets(dy: nextDy) {
-            if !dockShown { dockShown = true }
-            let nextIdx = ReviewFilingGesture.targetIndex(
-                dx: nextDx - dockLockDx,
-                startX: dockStartX,
-                width: dockWidth,
-                startingAt: dockBaseIndex,
-                count: dockSlotCount
-            )
-            if nextIdx != dockIndex {
-                dockIndex = nextIdx
-                ReviewHaptics.tick()
+        if !isSummary {
+            let dxDelta = nextDx - lastDockDx
+            let dyDelta = nextDy - lastDockDy
+            lastDockDx = nextDx
+            lastDockDy = nextDy
+            let changed = dockTracker.onMove(dxDelta: dxDelta, dyDelta: dyDelta, dy: nextDy)
+            let nowUnlocked = dockTracker.unlocked
+            if dockUnlocked != nowUnlocked { dockUnlocked = nowUnlocked }
+            let shouldShowDock = ReviewFilingGesture.showsTargets(dy: nextDy, unlocked: nowUnlocked)
+            if dockShown != shouldShowDock { dockShown = shouldShowDock }
+            if changed {
+                if dockIndex != dockTracker.activeIndex { dockIndex = dockTracker.activeIndex }
+                if nextDy > 0 && nowUnlocked {
+                    ReviewHaptics.tick()
+                }
             }
-        } else if nextDy <= 0 {
+        } else {
             if dockShown { dockShown = false }
-            if dockIndex != dockBaseIndex { dockIndex = dockBaseIndex }
+            if dockUnlocked { dockUnlocked = false }
         }
         let nowPast = ReviewStageMotionRules.isVerticalPast(
             dy: nextDy,
             threshold: ReviewTokens.verticalThreshold,
-            isSummary: isSummary
+            isSummary: isSummary,
+            dockUnlocked: dockUnlocked
         )
         if !isSummary && nowPast != past {
             setPast(nowPast, reduce: reduce, cue: cue)
@@ -795,6 +799,7 @@ final class ReviewStageMotion {
     func settleVertical(velocity: CGFloat, reduce: Bool, cue: ReviewCueModel) {
         if verticalDragging { verticalDragging = false }
         if dockShown { dockShown = false }
+        if dockUnlocked { dockUnlocked = false }
         if past {
             setPast(false, reduce: reduce, cue: cue)
         }
@@ -816,6 +821,7 @@ final class ReviewStageMotion {
         if dy != 0 { dy = 0 }
         if verticalDragging { verticalDragging = false }
         if dockShown { dockShown = false }
+        if dockUnlocked { dockUnlocked = false }
         if past { past = false }
         if pastAnim != 0 { pastAnim = 0 }
         syncLink()
@@ -871,6 +877,7 @@ final class ReviewStageMotion {
         verticalSpring = nil
         pastTween = nil
         zoomSpring = nil
+        dockUnlocked = false
         dockHold = nil
         link?.stop()
         link = nil

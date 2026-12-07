@@ -297,107 +297,170 @@ final class GestureRulesTests: XCTestCase {
 }
 
 extension GestureRulesTests {
-    func testReviewFilingGestureDirectionActivationAndBagStep() {
+    func testReviewFilingGestureDirectionActivationAndCancelWindow() {
         XCTAssertEqual(ReviewFilingGesture.action(dy: -70), .trash)
         XCTAssertEqual(ReviewFilingGesture.action(dy: 70), .file)
         XCTAssertNil(ReviewFilingGesture.action(dy: 0))
         XCTAssertFalse(ReviewFilingGesture.showsTargets(dy: -28))
         XCTAssertFalse(ReviewFilingGesture.showsTargets(dy: 24))
         XCTAssertTrue(ReviewFilingGesture.showsTargets(dy: 25))
+        // 解锁后轻度上漂仍保持托盘可见，推回 8pt 以内才收起
+        XCTAssertTrue(ReviewFilingGesture.showsTargets(dy: 15, unlocked: true))
+        XCTAssertFalse(ReviewFilingGesture.showsTargets(dy: 8, unlocked: true))
     }
 
-    // 下滑横拨切袋：宽 400pt，离边 20pt 处为终点；死区 16pt，基础步长 28pt。与安卓 ReviewGestureMathTest 同一组数。
-    private func dock(_ dx: CGFloat, _ startX: CGFloat, _ start: Int, count: Int = 5) -> Int {
-        ReviewFilingGesture.targetIndex(dx: dx, startX: startX, width: 400, startingAt: start, count: count)
+    private func dockTracker(start: Int, startX: CGFloat = 200, width: CGFloat = 400, count: Int = 5) -> ReviewFilingGesture.DockSelectionTracker {
+        var tracker = ReviewFilingGesture.DockSelectionTracker()
+        tracker.reset(startIndex: start, targetCount: count, startX: startX, width: width)
+        return tracker
     }
 
-    func testFilingScrubCenterStartStepsAfterDeadzone() {
-        XCTAssertEqual(dock(0, 200, 0), 0)
-        XCTAssertEqual(dock(16, 200, 0), 0)
-        XCTAssertEqual(dock(16.1, 200, 0), 1)
-        XCTAssertEqual(dock(44, 200, 0), 1)
-        XCTAssertEqual(dock(44.1, 200, 0), 2)
-        XCTAssertEqual(dock(100, 200, 0), 3)
-        XCTAssertEqual(dock(100.1, 200, 0), 4)
-        XCTAssertEqual(dock(999, 200, 0), 4)
+    func testFilingSelectionIgnoresDriftBeforeDockAppears() {
+        var t = dockTracker(start: 1)
+        XCTAssertFalse(t.onMove(dxDelta: 50, dyDelta: 20, dy: 20))
+        XCTAssertFalse(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 1)
     }
 
-    func testFilingScrubDeadzoneKeepsStraightSwipeOnStart() {
-        for dx: CGFloat in [-16, -8, -0.5, 0.5, 8, 16] {
-            XCTAssertEqual(dock(dx, 200, 2), 2)
+    func testFilingSelectionLocksDefaultOnCurvedThumbSwipe() {
+        var t = dockTracker(start: 2, startX: 340)
+        var dy: CGFloat = 0
+        for _ in 0..<16 {
+            dy += 10
+            XCTAssertFalse(t.onMove(dxDelta: -3, dyDelta: 10, dy: dy))
+            XCTAssertFalse(t.unlocked)
+            XCTAssertEqual(t.activeIndex, 2)
+        }
+        var edge = dockTracker(start: 0, startX: 370)
+        dy = 0
+        for _ in 0..<10 {
+            dy += 10
+            XCTAssertFalse(edge.onMove(dxDelta: 1.5, dyDelta: 10, dy: dy))
+            XCTAssertEqual(edge.activeIndex, 0)
         }
     }
 
-    func testFilingScrubLeftwardClampsAtZero() {
-        XCTAssertEqual(dock(-16.1, 200, 2), 1)
-        XCTAssertEqual(dock(-44.1, 200, 2), 0)
-        XCTAssertEqual(dock(-999, 200, 2), 0)
-        XCTAssertEqual(dock(-50, 200, 0), 0)
-        XCTAssertEqual(dock(50, 200, 4), 4)
+    func testFilingSelectionNearEdgeDoesNotCompressUnlockThreshold() {
+        var t = dockTracker(start: 0, startX: 370)
+        t.onMove(dxDelta: 0, dyDelta: 50, dy: 50)
+        XCTAssertFalse(t.onMove(dxDelta: 20, dyDelta: 0, dy: 50))
+        XCTAssertFalse(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 0)
+        XCTAssertTrue(t.onMove(dxDelta: 16, dyDelta: 0, dy: 50))
+        XCTAssertTrue(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 1)
     }
 
-    func testFilingScrubNearRightEdgeReachesLastSlot() {
-        // 右侧只剩 10pt：死区缩到 2pt，4 格压缩到每格 2pt
-        XCTAssertEqual(dock(2, 370, 0), 0)
-        XCTAssertEqual(dock(3, 370, 0), 1)
-        XCTAssertEqual(dock(5, 370, 0), 2)
-        XCTAssertEqual(dock(10, 370, 0), 4)
-        XCTAssertEqual(dock(-16.1, 370, 1), 0)
+    func testFilingSelectionUnlocksAt36AndStepsUniformlyBy46() {
+        var t = dockTracker(start: 0, startX: 120, width: 400, count: 5)
+        t.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        XCTAssertFalse(t.onMove(dxDelta: 35, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 0)
+        XCTAssertTrue(t.onMove(dxDelta: 1, dyDelta: 0, dy: 60))
+        XCTAssertTrue(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 1)
+        XCTAssertFalse(t.onMove(dxDelta: 45, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 1)
+        XCTAssertTrue(t.onMove(dxDelta: 1.5, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 2)
+        XCTAssertTrue(t.onMove(dxDelta: 46, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 3)
+        XCTAssertTrue(t.onMove(dxDelta: 46, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 4)
+        XCTAssertFalse(t.onMove(dxDelta: 300, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 4)
     }
 
-    func testFilingScrubNearLeftEdgeReachesFirstSlot() {
-        XCTAssertEqual(dock(-2, 30, 4), 4)
-        XCTAssertEqual(dock(-3, 30, 4), 3)
-        XCTAssertEqual(dock(-10, 30, 4), 0)
-    }
-
-    func testFilingScrubStartInsideMarginNeedsOnlyTinyMove() {
-        XCTAssertEqual(dock(1, 395, 0), 4)
-        XCTAssertEqual(dock(3, 400, 0), 4)
-        XCTAssertEqual(dock(-1, 5, 4), 0)
-        XCTAssertEqual(dock(-1, 0, 4), 0)
-        XCTAssertEqual(dock(0.1, 395, 0), 0)
-    }
-
-    /// 离边距线不足 1pt 的起点由上一条测试覆盖（轻微移动即到头）。
-    func testFilingScrubAnyStartReachesBothEndsAtMargin() {
-        let width: CGFloat = 400
-        for count in 2...5 {
-            for start in 0..<count {
-                var x: CGFloat = 0
-                while x <= width {
-                    let toRight = width - ReviewFilingGesture.edgeMargin - x
-                    if toRight >= 1 && start < count - 1 {
-                        XCTAssertEqual(
-                            ReviewFilingGesture.targetIndex(dx: toRight, startX: x, width: width, startingAt: start, count: count),
-                            count - 1, "x=\(x) start=\(start) count=\(count)"
-                        )
-                    }
-                    let toLeft = ReviewFilingGesture.edgeMargin - x
-                    if toLeft <= -1 && start > 0 {
-                        XCTAssertEqual(
-                            ReviewFilingGesture.targetIndex(dx: toLeft, startX: x, width: width, startingAt: start, count: count),
-                            0, "x=\(x) start=\(start) count=\(count)"
-                        )
-                    }
-                    x += 0.7
-                }
-            }
+    func testFilingSelectionUnlocksOnDeliberateDiagonalDrag() {
+        var t = dockTracker(start: 1, startX: 200)
+        t.onMove(dxDelta: 0, dyDelta: 30, dy: 30)
+        var dy: CGFloat = 30
+        for _ in 0..<5 {
+            dy += 10
+            XCTAssertFalse(t.onMove(dxDelta: 10, dyDelta: 10, dy: dy))
         }
+        dy += 10
+        XCTAssertTrue(t.onMove(dxDelta: 10, dyDelta: 10, dy: dy))
+        XCTAssertTrue(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 2)
     }
 
-    func testFilingScrubReverseReturnsToStartAndContinuesLeft() {
-        XCTAssertEqual(dock(60, 200, 2), 4)
-        XCTAssertEqual(dock(30, 200, 2), 3)
-        XCTAssertEqual(dock(10, 200, 2), 2)
-        XCTAssertEqual(dock(-10, 200, 2), 2)
-        XCTAssertEqual(dock(-20, 200, 2), 1)
-        XCTAssertEqual(dock(-60, 200, 2), 0)
+    func testFilingSelectionDecaysStrayJitterDuringVerticalPull() {
+        var t = dockTracker(start: 1)
+        t.onMove(dxDelta: 0, dyDelta: 30, dy: 30)
+        var dy: CGFloat = 30
+        for _ in 0..<4 {
+            XCTAssertFalse(t.onMove(dxDelta: 15, dyDelta: 0, dy: dy))
+            dy += 90
+            XCTAssertFalse(t.onMove(dxDelta: 0, dyDelta: 90, dy: dy))
+        }
+        XCTAssertFalse(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 1)
     }
 
-    func testFilingScrubSingleOrNoSlotIsZero() {
-        XCTAssertEqual(dock(200, 200, 0, count: 1), 0)
-        XCTAssertEqual(dock(-200, 200, 0, count: 1), 0)
-        XCTAssertEqual(dock(50, 200, 0, count: 0), 0)
+    func testFilingSelectionHysteresisResistsJitterAndAllowsReverseSweep() {
+        var t = dockTracker(start: 2, startX: 200, width: 400, count: 5)
+        t.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        XCTAssertTrue(t.onMove(dxDelta: 36, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 3)
+        XCTAssertFalse(t.onMove(dxDelta: -12, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 3)
+        XCTAssertTrue(t.onMove(dxDelta: -8, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 2)
+        XCTAssertTrue(t.onMove(dxDelta: -46, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 1)
+        XCTAssertTrue(t.onMove(dxDelta: -46, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 0)
+    }
+
+    func testFilingSelectionDoesNotAccumulateDebtOutOfBounds() {
+        var t = dockTracker(start: 0, startX: 200)
+        t.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        XCTAssertFalse(t.onMove(dxDelta: -80, dyDelta: 0, dy: 60))
+        XCTAssertFalse(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 0)
+        XCTAssertTrue(t.onMove(dxDelta: 36, dyDelta: 0, dy: 60))
+        XCTAssertEqual(t.activeIndex, 1)
+    }
+
+    func testFilingSelectionMatchesBetweenSingleAndSplitFrames() {
+        var single = dockTracker(start: 0, startX: 120, width: 400, count: 5)
+        single.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        single.onMove(dxDelta: 100, dyDelta: 0, dy: 60)
+
+        var multi = dockTracker(start: 0, startX: 120, width: 400, count: 5)
+        multi.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        for _ in 0..<10 {
+            multi.onMove(dxDelta: 10, dyDelta: 0, dy: 60)
+        }
+
+        XCTAssertEqual(single.unlocked, multi.unlocked)
+        XCTAssertEqual(single.activeIndex, multi.activeIndex)
+    }
+
+    func testFilingSelectionKeepsUnlockedOnSlightUpDriftAndCancelsAt8Pt() {
+        var t = dockTracker(start: 1)
+        t.onMove(dxDelta: 0, dyDelta: 40, dy: 40)
+        XCTAssertTrue(t.onMove(dxDelta: 36, dyDelta: 0, dy: 40))
+        XCTAssertTrue(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 2)
+        XCTAssertFalse(t.onMove(dxDelta: 5, dyDelta: -25, dy: 15))
+        XCTAssertTrue(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 2)
+        XCTAssertTrue(t.onMove(dxDelta: 0, dyDelta: -7, dy: 8))
+        XCTAssertFalse(t.unlocked)
+        XCTAssertEqual(t.activeIndex, 1)
+    }
+
+    func testFilingSelectionSingleOrNoSlotIsZero() {
+        var one = dockTracker(start: 0, count: 1)
+        one.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        XCTAssertFalse(one.onMove(dxDelta: 200, dyDelta: 0, dy: 60))
+        XCTAssertEqual(one.activeIndex, 0)
+
+        var empty = dockTracker(start: 0, count: 0)
+        empty.onMove(dxDelta: 0, dyDelta: 60, dy: 60)
+        XCTAssertFalse(empty.onMove(dxDelta: 200, dyDelta: 0, dy: 60))
+        XCTAssertEqual(empty.activeIndex, 0)
     }
 }

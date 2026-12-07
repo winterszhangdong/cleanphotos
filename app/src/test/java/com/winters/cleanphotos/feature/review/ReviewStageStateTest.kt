@@ -333,7 +333,7 @@ class ReviewStageStateTest {
 
     private val fourTargets = listOf(ReviewDropTarget.Favorite, ReviewDropTarget.More, ReviewDropTarget.More, ReviewDropTarget.More)
 
-    @Test fun `下滑横拨切袋_中间起手_死区内不换袋_过死区切一格`() {
+    @Test fun `下滑选袋_带自然弧线直滑锁死默认袋_照片不左右晃_刻意横拨满门槛才切格`() {
         val s = bounceStage(three, "p2")
         s.densityValue = 3f   // 1080px = 360dp
         s.dockTargets = fourTargets
@@ -341,25 +341,87 @@ class ReviewStageStateTest {
         s.onDockIndexChanged = { ticks++ }
         s.handler.onDown()
         s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
-        s.handler.onDrag(DragAxis.Vertical, Offset(30f, 200f))   // 10dp：死区内
+        // 向下拉 120dp（360px）同时右偏 30dp（90px，约 14°）：仍在直滑保护锥内
+        s.handler.onDrag(DragAxis.Vertical, Offset(90f, 360f))
         assertEquals(0, s.dockHoverIndex)
-        s.handler.onDrag(DragAxis.Vertical, Offset(30f, 0f))     // 20dp
+        assertEquals(0f, s.verticalDx, 0.01f)
+        assertEquals(0, ticks)
+        // 停住下拉再横向推 36dp（108px）：突破锁定切到第 1 格
+        s.handler.onDrag(DragAxis.Vertical, Offset(108f, 0f))
         assertEquals(1, s.dockHoverIndex)
         assertEquals(1, ticks)
+        // 解锁后再右移 30px，照片才开始轻微跟手横移
+        s.handler.onDrag(DragAxis.Vertical, Offset(30f, 0f))
+        assertEquals(30f, s.verticalDx, 0.01f)
     }
 
-    @Test fun `下滑横拨切袋_靠右边起手_按锁轴时的手指位置压缩步长_拨到最后一格`() {
+    @Test fun `下滑选袋_靠右边起手轻微漂移不跳格_明确横推解锁后再切后续格`() {
         val s = bounceStage(three, "p2")
-        s.densityValue = 3f
+        s.densityValue = 3f   // 1080px = 360dp
         s.dockTargets = fourTargets
         s.handler.onDown()
-        // 右侧离边距线只剩 20px（约 6.7dp），按 28dp 的基础步长一格都拨不动
-        s.handler.onDragStart(DragAxis.Vertical, Offset(1000f, 1200f))
-        s.handler.onDrag(DragAxis.Vertical, Offset(0f, 200f))
-        s.handler.onDrag(DragAxis.Vertical, Offset(20f, 0f))
-        assertEquals(3, s.dockHoverIndex)
-        s.handler.onDrag(DragAxis.Vertical, Offset(-20f, 0f))   // 拨回起点
+        // 靠右起手（x = 300dp），先往下拉 67dp，同时轻微向右偏 12dp：绝不误切
+        s.handler.onDragStart(DragAxis.Vertical, Offset(900f, 1200f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(36f, 200f))
         assertEquals(0, s.dockHoverIndex)
+        // 再明确向右推 36dp（108px）解锁切到第 1 格
+        s.handler.onDrag(DragAxis.Vertical, Offset(108f, 0f))
+        assertEquals(1, s.dockHoverIndex)
+        // 反向往左拉回起点
+        s.handler.onDrag(DragAxis.Vertical, Offset(-120f, 0f))
+        assertEquals(0, s.dockHoverIndex)
+    }
+
+    @Test fun `下滑选袋_微下拉解锁选相册后松手直接提交_无需再拉满阈值`() {
+        val albumA = ReviewDropTarget.Album(com.winters.cleanphotos.domain.model.PhotoAlbum("Pictures/A/", "A", 1, emptyList()))
+        val albumB = ReviewDropTarget.Album(com.winters.cleanphotos.domain.model.PhotoAlbum("Pictures/B/", "B", 1, emptyList()))
+        val s = bounceStage(three, "p2")
+        s.densityValue = 3f   // thresholds.vertical = 300px = 100dp
+        s.dockTargets = listOf(ReviewDropTarget.Favorite, albumA, albumB, ReviewDropTarget.More)
+        s.defaultDropTarget = albumA
+        var dropped: ReviewDropTarget? = null
+        s.onDropTarget = { _, target -> dropped = target; "p3" }
+
+        s.handler.onDown()
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
+        // 仅下拉 40dp（120px，远未到 300px 阈值），然后横拨 36dp（108px）选中 albumB
+        s.handler.onDrag(DragAxis.Vertical, Offset(0f, 120f))
+        assertEquals(false, s.pastThreshold)
+        s.handler.onDrag(DragAxis.Vertical, Offset(108f, 0f))
+        assertEquals(2, s.dockHoverIndex)
+        assertTrue(s.dockUnlocked)
+        assertTrue(s.pastThreshold)
+        // 直接松手（无甩动速度）：立刻收进 albumB
+        s.handler.onDragEnd(DragAxis.Vertical, Velocity.Zero)
+        assertEquals(albumB, dropped)
+        assertEquals("p3", s.currentKey)
+        assertEquals(false, s.dockUnlocked)
+    }
+
+    @Test fun `下滑选袋_微下拉解锁后推回起手位置松手取消_不提交`() {
+        val albumA = ReviewDropTarget.Album(com.winters.cleanphotos.domain.model.PhotoAlbum("Pictures/A/", "A", 1, emptyList()))
+        val albumB = ReviewDropTarget.Album(com.winters.cleanphotos.domain.model.PhotoAlbum("Pictures/B/", "B", 1, emptyList()))
+        val s = bounceStage(three, "p2")
+        s.densityValue = 3f
+        s.dockTargets = listOf(ReviewDropTarget.Favorite, albumA, albumB, ReviewDropTarget.More)
+        s.defaultDropTarget = albumA
+        var dropped: ReviewDropTarget? = null
+        s.onDropTarget = { _, target -> dropped = target; "p3" }
+
+        s.handler.onDown()
+        s.handler.onDragStart(DragAxis.Vertical, Offset(540f, 1200f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(0f, 120f))
+        s.handler.onDrag(DragAxis.Vertical, Offset(108f, 0f))
+        assertTrue(s.dockUnlocked)
+        assertTrue(s.isDockVisible)
+        // 反悔：往上推回到 dy = 6dp（18px ≤ 8dp 取消线）
+        s.handler.onDrag(DragAxis.Vertical, Offset(0f, -102f))
+        assertEquals(false, s.dockUnlocked)
+        assertEquals(false, s.pastThreshold)
+        assertEquals(false, s.isDockVisible)
+        s.handler.onDragEnd(DragAxis.Vertical, Velocity.Zero)
+        assertNull(dropped)
+        assertEquals("p2", s.currentKey)
     }
 
     @Test fun `连续下滑跨天_小结还不在舞台列表时补上_旧序列也不盖掉`() {

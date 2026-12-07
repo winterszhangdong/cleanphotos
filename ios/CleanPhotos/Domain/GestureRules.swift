@@ -279,15 +279,24 @@ enum GridDragSelectRules {
 }
 
 enum ReviewFilingGesture {
+    /// 托盘浮现阈值（与最小甩动位移一致，24pt），未到此深度前不累计横向选袋意图。
     static let activation: CGFloat = 24
-    /// 横拨切袋：起点两侧的死区，竖直下滑时拇指自然的弧线漂移不换袋。
-    static let deadzone: CGFloat = 16
-    /// 横拨切袋：手边有余量时每格的横移距离。
-    static let step: CGFloat = 28
-    /// 横拨切袋：拖到离屏幕左右边缘这么近时，一定已经到达该方向的最后一格。
+    /// 解锁选袋后的取消回推高度（8pt）：低于托盘浮现阈值，避免横扫拇指轻微上弧误收托盘；推回此处以内收起托盘并取消提交。
+    static let cancelHeight: CGFloat = 8
+    /// 直滑保护锥斜率：每往下拉 1pt 允许 0.35pt（约 19.3°）的拇指自然弧线漂移，不计入切袋意图。
+    static let straightConeSlope: CGFloat = 0.35
+    /// 仍在直滑保护锥内继续下拉时，既有少量横向意图朝 0 衰减的比例，防止偶发抖动累积成误切。
+    static let intentDecay: CGFloat = 0.5
+    /// 突破默认袋锁定所需的净横向意图位移（恒定值，靠屏幕边缘起手也不压缩）。
+    static let unlockDistance: CGFloat = 36
+    /// 解锁进入选袋态后，手边有余量时每格的横移步长。
+    static let step: CGFloat = 46
+    /// 解锁后靠屏幕边缘时步长压缩的下限，避免贴边连跳多格。
+    static let minStep: CGFloat = 24
+    /// 解锁后每格边界的回滞比例（占单格步长，双侧共 0.36 格防抖）。
+    static let hysteresisFraction: CGFloat = 0.18
+    /// 解锁后计算靠边剩余步长时保留的屏幕左右安全边距。
     static let edgeMargin: CGFloat = 20
-    /// 靠边起手时死区按剩余可走距离的这个比例缩小。
-    private static let deadzoneRoomFraction: CGFloat = 0.2
 
     enum Action: Equatable { case trash, file }
 
@@ -296,25 +305,136 @@ enum ReviewFilingGesture {
         return dy < 0 ? .trash : .file
     }
 
-    static func showsTargets(dy: CGFloat) -> Bool { dy > activation }
+    static func showsTargets(dy: CGFloat, unlocked: Bool = false) -> Bool {
+        unlocked ? dy > cancelHeight : dy > activation
+    }
 
-    /// 下滑锁轴后按横移距离切袋，与安卓 `ReviewGestureMath.dockIndex` 同一套算法（interaction.md「下滑放进底片袋」）。
-    /// `startX` 是锁轴那一刻手指的横坐标，`dx` 是之后的横移，`width` 是清理页宽度。
-    /// 过了死区就切到相邻一格，之后每 `step` 再切一格；起手离屏幕边缘近、按基础步长走不到头时，
-    /// 步长按「剩余可走距离 / 剩余格数」压缩，保证拖到离边 `edgeMargin` 处一定到达最后一格。
-    /// 往回拖时按 dx 的正负换方向重新算，回到死区内就回到起始格。
-    static func targetIndex(dx: CGFloat, startX: CGFloat, width: CGFloat, startingAt index: Int, count: Int) -> Int {
-        guard count > 1 else { return 0 }
-        let start = min(max(0, index), count - 1)
-        let remaining = dx > 0 ? count - 1 - start : (dx < 0 ? start : 0)
-        guard remaining > 0 else { return start }
-        let room = max(1, dx > 0 ? width - edgeMargin - startX : startX - edgeMargin)
-        let dead = min(deadzone, room * deadzoneRoomFraction)
-        let effectiveStep = min(step, (room - dead) / CGFloat(remaining))
-        let travel = abs(dx) - dead
-        guard travel > 0 else { return start }
-        // 向上取整：过死区立刻切第一格；走满 room 时 travel / step ≥ remaining，浮点误差也不会差一格。
-        let moved = min(remaining, Int((travel / effectiveStep).rounded(.up)))
-        return dx > 0 ? start + moved : start - moved
+    /// 下滑收入底片袋的「直滑锁定 + 意图解锁」状态机，与安卓 `DockSelectionTracker` 同一套算法（单位全部是 pt）。
+    /// 不能按绝对横移直接切袋，也不能靠屏幕边缘时压缩初始死区：单手右手大拇指天然靠右起手且下拉带弧线，
+    /// 那样会把正常直滑默认相册频繁判成误切隔壁相册。
+    struct DockSelectionTracker {
+        private(set) var activeIndex: Int = 0
+        private(set) var unlocked: Bool = false
+        private(set) var lastUnlockOverflow: CGFloat = 0
+
+        private var startIndex: Int = 0
+        private var targetCount: Int = 0
+        private var width: CGFloat = 1
+        private var currentX: CGFloat = 0
+        private var intentDx: CGFloat = 0
+        private var slotPos: CGFloat = 0
+        private var stepRight: CGFloat = ReviewFilingGesture.step
+        private var stepLeft: CGFloat = ReviewFilingGesture.step
+
+        mutating func reset(startIndex: Int, targetCount: Int, startX: CGFloat, width: CGFloat) {
+            self.targetCount = max(0, targetCount)
+            self.startIndex = self.targetCount > 0 ? min(max(0, startIndex), self.targetCount - 1) : 0
+            self.activeIndex = self.startIndex
+            self.width = max(1, width)
+            self.currentX = startX
+            self.unlocked = false
+            self.lastUnlockOverflow = 0
+            self.intentDx = 0
+            self.slotPos = CGFloat(self.startIndex)
+            self.stepRight = ReviewFilingGesture.step
+            self.stepLeft = ReviewFilingGesture.step
+        }
+
+        /// 推进一帧竖拖位移（pt），返回本帧选中格是否发生变化。
+        /// `dy` 为累计向下位移；解锁后推回 `cancelHeight` 以内或未解锁推回 0 及以上时复位回锁定默认袋。
+        @discardableResult
+        mutating func onMove(dxDelta: CGFloat, dyDelta: CGFloat, dy: CGFloat) -> Bool {
+            lastUnlockOverflow = 0
+            currentX += dxDelta
+            guard targetCount > 1 else {
+                activeIndex = 0
+                unlocked = false
+                return false
+            }
+            if unlocked && dy <= ReviewFilingGesture.cancelHeight {
+                let changed = activeIndex != startIndex
+                activeIndex = startIndex
+                unlocked = false
+                intentDx = 0
+                slotPos = CGFloat(startIndex)
+                return changed
+            }
+            if dy <= 0 {
+                let changed = activeIndex != startIndex
+                activeIndex = startIndex
+                unlocked = false
+                intentDx = 0
+                slotPos = CGFloat(startIndex)
+                return changed
+            }
+            if !unlocked {
+                // 托盘尚未升起前不累计横向意图，滤掉刚按下锁轴后的起手漂移。
+                guard dy > ReviewFilingGesture.activation else { return false }
+                let coneAllowance: CGFloat = dyDelta > 0 ? dyDelta * ReviewFilingGesture.straightConeSlope : 0
+                let absDx = abs(dxDelta)
+                if absDx > coneAllowance {
+                    intentDx += (dxDelta >= 0 ? 1 : -1) * (absDx - coneAllowance)
+                } else if coneAllowance > absDx && intentDx != 0 {
+                    let decay = (coneAllowance - absDx) * ReviewFilingGesture.intentDecay
+                    if abs(intentDx) <= decay {
+                        intentDx = 0
+                    } else {
+                        intentDx -= (intentDx >= 0 ? 1 : -1) * decay
+                    }
+                }
+                // 在最左或最右格时不向无格一侧累积反向债务，避免漂向边界后再往内侧横拨变沉。
+                if startIndex == 0 && intentDx < 0 { intentDx = 0 }
+                if startIndex == targetCount - 1 && intentDx > 0 { intentDx = 0 }
+
+                guard abs(intentDx) >= ReviewFilingGesture.unlockDistance else { return false }
+                let dir = intentDx > 0 ? 1 : -1
+                let next = startIndex + dir
+                guard next >= 0 && next < targetCount else { return false }
+
+                let overflow = (abs(intentDx) - ReviewFilingGesture.unlockDistance) * CGFloat(dir)
+                let unlockX = currentX - overflow
+                unlocked = true
+                lastUnlockOverflow = overflow
+                activeIndex = next
+                let h = ReviewFilingGesture.hysteresisFraction
+                slotPos = CGFloat(startIndex) + CGFloat(dir) * (0.5 + h)
+
+                let remRight = targetCount - 1 - activeIndex
+                let roomRight = max(0, width - ReviewFilingGesture.edgeMargin - unlockX)
+                if remRight > 0 {
+                    stepRight = min(ReviewFilingGesture.step, max(ReviewFilingGesture.minStep, roomRight / CGFloat(remRight)))
+                } else {
+                    stepRight = ReviewFilingGesture.step
+                }
+                let remLeft = activeIndex
+                let roomLeft = max(0, unlockX - ReviewFilingGesture.edgeMargin)
+                if remLeft > 0 {
+                    stepLeft = min(ReviewFilingGesture.step, max(ReviewFilingGesture.minStep, roomLeft / CGFloat(remLeft)))
+                } else {
+                    stepLeft = ReviewFilingGesture.step
+                }
+                if overflow != 0 {
+                    advanceSlots(dx: overflow)
+                }
+                return true
+            }
+
+            let prev = activeIndex
+            advanceSlots(dx: dxDelta)
+            return activeIndex != prev
+        }
+
+        private mutating func advanceSlots(dx: CGFloat) {
+            let startPos = CGFloat(startIndex)
+            let step = (slotPos > startPos || (slotPos == startPos && dx >= 0)) ? stepRight : stepLeft
+            slotPos = min(CGFloat(targetCount - 1), max(0, slotPos + dx / step))
+            let h = ReviewFilingGesture.hysteresisFraction
+            while activeIndex < targetCount - 1 && slotPos >= CGFloat(activeIndex) + 0.5 + h {
+                activeIndex += 1
+            }
+            while activeIndex > 0 && slotPos <= CGFloat(activeIndex) - 0.5 - h {
+                activeIndex -= 1
+            }
+        }
     }
 }

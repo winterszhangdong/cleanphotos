@@ -5,7 +5,6 @@ import androidx.compose.ui.geometry.Size
 
 import com.winters.cleanphotos.core.design.GestureTokens
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.sign
 
 /**
@@ -26,41 +25,142 @@ internal enum class DragAxis { None, Horizontal, Vertical, Pan }
 
 internal enum class VerticalRelease { Up, Down, None }
 
-internal object ReviewGestureMath {
-    /** 下滑横拨切袋：起点两侧的死区，竖直下滑时拇指自然的弧线漂移不换袋。 */
-    const val DOCK_DEADZONE_DP = 16f
-    /** 下滑横拨切袋：手边有余量时每格的横移距离。 */
-    const val DOCK_STEP_DP = 28f
-    /** 下滑横拨切袋：拖到离屏幕左右边缘这么近时，一定已经到达该方向的最后一格。 */
-    const val DOCK_EDGE_MARGIN_DP = 20f
-    /** 靠边起手时死区按剩余可走距离的这个比例缩小。 */
-    private const val DOCK_DEADZONE_ROOM_FRACTION = 0.2f
+/**
+ * 下滑收入底片袋的「直滑锁定 + 意图解锁」状态机（单位全部是 dp）。
+ * 不能按绝对横移直接切袋，也不能靠屏幕边缘时压缩初始死区：单手右手大拇指天然靠右起手且下拉带弧线，
+ * 那样会把正常直滑默认相册频繁判成误切隔壁相册。
+ */
+internal class DockSelectionTracker {
+    var activeIndex: Int = 0
+        private set
+    var unlocked: Boolean = false
+        private set
+    /** 刚解锁这一帧超出解锁门槛的横向位移（带符号，dp），供照片横向微移无跳变衔接。 */
+    var lastUnlockOverflowDp: Float = 0f
+        private set
+
+    private var startIndex: Int = 0
+    private var targetCount: Int = 0
+    private var widthDp: Float = 1f
+    private var currentXDp: Float = 0f
+    private var intentDxDp: Float = 0f
+    private var slotPos: Float = 0f
+    private var stepRightDp: Float = GestureTokens.DOCK_STEP_DP
+    private var stepLeftDp: Float = GestureTokens.DOCK_STEP_DP
+
+    fun reset(startIndex: Int, targetCount: Int, startXDp: Float, widthDp: Float) {
+        this.targetCount = targetCount.coerceAtLeast(0)
+        this.startIndex = if (this.targetCount > 0) startIndex.coerceIn(0, this.targetCount - 1) else 0
+        this.activeIndex = this.startIndex
+        this.widthDp = widthDp.coerceAtLeast(1f)
+        this.currentXDp = startXDp
+        this.unlocked = false
+        this.lastUnlockOverflowDp = 0f
+        this.intentDxDp = 0f
+        this.slotPos = this.startIndex.toFloat()
+        this.stepRightDp = GestureTokens.DOCK_STEP_DP
+        this.stepLeftDp = GestureTokens.DOCK_STEP_DP
+    }
 
     /**
-     * 下滑锁轴后，按横移距离切袋（interaction.md「下滑放进底片袋」）。单位全部是 dp。
-     * [startXDp] 是锁轴那一刻手指的横坐标，[dxDp] 是之后的横移，[widthDp] 是清理页宽度。
-     * 过了死区就切到相邻一格，之后每 [DOCK_STEP_DP] 再切一格；起手离屏幕边缘近、按基础步长走不到头时，
-     * 步长按「剩余可走距离 / 剩余格数」压缩，保证拖到离边 [DOCK_EDGE_MARGIN_DP] 处一定到达最后一格。
-     * 往回拖时按 dx 的正负换方向重新算，回到死区内就回到起始格。
+     * 推进一帧竖拖位移（dp），返回本帧选中格是否发生变化。
+     * [dyDp] 为累计向下位移；回到 0 及以上（转上滑垃圾桶）时立即复位回锁定默认袋。
      */
-    fun dockIndex(dxDp: Float, startXDp: Float, widthDp: Float, startIndex: Int, targetCount: Int): Int {
-        if (targetCount <= 1) return 0
-        val start = startIndex.coerceIn(0, targetCount - 1)
-        val remaining = when {
-            dxDp > 0f -> targetCount - 1 - start
-            dxDp < 0f -> start
-            else -> 0
+    fun onMove(dxDeltaDp: Float, dyDeltaDp: Float, dyDp: Float): Boolean {
+        lastUnlockOverflowDp = 0f
+        currentXDp += dxDeltaDp
+        if (targetCount <= 1) {
+            activeIndex = 0
+            unlocked = false
+            return false
         }
-        if (remaining == 0) return start
-        val room = maxOf(1f, if (dxDp > 0f) widthDp - DOCK_EDGE_MARGIN_DP - startXDp else startXDp - DOCK_EDGE_MARGIN_DP)
-        val deadzone = minOf(DOCK_DEADZONE_DP, room * DOCK_DEADZONE_ROOM_FRACTION)
-        val step = minOf(DOCK_STEP_DP, (room - deadzone) / remaining)
-        val travel = abs(dxDp) - deadzone
-        if (travel <= 0f) return start
-        // 向上取整：过死区立刻切第一格；走满 room 时 travel / step ≥ remaining，浮点误差也不会差一格。
-        val moved = minOf(remaining, ceil(travel / step).toInt())
-        return if (dxDp > 0f) start + moved else start - moved
+        if (unlocked && dyDp <= GestureTokens.DOCK_CANCEL_DP) {
+            val changed = activeIndex != startIndex
+            activeIndex = startIndex
+            unlocked = false
+            intentDxDp = 0f
+            slotPos = startIndex.toFloat()
+            return changed
+        }
+        if (dyDp <= 0f) {
+            val changed = activeIndex != startIndex
+            activeIndex = startIndex
+            unlocked = false
+            intentDxDp = 0f
+            slotPos = startIndex.toFloat()
+            return changed
+        }
+        if (!unlocked) {
+            // 托盘尚未升起前不累计横向意图，滤掉刚按下锁轴后的起手漂移。
+            if (dyDp <= GestureTokens.DOCK_ACTIVATION_DP) return false
+            val coneAllowance = if (dyDeltaDp > 0f) dyDeltaDp * GestureTokens.DOCK_STRAIGHT_CONE_SLOPE else 0f
+            val absDx = abs(dxDeltaDp)
+            if (absDx > coneAllowance) {
+                intentDxDp += sign(dxDeltaDp) * (absDx - coneAllowance)
+            } else if (coneAllowance > absDx && intentDxDp != 0f) {
+                val decay = (coneAllowance - absDx) * GestureTokens.DOCK_INTENT_DECAY
+                intentDxDp = if (abs(intentDxDp) <= decay) 0f else intentDxDp - sign(intentDxDp) * decay
+            }
+            // 在最左或最右格时不向无格一侧累积反向债务，避免漂向边界后再往内侧横拨变沉。
+            if (startIndex == 0 && intentDxDp < 0f) intentDxDp = 0f
+            if (startIndex == targetCount - 1 && intentDxDp > 0f) intentDxDp = 0f
+
+            if (abs(intentDxDp) < GestureTokens.DOCK_UNLOCK_DP) return false
+            val dir = if (intentDxDp > 0f) 1 else -1
+            val next = startIndex + dir
+            if (next !in 0 until targetCount) return false
+
+            val overflow = (abs(intentDxDp) - GestureTokens.DOCK_UNLOCK_DP) * dir
+            val unlockXDp = currentXDp - overflow
+            unlocked = true
+            lastUnlockOverflowDp = overflow
+            activeIndex = next
+            val h = GestureTokens.DOCK_HYSTERESIS_FRACTION
+            slotPos = startIndex + dir * (0.5f + h)
+
+            val remRight = targetCount - 1 - activeIndex
+            val roomRight = maxOf(0f, widthDp - GestureTokens.DOCK_EDGE_MARGIN_DP - unlockXDp)
+            stepRightDp = if (remRight > 0) {
+                (roomRight / remRight).coerceIn(GestureTokens.DOCK_MIN_STEP_DP, GestureTokens.DOCK_STEP_DP)
+            } else {
+                GestureTokens.DOCK_STEP_DP
+            }
+            val remLeft = activeIndex
+            val roomLeft = maxOf(0f, unlockXDp - GestureTokens.DOCK_EDGE_MARGIN_DP)
+            stepLeftDp = if (remLeft > 0) {
+                (roomLeft / remLeft).coerceIn(GestureTokens.DOCK_MIN_STEP_DP, GestureTokens.DOCK_STEP_DP)
+            } else {
+                GestureTokens.DOCK_STEP_DP
+            }
+            if (overflow != 0f) {
+                advanceSlots(overflow)
+            }
+            return true
+        }
+
+        val prev = activeIndex
+        advanceSlots(dxDeltaDp)
+        return activeIndex != prev
     }
+
+    private fun advanceSlots(dxDp: Float) {
+        val step = if (slotPos > startIndex || (slotPos == startIndex.toFloat() && dxDp >= 0f)) {
+            stepRightDp
+        } else {
+            stepLeftDp
+        }
+        slotPos = (slotPos + dxDp / step).coerceIn(0f, (targetCount - 1).toFloat())
+        val h = GestureTokens.DOCK_HYSTERESIS_FRACTION
+        while (activeIndex < targetCount - 1 && slotPos >= activeIndex + 0.5f + h) {
+            activeIndex++
+        }
+        while (activeIndex > 0 && slotPos <= activeIndex - 0.5f - h) {
+            activeIndex--
+        }
+    }
+}
+
+internal object ReviewGestureMath {
 
 
     /** 水平翻页阈值：屏宽 12%，48–96dp。 */
@@ -100,11 +200,13 @@ internal object ReviewGestureMath {
     }
 
     /**
-     * 上滑移入垃圾桶，下滑收入底片袋。松手距离过阈值，或朝该方向的速度过甩动阈值且位移至少 24dp。
+     * 上滑移入垃圾桶，下滑收入底片袋。松手距离过阈值，或朝该方向的速度过甩动阈值且位移至少 24dp；
+     * 若下滑已明确横拨解锁选袋（[dockUnlocked]），托盘仍开着时选好直接松手即提交，反向用力上甩仍取消。
      * 速度与位移方向相反（往回甩）不触发。
      */
-    fun verticalRelease(dy: Float, vy: Float, t: ReviewThresholds): VerticalRelease {
-        val byDistance = abs(dy) > t.vertical
+    fun verticalRelease(dy: Float, vy: Float, t: ReviewThresholds, dockUnlocked: Boolean = false): VerticalRelease {
+        val byDockSelect = dockUnlocked && dy > 0f
+        val byDistance = abs(dy) > t.vertical || byDockSelect
         val byFling = abs(dy) >= t.minFlingDistance && abs(vy) > t.verticalFlingVelocity && sign(vy) == sign(dy)
         if (!byDistance && !byFling) return VerticalRelease.None
         if (byDistance && vy != 0f && sign(vy) != sign(dy) && abs(vy) > t.verticalFlingVelocity) return VerticalRelease.None

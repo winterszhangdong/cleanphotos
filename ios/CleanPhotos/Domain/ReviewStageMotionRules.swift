@@ -9,8 +9,8 @@ enum ReviewStageMotionRules {
         zoom > zoomActiveThreshold
     }
 
-    static func isVerticalPast(dy: CGFloat, threshold: CGFloat, isSummary: Bool) -> Bool {
-        !isSummary && abs(dy) > threshold
+    static func isVerticalPast(dy: CGFloat, threshold: CGFloat, isSummary: Bool, dockUnlocked: Bool = false) -> Bool {
+        !isSummary && (abs(dy) > threshold || (dy > 0 && dockUnlocked))
     }
 
     /// `ScopePagerMath.springStep` 按屏幕 pt 尺度设计（< 0.25 判定静止）；

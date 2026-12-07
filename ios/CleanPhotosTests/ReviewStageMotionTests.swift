@@ -8,6 +8,9 @@ final class ReviewStageMotionTests: XCTestCase {
         XCTAssertTrue(ReviewStageMotionRules.isVerticalPast(dy: 121, threshold: 120, isSummary: false))
         XCTAssertTrue(ReviewStageMotionRules.isVerticalPast(dy: -121, threshold: 120, isSummary: false))
         XCTAssertFalse(ReviewStageMotionRules.isVerticalPast(dy: 220, threshold: 120, isSummary: true))
+        XCTAssertTrue(ReviewStageMotionRules.isVerticalPast(dy: 40, threshold: 120, isSummary: false, dockUnlocked: true))
+        XCTAssertFalse(ReviewStageMotionRules.isVerticalPast(dy: 0, threshold: 120, isSummary: false, dockUnlocked: true))
+        XCTAssertFalse(ReviewStageMotionRules.isVerticalPast(dy: 40, threshold: 120, isSummary: true, dockUnlocked: true))
     }
 
     func testIsZoomedThreshold() {

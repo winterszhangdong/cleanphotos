@@ -37,6 +37,13 @@ class ReviewGestureMathTest {
         assertEquals(VerticalRelease.None, ReviewGestureMath.verticalRelease(-150f, 1500f, t))
     }
 
+    @Test fun `上下松手_已解锁选袋时浅拉直接提交_反向用力上甩仍取消`() {
+        assertEquals(VerticalRelease.None, ReviewGestureMath.verticalRelease(40f, 0f, t, dockUnlocked = false))
+        assertEquals(VerticalRelease.Down, ReviewGestureMath.verticalRelease(40f, 0f, t, dockUnlocked = true))
+        assertEquals(VerticalRelease.None, ReviewGestureMath.verticalRelease(40f, -1200f, t, dockUnlocked = true))
+        assertEquals(VerticalRelease.None, ReviewGestureMath.verticalRelease(0f, 0f, t, dockUnlocked = true))
+    }
+
     @Test fun `左右松手_距离或速度_反向甩回不翻`() {
         assertEquals(-1, ReviewGestureMath.horizontalRelease(-70f, 0f, t))
         assertEquals(1, ReviewGestureMath.horizontalRelease(20f, 900f, t))
@@ -133,90 +140,170 @@ class ReviewGestureMathTest {
         assertEquals(2400f, unknown.height, 0.01f)
     }
 
-    // 下滑横拨切袋：宽 400dp，离边 20dp 处为终点；死区 16dp，基础步长 28dp。
-    private fun dock(dx: Float, startX: Float, start: Int, count: Int = 5) =
-        ReviewGestureMath.dockIndex(dx, startX, 400f, start, count)
+    // —— 下滑直滑锁定 + 意图解锁切袋 ——
 
-    @Test fun `横拨切袋_中间起手_过死区切一格_之后每 28dp 一格`() {
-        assertEquals(0, dock(0f, 200f, 0))
-        assertEquals(0, dock(16f, 200f, 0))
-        assertEquals(1, dock(16.1f, 200f, 0))
-        assertEquals(1, dock(44f, 200f, 0))
-        assertEquals(2, dock(44.1f, 200f, 0))
-        assertEquals(3, dock(100f, 200f, 0))
-        assertEquals(4, dock(100.1f, 200f, 0))
-        assertEquals(4, dock(999f, 200f, 0))
+    private fun tracker(start: Int, startX: Float = 200f, width: Float = 400f, count: Int = 5) =
+        DockSelectionTracker().apply { reset(start, count, startX, width) }
+
+    @Test fun `选袋_托盘未浮现前横向漂移不累计_也不解锁`() {
+        val t = tracker(start = 1)
+        // dy 还在 24dp 以内，哪怕横向挪了 50dp 也不算进入选袋
+        assertFalse(t.onMove(dxDeltaDp = 50f, dyDeltaDp = 20f, dyDp = 20f))
+        assertFalse(t.unlocked)
+        assertEquals(1, t.activeIndex)
     }
 
-    @Test fun `横拨切袋_死区内竖直下滑的漂移不换袋`() {
-        for (dx in listOf(-16f, -8f, -0.5f, 0.5f, 8f, 16f)) {
-            assertEquals(2, dock(dx, 200f, 2))
+    @Test fun `选袋_单手弧线直滑与微斜快甩_始终锁定默认袋`() {
+        // 模拟右手拇指靠右起手（x = 340 / 400）向下拉 160dp，同时向左偏斜 48dp（约 17°）
+        val t = tracker(start = 2, startX = 340f)
+        var dy = 0f
+        repeat(16) {
+            dy += 10f
+            assertFalse(t.onMove(dxDeltaDp = -3f, dyDeltaDp = 10f, dyDp = dy))
+            assertFalse(t.unlocked)
+            assertEquals(2, t.activeIndex)
+        }
+        // 即便是靠右起手往右小偏（15dp / 100dp），也不再因为边缘压缩而跳格
+        val edge = tracker(start = 0, startX = 370f)
+        dy = 0f
+        repeat(10) {
+            dy += 10f
+            assertFalse(edge.onMove(dxDeltaDp = 1.5f, dyDeltaDp = 10f, dyDp = dy))
+            assertEquals(0, edge.activeIndex)
         }
     }
 
-    @Test fun `横拨切袋_向左同样切格并夹紧在第 0 格`() {
-        assertEquals(1, dock(-16.1f, 200f, 2))
-        assertEquals(0, dock(-44.1f, 200f, 2))
-        assertEquals(0, dock(-999f, 200f, 2))
-        assertEquals(0, dock(-50f, 200f, 0))
-        assertEquals(4, dock(50f, 200f, 4))
+    @Test fun `选袋_靠边起手不压缩初始解锁门槛`() {
+        // 即使离屏幕右边只剩 30dp（startX = 370 / 400），横移 20dp 依然不解锁
+        val t = tracker(start = 0, startX = 370f)
+        t.onMove(0f, 50f, 50f)
+        assertFalse(t.onMove(20f, 0f, 50f))
+        assertFalse(t.unlocked)
+        assertEquals(0, t.activeIndex)
+        // 明确推满 36dp 才解锁
+        assertTrue(t.onMove(16f, 0f, 50f))
+        assertTrue(t.unlocked)
+        assertEquals(1, t.activeIndex)
     }
 
-    @Test fun `横拨切袋_靠右边起手_拖到离边 20dp 处到达最后一格`() {
-        // 右侧只剩 10dp：死区缩到 2dp，4 格压缩到每格 2dp
-        assertEquals(0, dock(2f, 370f, 0))
-        assertEquals(1, dock(3f, 370f, 0))
-        assertEquals(2, dock(5f, 370f, 0))
-        assertEquals(4, dock(10f, 370f, 0))
-        // 往左仍按基础步长
-        assertEquals(0, dock(-16.1f, 370f, 1))
+    @Test fun `选袋_下拉后刻意横拨过 36dp 解锁_之后每格步长均匀`() {
+        val t = tracker(start = 0, startX = 120f, width = 400f, count = 5)
+        t.onMove(0f, 60f, 60f)
+        assertFalse(t.onMove(35f, 0f, 60f))
+        assertEquals(0, t.activeIndex)
+        // 满 36dp 立即切到第 1 格
+        assertTrue(t.onMove(1f, 0f, 60f))
+        assertTrue(t.unlocked)
+        assertEquals(1, t.activeIndex)
+        // 解锁点在 156dp，距右安全边 380dp 有 224dp，剩余 3 格每格满步长 46dp
+        assertFalse(t.onMove(45f, 0f, 60f))
+        assertEquals(1, t.activeIndex)
+        assertTrue(t.onMove(1.5f, 0f, 60f))
+        assertEquals(2, t.activeIndex)
+        assertTrue(t.onMove(46f, 0f, 60f))
+        assertEquals(3, t.activeIndex)
+        assertTrue(t.onMove(46f, 0f, 60f))
+        assertEquals(4, t.activeIndex)
+        // 越界不超最后一格
+        assertFalse(t.onMove(300f, 0f, 60f))
+        assertEquals(4, t.activeIndex)
     }
 
-    @Test fun `横拨切袋_靠左边起手_拖到离边 20dp 处到达第 0 格`() {
-        assertEquals(4, dock(-2f, 30f, 4))
-        assertEquals(3, dock(-3f, 30f, 4))
-        assertEquals(0, dock(-10f, 30f, 4))
-    }
-
-    @Test fun `横拨切袋_起手已在边距内_轻微移动即到头_不出 NaN`() {
-        assertEquals(4, dock(1f, 395f, 0))
-        assertEquals(4, dock(3f, 400f, 0))
-        assertEquals(0, dock(-1f, 5f, 4))
-        assertEquals(0, dock(-1f, 0f, 4))
-        assertEquals(0, dock(0.1f, 395f, 0))
-    }
-
-    // 离边距线不足 1dp 的起点由上一条测试覆盖（轻微移动即到头）。
-    @Test fun `横拨切袋_任意起点拖到离边 20dp 都能到两端`() {
-        val width = 400f
-        for (count in 2..5) for (start in 0 until count) {
-            var x = 0f
-            while (x <= width) {
-                val toRight = width - ReviewGestureMath.DOCK_EDGE_MARGIN_DP - x
-                if (toRight >= 1f && start < count - 1) {
-                    assertEquals("x=$x start=$start count=$count", count - 1, ReviewGestureMath.dockIndex(toRight, x, width, start, count))
-                }
-                val toLeft = ReviewGestureMath.DOCK_EDGE_MARGIN_DP - x
-                if (toLeft <= -1f && start > 0) {
-                    assertEquals("x=$x start=$start count=$count", 0, ReviewGestureMath.dockIndex(toLeft, x, width, start, count))
-                }
-                x += 0.7f
-            }
+    @Test fun `选袋_刻意 45 度斜拖同样能顺滑解锁换袋`() {
+        val t = tracker(start = 1, startX = 200f)
+        t.onMove(0f, 30f, 30f) // 先把托盘拉出来
+        var dy = 30f
+        // 每步 (+10, +10)，净横向分量 = 10 - 3.5 = 6.5dp；6 步后 39dp ≥ 36dp 解锁
+        repeat(5) {
+            dy += 10f
+            assertFalse(t.onMove(10f, 10f, dy))
         }
+        dy += 10f
+        assertTrue(t.onMove(10f, 10f, dy))
+        assertTrue(t.unlocked)
+        assertEquals(2, t.activeIndex)
     }
 
-    @Test fun `横拨切袋_往右拨过几格再往回_平滑回到起始格并继续往左`() {
-        assertEquals(4, dock(60f, 200f, 2))
-        assertEquals(3, dock(30f, 200f, 2))
-        assertEquals(2, dock(10f, 200f, 2))
-        assertEquals(2, dock(-10f, 200f, 2))
-        assertEquals(1, dock(-20f, 200f, 2))
-        assertEquals(0, dock(-60f, 200f, 2))
+    @Test fun `选袋_偶发小抖动后再继续直滑会衰减归零_不会慢慢攒出误切`() {
+        val t = tracker(start = 1)
+        t.onMove(0f, 30f, 30f)
+        // 每抖 20dp 再竖直往下拉 80dp（衰减 80 × 0.35 × 0.5 = 14dp），反复多次也不误解锁
+        var dy = 30f
+        repeat(4) {
+            assertFalse(t.onMove(15f, 0f, dy))
+            dy += 90f
+            assertFalse(t.onMove(0f, 90f, dy))
+        }
+        assertFalse(t.unlocked)
+        assertEquals(1, t.activeIndex)
     }
 
-    @Test fun `横拨切袋_只有一格或没有格时总是 0`() {
-        assertEquals(0, dock(200f, 200f, 0, count = 1))
-        assertEquals(0, dock(-200f, 200f, 0, count = 1))
-        assertEquals(0, dock(50f, 200f, 0, count = 0))
+    @Test fun `选袋_解锁后边界有回滞_轻微回抖不跳格_继续回拉可退回原格并跨向另一侧`() {
+        val t = tracker(start = 2, startX = 200f, width = 400f, count = 5)
+        t.onMove(0f, 60f, 60f)
+        assertTrue(t.onMove(36f, 0f, 60f)) // 解锁到 3
+        assertEquals(3, t.activeIndex)
+        // 往回轻抖 12dp（小于 0.36 × 46 ≈ 16.5dp 回滞带），稳停在 3
+        assertFalse(t.onMove(-12f, 0f, 60f))
+        assertEquals(3, t.activeIndex)
+        // 继续往回拉过回滞带，切回 2
+        assertTrue(t.onMove(-8f, 0f, 60f))
+        assertEquals(2, t.activeIndex)
+        // 继续往左拉一整格，平滑跨到 1 和 0
+        assertTrue(t.onMove(-46f, 0f, 60f))
+        assertEquals(1, t.activeIndex)
+        assertTrue(t.onMove(-46f, 0f, 60f))
+        assertEquals(0, t.activeIndex)
+    }
+
+    @Test fun `选袋_最左格向左漂移不累积债务_再向右拨满 36dp 即解锁`() {
+        val t = tracker(start = 0, startX = 200f)
+        t.onMove(0f, 60f, 60f)
+        assertFalse(t.onMove(-80f, 0f, 60f))
+        assertFalse(t.unlocked)
+        assertEquals(0, t.activeIndex)
+        assertTrue(t.onMove(36f, 0f, 60f))
+        assertEquals(1, t.activeIndex)
+    }
+
+    @Test fun `选袋_单帧大位移与多帧拆分结果一致`() {
+        val single = tracker(start = 0, startX = 120f, width = 400f, count = 5)
+        single.onMove(0f, 60f, 60f)
+        single.onMove(100f, 0f, 60f)
+
+        val multi = tracker(start = 0, startX = 120f, width = 400f, count = 5)
+        multi.onMove(0f, 60f, 60f)
+        repeat(10) { multi.onMove(10f, 0f, 60f) }
+
+        assertEquals(single.unlocked, multi.unlocked)
+        assertEquals(single.activeIndex, multi.activeIndex)
+    }
+
+    @Test fun `选袋_解锁后轻度上漂仍保持_上推回到 8dp 以内才复位取消`() {
+        val t = tracker(start = 1)
+        t.onMove(0f, 40f, 40f)
+        assertTrue(t.onMove(36f, 0f, 40f))
+        assertTrue(t.unlocked)
+        assertEquals(2, t.activeIndex)
+        // 横扫时拇指轻微上弧跌到 15dp（仍高于 8dp 取消线）：保持解锁与选中格
+        assertFalse(t.onMove(5f, -25f, 15f))
+        assertTrue(t.unlocked)
+        assertEquals(2, t.activeIndex)
+        // 明确推回到 8dp 以内：复位取消回默认袋
+        assertTrue(t.onMove(0f, -7f, 8f))
+        assertFalse(t.unlocked)
+        assertEquals(1, t.activeIndex)
+    }
+
+    @Test fun `选袋_只有一格或没有格时总是 0`() {
+        val one = tracker(start = 0, count = 1)
+        one.onMove(0f, 60f, 60f)
+        assertFalse(one.onMove(200f, 0f, 60f))
+        assertEquals(0, one.activeIndex)
+
+        val empty = tracker(start = 0, count = 0)
+        empty.onMove(0f, 60f, 60f)
+        assertFalse(empty.onMove(200f, 0f, 60f))
+        assertEquals(0, empty.activeIndex)
     }
 }

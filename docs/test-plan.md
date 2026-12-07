@@ -121,7 +121,7 @@ Compose UI 测试
 
 ```text
 清理页一笔流底片袋与未归档过滤（ReviewDockOrderTest / UnfiledFilterRulesTest / AppPendingFilingDataSourceTest / ContactSheetAllDaysTest / iOS FilingRulesTests & ReviewLedgerTests：0 号位固定收藏或取消收藏，后接刚用过 → 同一天已有 → 常用 → 更多；下滑 24dp 浮现、会话级记忆与离开重置；2.5s 顶部撤回期限与上滑让位；Android 待写入队列编码/CRUD/撤回/批量提交/放弃（StateDataSourceTest `放弃全部待写入_…`：清空队列、收藏按原时间放回、不移动文件；AllPhotosViewModelTest `放弃待写入_…`、`写入进行中不能放弃_…`）；首页只看未归档过滤口径；收藏页跨天整理全部印样表）
-清理页下滑横拨切袋（安卓 ReviewGestureMathTest `横拨切袋_…` + ReviewStageStateTest `下滑横拨切袋_…`，iOS GestureRulesTests `testFilingScrub…`，两端同一组数：宽 400、死区 16、步长 28、离边 20；中间起手过死区切一格、之后每 28 一格；死区内竖直漂移不换袋；靠右 / 靠左边起手拖到离边 20 处到达最远一格；起手已在边距内轻微移动即到头、不出 NaN；任意起点拖到离边 20 都能到两端；往右拨过几格再往回回到起始格并继续往左；只有一格时总是 0；安卓按锁轴时的手指横坐标和 px→dp 换算）
+清理页下滑选袋（双端同一套规则，安卓 ReviewGestureMathTest `选袋_…` + `上下松手_已解锁选袋…` + ReviewStageStateTest `下滑选袋_…`，iOS GestureRulesTests `testFilingSelection…` + ReviewStageMotionTests `testIsVerticalPast…`：托盘未浮现前不累计横向意图；单手弧线直滑与靠边起手不压缩初始 36 解锁门槛，安卓锁定期间照片不左右晃；偶发小抖动继续直滑会衰减归零；刻意横拨或 45° 斜拖超直滑保护锥 36 解锁，解锁后立即进入就绪态、浅拉直接松手即提交（反向用力上甩仍取消）；按 46 步长与 0.18 格回滞切格、靠边温和压缩且不低于 24；边界无格方向不积债务；单帧与多帧一致；解锁后轻度上漂保持托盘，推回 dy≤8 复位取消）
 日期分组逻辑
 照片排序逻辑（NewestFirst / OldestFirst）
 照片过滤逻辑（AllPhotos / Screenshots / LargeFiles / ChatApps / OnThisDay，再叠 unseenOnly）

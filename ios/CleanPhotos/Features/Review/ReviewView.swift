@@ -1353,7 +1353,7 @@ struct ReviewView: View {
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             return
         }
-        let release = ReviewMath.verticalRelease(dy: stageMotion.dy, vy: vy)
+        let release = ReviewMath.verticalRelease(dy: stageMotion.dy, vy: vy, dockUnlocked: stageMotion.dockUnlocked)
         guard release != .none, let photo = session.currentPhoto else {
             stageMotion.settleVertical(velocity: vy, reduce: reduceMotion, cue: cueModel)
             axis = nil
