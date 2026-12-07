@@ -67,7 +67,7 @@ bucketName：所在文件夹名（BUCKET_DISPLAY_NAME）
 
 RAW 也不单列字段。界面用 `displayName` 的扩展名判断（`RawFile.isRawFileName`：dng、cr2、cr3、nef、nrw、arw、srf、sr2、orf、raf、pef、rw2、srw、gpr），不读 MIME。只显示「RAW」。
 
-清理页加载同样不单列字段。`glanceKind`：JPEG / HEIC，以及长边不超过 4096 的 PNG，一倍按屏幕解原图；不知道边长或更长的 PNG 一倍用系统缩略图；RAW 一倍读文件内预览。`isHeavyStill` 只包括 RAW 和这种大 PNG，放大当前张才解约 3 倍屏幕的原图。RAW 预览比屏幕小，或大 PNG 停在当前张，会先解到屏幕大小。`sharpStillSize` 把屏幕边长乘 3。
+清理页加载同样不单列字段。`glanceKind`：JPEG / HEIC，以及长边不超过 4096 的 PNG，一倍按屏幕解原图；不知道边长或更长的 PNG 一倍用系统缩略图；RAW 一倍读文件内预览。`isHeavyStill` 只包括 RAW 和这种大 PNG，放大当前张一定另解清楚图；其余图片由 `zoomAddsDetail` 判断（原图至少是一倍那张的 1.2 倍，`SHARP_MIN_GAIN`；视频不另解）。RAW 预览比屏幕小，或大 PNG 停在当前张，会先解到屏幕大小。`sharpStillSize` 把屏幕边长乘 3，按 Fit 解，所以清楚图就是放大 3 倍时照片的屏幕像素。iOS 对应 `ZoomDecode.target`。
 
 ***
 
@@ -646,7 +646,7 @@ progress：当前页及左右相邻页各自作为「当前」时的当天进度
 summaries：序列里小结插页的内容，按 dayKey
 undo：撤回胶囊（清理页位于顶部进度条下方）。version 是这次操作的单调序号，失败回滚只认它；deadlineUptimeMillis 是单调时钟上的 2.5 秒到期时刻；keepPage 为压缩成功后的撤回，只恢复原片，不把页面拉回原片
 loadFailed：会话没能建立，提示后返回入口页
-isCompleted：照片全部处理完且没有小结，回到入口页
+isCompleted：照片全部处理完且没有小结，换成会话结束页，撤回条到期后回到入口页
 restoreEpoch：失败把照片还回有效页时递增；没变就不是恢复，不能拿旧 key 把刚滑走的末张拉回来
 playback：当前页可播放的视频或动态照片，静态图为 null
 playbackMuted：这次进入清理页的静音，默认静音，不写 DataStore

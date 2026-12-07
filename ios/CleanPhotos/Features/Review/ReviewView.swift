@@ -76,6 +76,8 @@ struct ReviewView: View {
     @State private var pinched = false
     /// 最后一张处理完、正在等离场播完回入口页。
     @State private var endingSession = false
+    /// 会话结束页等撤回条到期再关：每次结束换一个，撤回后再结束时旧的那次到期不能把页面关掉。
+    @State private var doneCloseToken: UUID?
     /// 已进入关闭流程，防止连点或收回结束重置状态时重入。
     @State private var closing = false
     /// 异步查询到的 RAW 标记刷新版本号（仅在发现新 RAW 资产时递增）。
@@ -147,6 +149,9 @@ struct ReviewView: View {
                 // 会话最后一张处理完：页序空了，但离场层 / 余影要播完、撤回条还要能点（之前这里立刻换成空白「完成」页）
                 if session.pages.isEmpty && flights.isEmpty && dockFlights.isEmpty && !endingSession {
                     emptyDone
+                        .opacity(reviewStageHidden ? 0 : 1)
+                    // 会话结束页上撤回条照样能点：照片飞回来，页面换回舞台
+                    undoLayer(size: size, insets: insets)
                         .opacity(reviewStageHidden ? 0 : 1)
                 } else {
                     stage(size: size, insets: insets)
@@ -318,31 +323,34 @@ struct ReviewView: View {
             .onChange(of: dragLive) { _, live in if !live { DispatchQueue.main.async { dragCancelledIfNeeded(size: size) } } }
             .onChange(of: pinchLive) { _, live in if !live { DispatchQueue.main.async { pinchCancelledIfNeeded(size: size, insets: insets) } } }
             .onChange(of: zoomedPhoto) { _, z in
-                // 捏合或双击越过 1× 才解当前这一张。JPEG/HEIC 仍是屏幕长边；RAW/PNG 约 3 倍。不预取邻页。
+                // 捏合或双击越过 1× 才解当前这一张，按放大到上限时照片在屏幕上的大小解。不预取邻页。
                 guard z, let p = session.currentPhoto else { return }
-                let side = max(size.width, size.height)
-                if let flags = ReviewFileFlagsCache.shared.cachedFlags(for: p.id) {
-                    images.ensureZoom(p, library: library, side: side, sharpScale: flags.heavy ? 3 : 1)
-                } else {
-                    let targetId = p.id
-                    Task { @MainActor in
-                        let flags = await ReviewFileFlagsCache.shared.loadFlags(for: p.asset)
-                        guard zoomedPhoto, session.currentPhoto?.id == targetId else { return }
-                        images.ensureZoom(p, library: library, side: side, sharpScale: flags.heavy ? 3 : 1)
-                    }
-                }
+                let fit = ZoomClamp.fit(pixelWidth: p.asset.pixelWidth, pixelHeight: p.asset.pixelHeight,
+                                        screen: size, top: insets.top, bottom: insets.bottom).size
+                guard let target = ZoomDecode.target(pixelWidth: p.asset.pixelWidth, pixelHeight: p.asset.pixelHeight,
+                                                     fit: fit, scale: UIScreen.main.scale,
+                                                     zoomMax: GestureTokensIOS.zoomMax) else { return }
+                images.ensureZoom(p, library: library, target: target)
             }
             .onChange(of: session.pages.count) { _, _ in
                 prepareSoon(size: size, insets: insets)
-                // 会话最后一张处理完且不满足小结：回到入口页（interaction.md「会话结束」）
+                // 会话最后一张处理完且不满足小结：离场播完换成「这一批整理完了」，撤回条到期再回入口页（interaction.md「会话结束」）。
+                // 不能离场一播完就关：撤回条跟着清理页走（endReview 会清掉），直接关等于没给撤回。
                 if session.isCompleted {
                     endingSession = true
-                    // 离场 / 飞进袋口整段播完再回入口页；期间点了撤回就不走。
+                    // 离场 / 飞进袋口整段播完再换页；期间点了撤回就不走。
                     // 归入相册要等 PhotoKit 写完才换页，那时飞入已经走了一段，按剩下的时间等，不能按固定 250ms 切走。
                     let now = Date()
                     let wait = max(ReviewTokens.exitDuration, dockFlights.map { $0.remaining(at: now) }.max() ?? 0)
                     DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-                        if session.isCompleted { close() } else { endingSession = false }
+                        endingSession = false
+                        guard session.isCompleted else { return }
+                        let token = UUID()
+                        doneCloseToken = token
+                        let left = library.activeUndo.map { max(0, $0.duration - Date().timeIntervalSince($0.shownAt)) } ?? 0
+                        DispatchQueue.main.asyncAfter(deadline: .now() + left) {
+                            if doneCloseToken == token && session.isCompleted { close() }
+                        }
                     }
                 }
             }
@@ -992,7 +1000,9 @@ struct ReviewView: View {
     }
 
     private func undoLayer(size: CGSize, insets: EdgeInsets) -> some View {
-        let shown = (!session.isOnSummary && !tutorialVisible && !showDetails && !initialDatePeek && pickerMode == nil) ? library.activeUndo : nil
+        // 小结页和会话结束页上照样显示：删掉当天最后一张、落到小结时也要能撤回。
+        let details = showDetails && session.currentPhoto != nil && !session.isOnSummary
+        let shown = (!tutorialVisible && !details && !initialDatePeek && pickerMode == nil) ? library.activeUndo : nil
         return ReviewUndoHost(motion: stageMotion) {
             EquatableBox(key: UndoKey(banner: shown, size: size, insets: insets,
                                              locale: language.effectiveLocale.identifier)) {
@@ -2114,10 +2124,9 @@ struct ReviewView: View {
 
 private struct ReviewFileFlags: Equatable {
     var raw: Bool
-    var heavy: Bool
 }
 
-/// 清理页判断 RAW / 大文件（RAW 或 PNG）。结果按 asset id 缓存，body 与拖动手势零同步 PHAssetResource 调用。
+/// 清理页判断 RAW。结果按 asset id 缓存，body 与拖动手势零同步 PHAssetResource 调用。
 private final class ReviewFileFlagsCache: @unchecked Sendable {
     static let shared = ReviewFileFlagsCache()
     private let lock = NSLock()
@@ -2142,15 +2151,6 @@ private final class ReviewFileFlagsCache: @unchecked Sendable {
         return computed
     }
 
-    func loadFlags(for asset: PHAsset) async -> ReviewFileFlags {
-        if let cached = cachedFlags(for: asset.localIdentifier) {
-            return cached
-        }
-        return await Task.detached(priority: .userInitiated) {
-            self.flags(for: asset)
-        }.value
-    }
-
     func prefetch(_ assets: [PHAsset], onNewRaw: (@MainActor () -> Void)? = nil) {
         guard !assets.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
@@ -2168,14 +2168,10 @@ private final class ReviewFileFlagsCache: @unchecked Sendable {
     }
 
     private static func compute(_ asset: PHAsset) -> ReviewFileFlags {
-        var raw = false
-        var png = false
-        for resource in PHAssetResource.assetResources(for: asset) {
-            let ext = (resource.originalFilename as NSString).pathExtension.lowercased()
-            if ScopeRules.rawExtensions.contains(ext) { raw = true }
-            if ext == "png" { png = true }
+        let raw = PHAssetResource.assetResources(for: asset).contains { resource in
+            ScopeRules.rawExtensions.contains((resource.originalFilename as NSString).pathExtension.lowercased())
         }
-        return ReviewFileFlags(raw: raw, heavy: raw || png)
+        return ReviewFileFlags(raw: raw)
     }
 }
 

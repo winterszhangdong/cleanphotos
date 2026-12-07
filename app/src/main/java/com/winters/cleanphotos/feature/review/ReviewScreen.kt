@@ -42,6 +42,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
@@ -254,10 +257,17 @@ fun ReviewScreen(
             onNavigateBack()
         }
     }
-    // 会话结束且没有小结：等离场 / 飞进袋口整段（含收藏余影）播完再回入口页，不能把飞入切掉
+    // 会话结束且没有小结：等离场 / 飞进袋口整段（含收藏余影）播完，原地换成「这一批整理完了」。
+    // 撤回条还没到期就留在这里等它：直接回入口页会把撤回一起丢掉（撤回只属于这个 ViewModel）。
+    // 点撤回后 isCompleted 变回 false，这里被取消，不会回入口页。
+    var sessionDone by remember { mutableStateOf(false) }
+    val undoPending by rememberUpdatedState(uiState.undo != null)
     LaunchedEffect(uiState.isCompleted) {
+        sessionDone = false
         if (uiState.isCompleted) {
             delay((MotionDurations.EXIT_MAIN_MAX * (1f + DockFlightPath.TRAIL_TAIL)).toLong())
+            sessionDone = true
+            snapshotFlow { undoPending }.first { !it }
             onNavigateBack()
         }
     }
@@ -444,6 +454,16 @@ fun ReviewScreen(
                 },
                 modifier = Modifier.align(Alignment.Center).zIndex(6f),
             )
+
+            // 会话最后一张处理完、没有小结：撤回条还在时停在这里（见上面 sessionDone）
+            AnimatedVisibility(
+                visible = sessionDone && stage.currentPage == null,
+                enter = fadeIn(tween(MotionDurations.SHORT)),
+                exit = fadeOut(tween(MotionDurations.MICRO)),
+                modifier = Modifier.zIndex(5f).align(Alignment.Center),
+            ) {
+                ReviewSessionDone(onBackToPhotos = onNavigateBack)
+            }
 
             // 会话加载中（还没有当前页）：直接取内存里的网格缩略图铺满，进入那几帧不空屏
             val navEntering = isNavEntering()
@@ -681,8 +701,9 @@ fun ReviewScreen(
                 )
             }
 
-            // 顶部撤回胶囊（2.5s，位于进度条下方，与底部底片袋零遮挡；上滑删除下一张或展开详情时让位）
-            val undoVisible = uiState.undo != null && !(vertical && upDrag) && !showDetails && !tutorial && !onSummary
+            // 顶部撤回胶囊（2.5s，位于进度条下方，与底部底片袋零遮挡；上滑删除下一张或展开详情时让位）。
+            // 小结页和会话结束页上照样显示：删掉当天最后一张、落到小结时也要能撤回。
+            val undoVisible = uiState.undo != null && !(vertical && upDrag) && !(showDetails && currentPhoto != null) && !tutorial
             if (currentPhoto != null && !tutorial) {
                 val progressVisible = playbackProgressVisible
                 AnimatedVisibility(

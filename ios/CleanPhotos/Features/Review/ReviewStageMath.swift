@@ -249,7 +249,7 @@ final class ReviewImageStore: ObservableObject {
     @Published private var visuals: [String: Visual] = [:]
     /// 后台预先生成的单通道灰度位图，下滑去色时直接叠透明灰度层，零 CAFilter 离屏 pass。
     @Published private(set) var grays: [String: UIImage] = [:]
-    /// 放大超过 1× 才解码的高清图。JPEG/HEIC 长边与以前一样；RAW/PNG 约 3 倍。缩回 1× 不丢。
+    /// 放大超过 1× 才解码的清楚图，按放大到上限时照片在屏幕上的大小解（见 `ZoomDecode`）。缩回 1× 不丢。
     @Published private(set) var zoomed: [String: UIImage] = [:]
     private var tokens: [String: ThumbnailToken] = [:]
     private var zoomTokens: [String: ThumbnailToken] = [:]
@@ -441,17 +441,15 @@ final class ReviewImageStore: ObservableObject {
         }
     }
 
-    /// 放大当前这一张时补高清。`side` 仍是屏幕长边（点，requestFitImage 再乘屏幕 scale）；
-    /// `sharpScale` 为 1（JPEG/HEIC）或约 3（RAW/PNG）。失败、或解出来比屏幕上这张更小：保持原图。
-    /// 缩回 1× 后位图留着；翻出预取窗口才回收。不在这里预取邻页。
-    func ensureZoom(_ item: PhotoItem, library: PhotoLibraryService, side: CGFloat, sharpScale: CGFloat = 1) {
+    /// 放大当前这一张时补清楚图。`target` 来自 `ZoomDecode.target`（像素）：放大到上限时照片在屏幕上的大小，不超过原图。
+    /// 失败、或解出来比屏幕上这张更小：保持原图。缩回 1× 后位图留着；翻出预取窗口才回收。不在这里预取邻页。
+    func ensureZoom(_ item: PhotoItem, library: PhotoLibraryService, target: CGSize) {
         let id = item.id
         guard zoomTokens[id] == nil else { return }
-        let maxSide = side * max(sharpScale, 1)
         let tok = library.thumbnails.requestFitImage(
             asset: item.asset,
-            maxSidePoints: maxSide,
-            fitPixels: nil,
+            maxSidePoints: max(target.width, target.height) / UIScreen.main.scale,
+            fitPixels: target,
             priority: .veryHigh
         ) { [weak self] ready, _ in
             guard let self, self.zoomTokens[id] != nil else { return }

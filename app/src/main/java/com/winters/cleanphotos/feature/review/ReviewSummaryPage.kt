@@ -125,7 +125,7 @@ internal fun ReviewSummaryPage(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(top = status + if (landscape) 40.dp else 64.dp, start = 24.dp, end = 24.dp),
+                .padding(top = status + if (landscape) 40.dp else SUMMARY_TOP, start = 24.dp, end = 24.dp),
         ) {
             Column(Modifier.graphicsLayer { riseIn(rise(0f)) }) {
                 Text(eyebrow, style = DarkroomText.SumEyebrow)
@@ -444,6 +444,11 @@ private const val STRIP_START = 700f
 private const val TICK_START = 800f
 private const val NEXT_START = 1000f
 private const val BACKDROP_PX = 256
+/**
+ * 竖屏内容距状态栏 88：撤回胶囊在小结页上照样出现（状态栏下 20 起、高 56），内容要从它下面 12 开始，
+ * 不能用原来的 64，否则胶囊会盖住日期眉标。横屏胶囊靠右，内容靠左，仍是 40。
+ */
+private val SUMMARY_TOP = 88.dp
 private const val MINI_PX = 160
 /** .mini.del img：grayscale(1) brightness(0.3)。 */
 private val TRASHED_MINI: ColorFilter = saturateBrightness(0f, 0.3f)

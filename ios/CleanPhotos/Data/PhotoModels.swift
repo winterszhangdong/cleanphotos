@@ -342,7 +342,7 @@ struct UndoBanner: Equatable, Identifiable {
     let id = UUID()
     let kind: UndoKind
     let sampleId: String?
-    /// 出现时间：胶囊被暂时藏起（拖动 / 小结页）再露出时，倒计时线从剩余时间接着走，而不是重新满格。
+    /// 出现时间：胶囊被暂时藏起（拖动 / 详情）再露出时，倒计时线从剩余时间接着走，而不是重新满格。会话结束页按它算还剩多久再关。
     let shownAt = Date()
     let startedAt = ContinuousClock.now
     var duration: TimeInterval = Self.lifetime

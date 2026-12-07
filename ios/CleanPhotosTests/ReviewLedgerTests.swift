@@ -91,6 +91,17 @@ final class ReviewLedgerTests: XCTestCase {
         XCTAssertTrue(c.isCompleted)
     }
 
+    func testUndoAfterSessionCompleted_bringsLastPhotoBack() {
+        var c = ReviewSessionCore(photos: photos(2, 0), startId: "a1")
+        c.act("a1", .trashed)
+        c.act("a0", .trashed)
+        XCTAssertTrue(c.isCompleted)
+        XCTAssertEqual(c.undo("a0"), "p-a0")
+        XCTAssertFalse(c.isCompleted)
+        XCTAssertEqual(c.pages, [.photo("a0")])
+        XCTAssertNil(c.ledger.outcomes["a0"])
+    }
+
     func testUnknownDayNeverSummarised() {
         let ps = (0..<6).map { LedgerPhoto(id: "u\($0)", day: ReviewRules.unknownDay) }
         var c = ReviewSessionCore(photos: ps, startId: "u0")

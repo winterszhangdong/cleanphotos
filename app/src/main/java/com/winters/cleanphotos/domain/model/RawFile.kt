@@ -24,7 +24,7 @@ private val RAW_EXTENSIONS = setOf(
 fun isRawFileName(displayName: String?): Boolean = fileExtension(displayName) in RAW_EXTENSIONS
 
 /**
- * 长边不超过这个值的 PNG 按屏幕解原图。手机截图到不了。
+ * 长边不超过这个值的 PNG 一倍按屏幕解原图（普通手机截图）。
  * 再长，或者根本不知道边长，一倍先出系统缩略图，停在当前张再解到屏幕大小。
  */
 const val PNG_SCREEN_MAX_EDGE = 4096
@@ -56,8 +56,8 @@ fun glanceKind(displayName: String?, width: Int?, height: Int?): GlanceKind = wh
 }
 
 /**
- * 放大超过 1 倍时要另解一张更清楚原图。
- * RAW 会整张去马赛克。大 PNG 要整文件解压。不大的 PNG 已经按屏幕解过，和 JPEG 一样不再另解。
+ * 一倍不直接解原图的重图：RAW 会整张去马赛克，大 PNG 要整文件解压。放大超过 1 倍时一定另解更清楚的一张。
+ * 其余图片放大时要不要另解看 [zoomAddsDetail]。
  * 不传宽高时，PNG 当成大图。
  */
 fun isHeavyStill(displayName: String?, width: Int? = null, height: Int? = null): Boolean =
@@ -90,6 +90,20 @@ const val SHARP_STILL_SCALE = 3
 
 fun sharpStillSize(width: Int, height: Int, scale: Int = SHARP_STILL_SCALE): Pair<Int, Int> =
     (width * scale).coerceAtLeast(1) to (height * scale).coerceAtLeast(1)
+
+/** 原图至少比一倍时屏幕上那张大这么多倍，放大才另解一张。差得少，解出来和屏幕那张看不出区别。 */
+const val SHARP_MIN_GAIN = 1.2f
+
+/**
+ * JPEG、HEIC 和不大的 PNG 放大时要不要另解更清楚的一张：原图按屏幕 Fit 缩小得够多才要。
+ * 长截图按屏幕 Fit 时宽度只剩一小条，放大全靠这一张，否则只是把屏幕那张拉大。不知道边长时不要。
+ */
+fun zoomAddsDetail(width: Int?, height: Int?, screenWidth: Int, screenHeight: Int): Boolean {
+    if (width == null || height == null || width <= 0 || height <= 0) return false
+    if (screenWidth <= 0 || screenHeight <= 0) return false
+    val fit = minOf(screenWidth.toFloat() / width, screenHeight.toFloat() / height)
+    return fit * SHARP_MIN_GAIN <= 1f
+}
 
 private fun fileExtension(displayName: String?): String? {
     if (displayName.isNullOrEmpty()) return null

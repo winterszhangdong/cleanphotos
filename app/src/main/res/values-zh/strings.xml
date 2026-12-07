@@ -99,6 +99,7 @@
     <string name="sheet_all_days_title">全部待整理</string>
     <string name="summary_filed_stat">装袋</string>
     <string name="back_to_photos">回到照片</string>
+    <string name="review_done_title">这一批整理完了</string>
     <string name="edge_first">第一张</string>
     <string name="edge_last">最后一张</string>
     <string name="summary_title">这一天整理完了</string>

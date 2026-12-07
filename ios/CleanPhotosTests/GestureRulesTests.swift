@@ -82,6 +82,43 @@ final class GestureRulesTests: XCTestCase {
 
     // MARK: I3 安全区 fit
 
+    // MARK: 放大另解的清楚图
+
+    private let zoomScreen = CGSize(width: 430, height: 932)
+
+    private func zoomFit(_ w: Int, _ h: Int) -> CGSize {
+        ZoomClamp.fit(pixelWidth: w, pixelHeight: h, screen: zoomScreen, top: 59, bottom: 34).size
+    }
+
+    func testZoomDecodeLongScreenshotFollowsItsOwnRectNotScreenBox() {
+        let fit = zoomFit(1290, 20_000)
+        let t = ZoomDecode.target(pixelWidth: 1290, pixelHeight: 20_000, fit: fit, scale: 3, zoomMax: 3)
+        XCTAssertNotNil(t)
+        XCTAssertEqual(t!.height, (fit.height * 9).rounded(.up), accuracy: 1)
+        XCTAssertEqual(t!.width, (fit.width * 9).rounded(.up), accuracy: 1)
+        // 按屏幕长边方框（932×3）解只有 2796 高，宽度和一倍那张差不多
+        XCTAssertGreaterThan(t!.height, 932 * 3 * 2)
+    }
+
+    func testZoomDecodeCameraPhotoStopsAtZoomMaxAndOriginal() {
+        let fit = zoomFit(4032, 3024)
+        let t = ZoomDecode.target(pixelWidth: 4032, pixelHeight: 3024, fit: fit, scale: 3, zoomMax: 3)!
+        XCTAssertEqual(t.width, 3870, accuracy: 1)
+        // 4800 万像素也只解到放大上限需要的大小
+        let big = ZoomDecode.target(pixelWidth: 8064, pixelHeight: 6048, fit: zoomFit(8064, 6048), scale: 3, zoomMax: 3)!
+        XCTAssertEqual(big.width, 3870, accuracy: 1)
+        // 原图不到 3 倍：解到原图为止
+        let mid = ZoomDecode.target(pixelWidth: 2000, pixelHeight: 1500, fit: zoomFit(2000, 1500), scale: 3, zoomMax: 3)!
+        XCTAssertEqual(mid.width, 2000, accuracy: 1)
+        XCTAssertEqual(mid.height, 1500, accuracy: 1)
+    }
+
+    func testZoomDecodeSkipsWhenOriginalIsBarelyBigger() {
+        XCTAssertNil(ZoomDecode.target(pixelWidth: 1290, pixelHeight: 2796, fit: zoomFit(1290, 2796), scale: 3, zoomMax: 3))
+        XCTAssertNil(ZoomDecode.target(pixelWidth: 640, pixelHeight: 480, fit: zoomFit(640, 480), scale: 3, zoomMax: 3))
+        XCTAssertNil(ZoomDecode.target(pixelWidth: 0, pixelHeight: 3024, fit: .zero, scale: 3, zoomMax: 3))
+    }
+
     func testClampUsesSafeAreaPhotoNotFullScreen() {
         let screen = CGSize(width: 390, height: 844)
         let fitted = ZoomClamp.fit(pixelWidth: 1170, pixelHeight: 2532, screen: screen, top: 59, bottom: 34)

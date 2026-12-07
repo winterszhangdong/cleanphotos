@@ -102,7 +102,9 @@ struct DaySummaryView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, insets.top + (landscape ? 40 : 64))
+            // 竖屏内容距状态栏 88：撤回胶囊在小结页上照样出现（状态栏下 20 起、高 56），内容要从它下面 12 开始，
+            // 不能用原来的 64，否则胶囊盖住日期眉标。横屏胶囊靠右、内容靠左，仍是 40。
+            .padding(.top, insets.top + (landscape ? 40 : 88))
 
             VStack(spacing: 0) {
                 Spacer()

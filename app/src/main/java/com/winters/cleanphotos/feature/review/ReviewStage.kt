@@ -83,6 +83,8 @@ import com.winters.cleanphotos.domain.model.isPngFileName
 import com.winters.cleanphotos.domain.model.isRawFileName
 import com.winters.cleanphotos.domain.model.sharpStillSize
 import com.winters.cleanphotos.domain.model.stillFrame
+import com.winters.cleanphotos.domain.model.zoomAddsDetail
+import com.winters.cleanphotos.domain.model.MediaType
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.size
@@ -346,7 +348,7 @@ private fun ReviewPhotoImage(
     ambientOnly: Boolean = false,
 ) {
     val context = LocalContext.current
-    // 只在越过 1 倍时重组一次。JPEG 和不大的 PNG 不读 zoom，捏合的每一帧不进组合。
+    // 只在越过 1 倍时重组一次，捏合的每一帧不进组合。
     val zoomed by remember(photo.id, role) {
         derivedStateOf { role == PageRole.Current && state.handler.isZoomed }
     }
@@ -531,7 +533,8 @@ private fun reviewDecodedOriginal(
 /**
  * 立刻显示的是 [reviewImageRequest]。
  * 大 PNG，或 RAW 预览比屏幕小，停在当前张且没放大时，后台解一张屏幕大小的原图。
- * RAW 和大 PNG 放大超过 1 倍时，后台解 [reviewSharpRequest]。放大会取消屏幕那张的解码。
+ * 放大超过 1 倍时，RAW、大 PNG，以及原图比屏幕那张大得多的图片（[zoomAddsDetail]，例如长截图），后台解 [reviewSharpRequest]。
+ * 放大会取消屏幕那张的解码。
  * 只有解码成功并且已经在内存缓存里，才把 AsyncImage 换过去。失败就留在正在显示的那张上。
  * 已经换上的更清楚图，放回 1 倍也不退回更糊的一倍图。
  */
@@ -545,18 +548,23 @@ internal fun rememberReviewImageRequest(
 ): ImageRequest {
     val context = LocalContext.current
     val heavy = isHeavyStill(photo.displayName, photo.width, photo.height)
+    // 视频的静帧不另解：放大看的是播放器画面，按原尺寸抽帧只会白占内存。
+    val sharpEligible = heavy || (
+        photo.mediaType == MediaType.Image &&
+            zoomAddsDetail(photo.width, photo.height, screen.width, screen.height)
+        )
     val eligibleScreen = isLargePng(photo.displayName, photo.width, photo.height) ||
         (isRawFileName(photo.displayName) && glanceShort)
     val loadScreen = active && !zoomed && eligibleScreen
-    val loadSharp = active && zoomed && heavy
+    val loadSharp = active && zoomed && sharpEligible
     val glanceRequest = remember(photo.id, photo.uri, photo.width, photo.height, screen) {
         reviewImageRequest(context, photo, screen)
     }
     val screenRequest = remember(photo.id, photo.uri, screen, heavy) {
         if (heavy) reviewFitRequest(context, photo, screen) else null
     }
-    val sharpRequest = remember(photo.id, photo.uri, screen, heavy) {
-        if (heavy) reviewSharpRequest(context, photo, screen) else null
+    val sharpRequest = remember(photo.id, photo.uri, screen, sharpEligible) {
+        if (sharpEligible) reviewSharpRequest(context, photo, screen) else null
     }
     var screenReady by remember(photo.id, photo.uri, screen.width, screen.height) {
         mutableStateOf(screenRequest != null && reviewBitmapReady(context, screenRequest))
@@ -590,7 +598,7 @@ internal fun rememberReviewImageRequest(
     val frame = stillFrame(
         zoomed = zoomed,
         eligibleScreen = eligibleScreen,
-        eligibleSharp = heavy,
+        eligibleSharp = sharpEligible,
         screenReady = screenReady && screenRequest != null && reviewBitmapReady(context, screenRequest),
         sharpReady = sharpReady && sharpRequest != null && reviewBitmapReady(context, sharpRequest),
     )

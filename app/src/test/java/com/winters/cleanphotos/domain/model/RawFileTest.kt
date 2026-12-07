@@ -93,6 +93,24 @@ class RawFileTest {
     }
 
     @Test
+    fun `原图按屏幕缩小够多才在放大时另解`() {
+        // 长截图：按屏幕高 Fit 后宽度只剩一条，放大全靠另解的那张
+        assertTrue(zoomAddsDetail(1080, 20000, 1080, 2400))
+        // 普通相机照片比屏幕大得多
+        assertTrue(zoomAddsDetail(4000, 3000, 1080, 2400))
+        // 刚好是屏幕大小的截图：屏幕那张已经是原图
+        assertFalse(zoomAddsDetail(1080, 2400, 1080, 2400))
+        assertFalse(zoomAddsDetail(1200, 2400, 1080, 2400))
+        // 刚过 1.2 倍：要
+        assertTrue(zoomAddsDetail(1300, 2900, 1080, 2400))
+        assertFalse(zoomAddsDetail(640, 480, 1080, 2400))
+        assertFalse(zoomAddsDetail(null, 3000, 1080, 2400))
+        assertFalse(zoomAddsDetail(4000, null, 1080, 2400))
+        assertFalse(zoomAddsDetail(0, 3000, 1080, 2400))
+        assertFalse(zoomAddsDetail(4000, 3000, 0, 0))
+    }
+
+    @Test
     fun `清楚图边长是屏幕的 3 倍，至少 1`() {
         assertEquals(3240 to 7200, sharpStillSize(1080, 2400))
         assertEquals(3 to 3, sharpStillSize(1, 1))

@@ -1,6 +1,24 @@
 import CoreGraphics
 import Foundation
 
+/// 放大超过 1× 时给当前这一张另解的清楚图（Android `zoomAddsDetail` + `sharpStillSize`）。
+/// 目标是放大到上限时照片在屏幕上的像素大小，不超过原图。按照片自己的显示矩形算，
+/// 不能按屏幕长边的方框算：长截图 Fit 后只剩一条，方框给的宽度和一倍那张差不多，放大还是糊。
+enum ZoomDecode {
+    /// 原图至少比一倍那张大这么多倍才另解，差得少解出来看不出区别。
+    static let minGain: CGFloat = 1.2
+
+    /// `fit` 是一倍显示大小（点），`scale` 是屏幕倍数。不值得另解时返回 nil。
+    static func target(pixelWidth: Int, pixelHeight: Int, fit: CGSize, scale: CGFloat, zoomMax: CGFloat) -> CGSize? {
+        guard pixelWidth > 0, pixelHeight > 0, fit.width > 0, fit.height > 0, scale > 0 else { return nil }
+        let shownW = fit.width * scale
+        let shownH = fit.height * scale
+        let original = CGSize(width: pixelWidth, height: pixelHeight)
+        guard max(original.width, original.height) >= max(shownW, shownH) * minGain else { return nil }
+        let k = min(max(1, zoomMax), original.width / shownW, original.height / shownH)
+        return CGSize(width: (shownW * k).rounded(.up), height: (shownH * k).rounded(.up))
+    }
+}
 /// 垃圾桶预览邻页。先把下标夹进当前列表，空列表不产生区间。
 /// Swift 闭区间要求下界 ≤ 上界；列表被系统相册一次删短时，不能用旧下标直接拼 `...`。
 enum TrashPreviewWindow {

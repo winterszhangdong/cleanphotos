@@ -305,6 +305,22 @@ class ReviewViewModelTest {
     }
 
     @Test
+    fun `会话结束后撤回条还在_撤回把最后一张拿回来_不再算结束`() = runTest(testDispatcher) {
+        val vm = start(count = 1, startId = 1L)
+        advanceUntilIdle()
+        assertNull(vm.onSwipeUp(1L))
+        advanceUntilIdle()
+        val undo = vm.uiState.value.undo
+        assertNotNull(undo)
+        assertEquals("p1", vm.onUndo(undo!!.seq))
+        advanceUntilIdle()
+        val s = vm.uiState.value
+        assertFalse(s.isCompleted)
+        assertEquals("p1", s.currentKey)
+        assertEquals(listOf(1L), photoKeys(s))
+    }
+
+    @Test
     fun `收藏失败_照片插回原位并提示_撤回条消失`() = runTest(testDispatcher) {
         reviewRepository.fake.favoriteResult = PhotoOperationResult.Failure(PhotoOperationFailureReason.PermissionDenied)
         val vm = start()

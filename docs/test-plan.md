@@ -76,11 +76,11 @@
 清理页可以正确显示当前照片
 清理页可以左右滑动切换照片
 清理页照片保持原始宽高比
-清理页 pinch / 双击缩放过程中不能闪烁、重载或退回占位。不大的 PNG 一倍按屏幕解。大 PNG 和 RAW 停在当前张时换成屏幕大小，RAW 和大 PNG 放大再换成约 3 倍屏幕；等待中仍是先显示的那张，换上时位置不跳；失败不退成空白
+清理页 pinch / 双击缩放过程中不能闪烁、重载或退回占位。不大的 PNG 一倍按屏幕解。大 PNG 和 RAW 停在当前张时换成屏幕大小；放大后 RAW、大 PNG，以及原图明显比屏幕大的图片（长截图、相机照片）换成放大到 3 倍时的屏幕像素；长截图放大后字是清楚的（不是把一倍那张拉大）；等待中仍是先显示的那张，换上时位置不跳；失败不退成空白
 左右翻页拖动中当前页和进入页同时可见，进入页亮度 0.7→1，不缩放，任意图片比例下表现一致
 向上滑动可以移动到 App 内垃圾桶（DataStore 软删除，不触发系统授权）
 向下滑动可以收入底片袋（默认 0 号位收藏，不松手横移切相册归档；iOS 即时写入 PhotoKit，Android 写入待写入队列 0 弹窗）
-操作后顶部撤回胶囊（2.5 秒）可以撤回，与底部底片袋零遮挡冲突
+操作后顶部撤回胶囊（2.5 秒）可以撤回，与底部底片袋零遮挡冲突；删掉当天最后一张落到小结、或会话最后一张处理完落到结束页时，撤回胶囊仍在，点它照片飞回
 首次教学只显示一次
 垃圾桶页可以查看和恢复照片，预览可以缩放和左右切换
 权限、空状态、失败状态都有正确处理
@@ -141,7 +141,7 @@ AppTrashStateDataSource CRUD（upsert / remove / removeEntries / removeMissingEn
 清理页手势与舞台（ReviewGestureMathTest：阈值、方向锁定、松手判定、拖动缩放与去色、进入页亮度、越界阻尼只在会话首尾；ReviewStageStateTest：三页构成、跨天 CLOCK_TICK、离场与撤回位姿、小结页拖动、翻页钉住视频宿主；PhotoGridHitTest：坐标命中与拖选方向锁 / 区间合并剔除）
 垃圾桶预览 PhotoPager 的轮播过渡参数（pageScale、pageAlpha、zIndex）、切页位置连续性、任意图片比例验证和稳定请求键（PhotoPagerLayoutTest，清理页不用 PhotoPager）
 视频时长格式（DurationFormatter：m:ss / h:mm:ss）
-RAW 扩展名与左下角一行（RawFileTest：dng / CR3 大小写、jpeg / heic / 无扩展名不是；RAW、动态、大小按有的用「 · 」连起来；`isHeavyStill` 把 RAW，以及不知道边长或长边超过 4096 的 PNG 当重图，长边不超过 4096 的 PNG 不是；`glanceKind` 区分原图、RAW 内嵌预览和系统缩略图；`stillFrame` 优先已经解好的更清楚图；`sharpStillSize` 是屏幕边长的 3 倍，至少 1）
+RAW 扩展名与左下角一行（RawFileTest：dng / CR3 大小写、jpeg / heic / 无扩展名不是；RAW、动态、大小按有的用「 · 」连起来；`isHeavyStill` 把 RAW，以及不知道边长或长边超过 4096 的 PNG 当重图，长边不超过 4096 的 PNG 不是；`glanceKind` 区分原图、RAW 内嵌预览和系统缩略图；`stillFrame` 优先已经解好的更清楚图；`sharpStillSize` 是屏幕边长的 3 倍，至少 1；`zoomAddsDetail` 在原图至少是屏幕 Fit 那张的 1.2 倍时为真：长截图、相机照片是，屏幕大小的截图、小图、不知道边长不是。iOS GestureRulesTests `testZoomDecode…`：长截图按自己的显示矩形解到 3 倍，相机照片和 4800 万像素都停在放大上限要的大小，原图不到 3 倍时解到原图，差不到 1.2 倍不另解）
 Android 8–9 DATA → relativePath（relativePathFromData / normalizeRelativePath）
 权限判定（图片可用、13+ 完整访问要图片+视频、请求列表含 10+ 媒体定位、能否读视频与媒体定位；压缩通知只在 Android 13+、尚未允许且尚未拒绝时询问）
 动态照片识别（MotionPhotoLocatorTest：Google 属性与元素、Padding 不计入、多项 Length 相加、同一份 XMP 出现两次不把 Length 加两遍、MicroVideo、vivo Exif 0x02BC 与 uuid 越界尾、vivo Description 夹无关 rdf:li、属性反序、目录项缺 Length 不借用相邻项、OPPO VideoLength 截尾、OPPO 长度失败后的 EOI 扫描、三星 SEFT 有 mpv2 头和无 mpv2 头、荣耀 LIVE_、LIVE_ 起点晚 20 字节时就近扫描、HEIC mpvd、华为 Make 扫描、普通 JPEG null、偏移不是 ftyp null、moov 越出文件 null）
@@ -1355,9 +1355,10 @@ P1
 ```text
 pages 里不再有照片页，currentKey 为空
 写入完成前 isCompleted 为 false
-写入成功后 isCompleted 为 true，页面回到入口页
+写入成功后 isCompleted 为 true，离场播完换成「这一批整理完了」，撤回胶囊还在；撤回条到期后回到入口页
+结束页上点撤回：photo_1 飞回会话，isCompleted 变回 false，不回入口页（ReviewViewModelTest `会话结束后撤回条还在_…`，iOS ReviewLedgerTests `testUndoAfterSessionCompleted_…`）
 写入失败时 photo_1 回到会话，isCompleted 保持 false
-最后一天满足小结条件时停在小结插页，「下一天」隐藏，只留「回到照片」
+最后一天满足小结条件时停在小结插页，「下一天」隐藏，只留「回到照片」；小结上撤回胶囊照常显示，点它照片飞回、小结退后压暗
 ```
 
 ***
@@ -1985,7 +1986,7 @@ P1
 松手收进底片袋：托盘停在命中格，底部胶囊等飞完才回来；照片缩成白边小相纸落进那一格的袋口（相册）或在格子里收小淡出（收藏 / 取消收藏），没铺满时环境光原地淡掉，不出现整页缩成色块
 收藏的琥珀余影紧跟主体、沿同一条路径，不像旁边另一张照片
 从底片袋撤回：从那只袋子的袋口飞回，起始大小与袋口小相纸一致
-会话最后一张放进相册：飞入播完、撤回条还在，才退回网格
+会话最后一张放进相册：飞入播完换成「这一批整理完了」，撤回条还在；到期才退回网格
 当天进度条：移走、取消收藏两格叠在暗房底上能看清
 上下滑全程不出现红色或警示色
 ```

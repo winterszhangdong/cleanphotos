@@ -480,6 +480,27 @@ internal fun ReviewUndoBar(
     )
 }
 
+/**
+ * 会话最后一张处理完、最后一天又不出小结时的落脚页（iOS `emptyDone`）：标题 18 + 相纸白「回到照片」。
+ * 只在撤回条还没到期时出现，到期自动回入口页。
+ */
+@Composable
+internal fun ReviewSessionDone(onBackToPhotos: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.review_done_title), style = DarkroomText.EmptyTitle)
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier
+                .height(Dimens.MinTouch)
+                .clip(RoundedCornerShape(Dimens.MinTouch / 2))
+                .background(DarkroomColors.Paper)
+                .plainClickable(onClick = onBackToPhotos)
+                .padding(horizontal = Dimens.GhostPaddingH),
+            contentAlignment = Alignment.Center,
+        ) { Text(stringResource(R.string.back_to_photos), style = DarkroomText.ButtonPrimary) }
+    }
+}
+
 private const val BREATH_LOW = 0.55f
 private val SEG_HEIGHT = 2.dp
 private val SEG_GAP = 3.dp
