@@ -22,8 +22,8 @@ android {
         applicationId = "com.winters.cleanphotos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "1.7.16"
+        versionCode = 31
+        versionName = "1.7.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
